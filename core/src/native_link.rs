@@ -54,6 +54,8 @@ pub struct PageSettings {
     pub accent: Option<u32>,
     #[serde(default)]
     pub accent_icon: bool,
+    #[serde(default, deserialize_with = "deserialize_theme")]
+    pub theme: Option<bool>,
     #[serde(default, deserialize_with = "deserialize_equalizer")]
     pub equalizer: Option<Equalizer>,
 }
@@ -73,6 +75,11 @@ fn deserialize_equalizer<'de, D: serde::Deserializer<'de>>(
         Option::<PageEqualizer>::deserialize(found)?
             .map(|eq| Equalizer::new(eq.enabled, &eq.bands)),
     )
+}
+
+fn deserialize_theme<'de, D: serde::Deserializer<'de>>(found: D) -> Result<Option<bool>, D::Error> {
+    Ok(Option::<String>::deserialize(found)?
+        .and_then(|text| crate::theme::chosen_dark(Some(&text))))
 }
 
 fn hex_color<'de, D: serde::Deserializer<'de>>(found: D) -> Result<Option<u32>, D::Error> {
@@ -397,6 +404,7 @@ pub fn page_script(id: &str, name: &str) -> String {
         visualizer_bars: [4, 6, 8, 12].includes(options?.visualizerBars) ? options.visualizerBars : 8,
         accent: typeof options?.accent === "string" ? options.accent : null,
         accent_icon: options?.accentIcon === true,
+        theme: typeof options?.theme === "string" ? options.theme : null,
         equalizer: eq && typeof eq === "object"
           ? {{
               enabled: eq.enabled === true,
@@ -580,6 +588,11 @@ fn apply(app: &AppHandle, page: PageSettings) {
         app.host().icon(icon);
         crate::mini::wake();
     }
+    let theme = theme_choice(page.theme);
+    if state.config().theme != theme {
+        state.update(|config| config.theme = theme.clone());
+    }
+    crate::theme::set_preference(theme.as_deref());
     if changed {
         with_player(app, |player| player.send(fresh.command()));
         crate::mini::wake();
@@ -600,6 +613,14 @@ pub fn set_visualizer(app: &AppHandle, on: bool) {
 
 pub fn icon_accent(wanted: bool, accent: u32) -> Option<u32> {
     (wanted && accent != DEFAULT_ACCENT).then_some(accent)
+}
+
+pub fn theme_choice(dark: Option<bool>) -> Option<String> {
+    match dark {
+        Some(true) => Some("dark".into()),
+        Some(false) => Some("light".into()),
+        None => None,
+    }
 }
 
 pub fn accent() -> u32 {
@@ -1359,12 +1380,23 @@ fn sleep_key(sleep: Option<&SleepSnapshot>) -> Option<String> {
     }
 }
 
-pub type ChangeKey = (String, bool, String, i64, Option<String>, Vec<String>);
+pub type ChangeKey = (
+    String,
+    Option<String>,
+    Option<String>,
+    bool,
+    String,
+    i64,
+    Option<String>,
+    Vec<String>,
+);
 
 pub fn change_key(snapshot: Option<&Snapshot>) -> Option<ChangeKey> {
     snapshot.map(|now| {
         (
             now.track.track_id.clone(),
+            now.track.album.clone(),
+            now.track.cover.clone(),
             now.playing,
             format!(
                 "{}{}",
@@ -1385,6 +1417,16 @@ pub fn change_key(snapshot: Option<&Snapshot>) -> Option<ChangeKey> {
 struct AlbumInfo {
     #[serde(default)]
     album: Option<String>,
+    #[serde(default)]
+    cover: Option<String>,
+}
+
+fn safe_cover_value(cover: Option<String>) -> Option<String> {
+    cover.map(|value| value.trim().to_string()).filter(|value| {
+        value.starts_with("https://")
+            || value.starts_with("http://")
+            || (value.starts_with('/') && !value.starts_with("//"))
+    })
 }
 
 pub fn track_path(track_id: &str) -> String {
@@ -1413,12 +1455,21 @@ async fn find_album(app: AppHandle, track_id: String) {
     else {
         return;
     };
-    if let Some(album) = info
+    let album = info
         .album
         .map(|album| album.trim().to_string())
-        .filter(|album| !album.is_empty())
-    {
-        with_player(&app, |player| player.send(Command::Album(track_id, album)));
+        .filter(|album| !album.is_empty());
+    let cover = safe_cover_value(info.cover);
+    if album.is_some() || cover.is_some() {
+        with_player(&app, |player| {
+            player.send(Command::TrackInfo {
+                track_id,
+                album,
+                cover,
+            })
+        });
+        RUN_WAKE.notify_one();
+        crate::mini::wake();
     }
 }
 
@@ -1513,7 +1564,7 @@ pub async fn run(app: AppHandle) {
         }
         let missing = current_snapshot
             .as_ref()
-            .filter(|now| now.track.album.is_none())
+            .filter(|now| now.track.album.is_none() || now.track.cover.is_none())
             .map(|now| now.track.track_id.clone());
         if let Some(track_id) = missing {
             if !asked.contains(&track_id) {
@@ -1762,6 +1813,15 @@ mod tests {
         assert_eq!(icon_accent(true, DEFAULT_ACCENT), None);
         let page: PageSettings = serde_json::from_str(r#"{"accent_icon":true}"#).unwrap();
         assert!(page.accent_icon);
+        assert_eq!(theme_choice(Some(true)).as_deref(), Some("dark"));
+        assert_eq!(theme_choice(Some(false)).as_deref(), Some("light"));
+        assert_eq!(theme_choice(None), None);
+        let theme_of = |json: &str| serde_json::from_str::<PageSettings>(json).unwrap().theme;
+        assert_eq!(theme_of(r#"{"theme":"dark"}"#), Some(true));
+        assert_eq!(theme_of(r#"{"theme":" light "}"#), Some(false));
+        assert_eq!(theme_of(r#"{"theme":"system"}"#), None);
+        assert_eq!(theme_of(r#"{"theme":"sepia"}"#), None);
+        assert_eq!(theme_of(r#"{"theme":null}"#), None);
         let with_eq: PageSettings = serde_json::from_str(
             r#"{"equalizer":{"enabled":true,"bands":[5,4.5,3.5,2,0.5,0,-1,-2,3,15]}}"#,
         )
@@ -1830,7 +1890,46 @@ mod tests {
             ..now.clone()
         };
         assert_ne!(change_key(Some(&now)), change_key(Some(&shuffled)));
+        let other_album = Snapshot {
+            track: Track {
+                album: Some("Other Album".into()),
+                ..now.track.clone()
+            },
+            ..now.clone()
+        };
+        assert_ne!(change_key(Some(&now)), change_key(Some(&other_album)));
+        let other_cover = Snapshot {
+            track: Track {
+                cover: Some("/api/cover/a".into()),
+                ..now.track.clone()
+            },
+            ..now.clone()
+        };
+        assert_ne!(change_key(Some(&now)), change_key(Some(&other_cover)));
+        let missing_cover = Snapshot {
+            track: Track {
+                cover: None,
+                ..now.track.clone()
+            },
+            ..now.clone()
+        };
+        assert_ne!(change_key(Some(&now)), change_key(Some(&missing_cover)));
         assert_ne!(change_key(Some(&now)), change_key(None));
+    }
+
+    #[test]
+    fn filters_safe_track_info_covers() {
+        assert_eq!(
+            safe_cover_value(Some("  https://cdn.example/cover.jpg ".into())).as_deref(),
+            Some("https://cdn.example/cover.jpg")
+        );
+        assert_eq!(
+            safe_cover_value(Some("/api/navidrome/cover/al-1".into())).as_deref(),
+            Some("/api/navidrome/cover/al-1")
+        );
+        assert_eq!(safe_cover_value(Some("//evil.example/a.jpg".into())), None);
+        assert_eq!(safe_cover_value(Some("javascript:alert(1)".into())), None);
+        assert_eq!(safe_cover_value(Some("   ".into())), None);
     }
 
     #[test]

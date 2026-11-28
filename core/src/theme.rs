@@ -1,6 +1,6 @@
 use crate::host::async_runtime;
 use futures_util::StreamExt;
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 use tokio::sync::watch;
 use zbus::zvariant::{OwnedValue, Value};
 use zbus::Proxy;
@@ -13,8 +13,30 @@ pub(crate) const INTERFACE: &str = "org.freedesktop.portal.Settings";
 const NAMESPACE: &str = "org.freedesktop.appearance";
 const KEY: &str = "color-scheme";
 
+#[derive(Clone, Copy, Default)]
+struct ThemeState {
+    preference: Option<bool>,
+    portal: Option<bool>,
+}
+
+static STATE: Mutex<ThemeState> = Mutex::new(ThemeState {
+    preference: None,
+    portal: None,
+});
 static SENDER: OnceLock<watch::Sender<Option<bool>>> = OnceLock::new();
 static WATCHER: OnceLock<()> = OnceLock::new();
+
+fn env_dark() -> Option<bool> {
+    chosen_dark(std::env::var("SOUNDSCAPE_THEME").ok().as_deref())
+}
+
+fn resolve_dark(env: Option<bool>, preference: Option<bool>, portal: Option<bool>) -> Option<bool> {
+    env.or(preference).or(portal)
+}
+
+fn state_lock() -> std::sync::MutexGuard<'static, ThemeState> {
+    STATE.lock().expect("theme lock")
+}
 
 pub fn scheme(value: &Value) -> Option<u32> {
     match value {
@@ -44,35 +66,34 @@ async fn read(proxy: &Proxy<'_>) -> Option<bool> {
 }
 
 pub async fn current_dark() -> Option<bool> {
-    if let Some(dark) = chosen_dark(std::env::var("SOUNDSCAPE_THEME").ok().as_deref()) {
+    let env = env_dark();
+    let cached = {
+        let state = state_lock();
+        resolve_dark(env, state.preference, state.portal)
+    };
+    if let Some(dark) = cached {
         return Some(dark);
-    }
-    if let Some(sender) = SENDER.get() {
-        if let Some(known) = *sender.borrow() {
-            return Some(known);
-        }
     }
     let connection = crate::bus::session().await.ok()?;
     let proxy = Proxy::new(&connection, DESTINATION, PATH, INTERFACE)
         .await
         .ok()?;
     let found = read(&proxy).await?;
-    publish(found);
-    Some(found)
+    publish_portal(found);
+    let state = state_lock();
+    resolve_dark(env_dark(), state.preference, state.portal)
 }
 
 fn sender() -> &'static watch::Sender<Option<bool>> {
     SENDER.get_or_init(|| {
-        let initial = chosen_dark(std::env::var("SOUNDSCAPE_THEME").ok().as_deref());
+        let state = state_lock();
+        let initial = resolve_dark(env_dark(), state.preference, state.portal);
         let (tx, _) = watch::channel(initial);
         tx
     })
 }
 
-fn publish(dark: bool) {
-    if chosen_dark(std::env::var("SOUNDSCAPE_THEME").ok().as_deref()).is_some() {
-        return;
-    }
+fn emit(dark: bool) {
     sender().send_if_modified(|current| {
         if *current == Some(dark) {
             false
@@ -81,6 +102,31 @@ fn publish(dark: bool) {
             true
         }
     });
+}
+
+fn publish_portal(dark: bool) {
+    let resolved = {
+        let mut state = state_lock();
+        state.portal = Some(dark);
+        resolve_dark(env_dark(), state.preference, state.portal)
+    };
+    if let Some(dark) = resolved {
+        emit(dark);
+    }
+}
+
+pub fn set_preference(choice: Option<&str>) {
+    let env = env_dark();
+    let resolved = {
+        let mut state = state_lock();
+        state.preference = chosen_dark(choice);
+        resolve_dark(env, state.preference, state.portal)
+    };
+    if let Some(dark) = resolved {
+        emit(dark);
+    } else if env.is_none() {
+        ensure_portal_watcher();
+    }
 }
 
 pub(crate) fn ensure_portal_watcher() {
@@ -93,7 +139,7 @@ pub(crate) fn ensure_portal_watcher() {
                 return;
             };
             if let Some(found) = read(&proxy).await {
-                publish(found);
+                publish_portal(found);
             }
             let Ok(mut changes) = proxy.receive_signal("SettingChanged").await else {
                 return;
@@ -106,7 +152,7 @@ pub(crate) fn ensure_portal_watcher() {
                 };
                 if namespace == NAMESPACE && key == KEY {
                     if let Some(found) = scheme(&value) {
-                        publish(from_scheme_dark(found));
+                        publish_portal(from_scheme_dark(found));
                     }
                 } else if crate::font::is_font_setting(&namespace, &key) {
                     crate::font::refresh_from_portal(&proxy).await;
@@ -137,5 +183,18 @@ mod tests {
         assert_eq!(scheme(&Value::U32(1)), Some(1));
         assert_eq!(scheme(&Value::Value(Box::new(Value::U32(2)))), Some(2));
         assert_eq!(scheme(&Value::from("dark")), None);
+    }
+
+    #[test]
+    fn resolves_env_preference_and_portal_precedence() {
+        assert_eq!(
+            resolve_dark(Some(false), Some(true), Some(true)),
+            Some(false)
+        );
+        assert_eq!(resolve_dark(None, Some(true), Some(false)), Some(true));
+        assert_eq!(resolve_dark(None, Some(false), Some(true)), Some(false));
+        assert_eq!(resolve_dark(None, None, Some(true)), Some(true));
+        assert_eq!(resolve_dark(None, None, Some(false)), Some(false));
+        assert_eq!(resolve_dark(None, None, None), None);
     }
 }

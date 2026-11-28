@@ -99,6 +99,8 @@ pub struct Config {
     pub volume: Option<u8>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub equalizer: Option<SavedEqualizer>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub theme: Option<String>,
 }
 
 pub const PAUSE_SECONDS: i64 = 60 * 60;
@@ -162,6 +164,7 @@ impl Default for Config {
             icon_accent: None,
             volume: None,
             equalizer: None,
+            theme: None,
         }
     }
 }

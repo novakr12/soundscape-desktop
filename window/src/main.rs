@@ -1671,4 +1671,12 @@ mod tests {
         assert!(SVG_FIX.contains("!svg.isConnected"));
         assert!(SVG_FIX.contains("svg.remove()"));
     }
+
+    #[test]
+    fn overrides_servo_selection_highlight() {
+        assert!(CONTROLS.contains("::selection"));
+        assert!(CONTROLS.contains("input::selection"));
+        assert!(CONTROLS.contains("textarea::selection"));
+        assert!(CONTROLS.contains("color-mix(in srgb, var(--accent, #1db954) 32%, transparent)"));
+    }
 }

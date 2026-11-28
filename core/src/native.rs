@@ -475,6 +475,20 @@ pub fn cover_for(server: &Url, track: &Track) -> Option<String> {
         .flatten()
 }
 
+fn fill_track_info(tracks: &mut [Track], track_id: &str, album: Option<&str>, cover: Option<&str>) {
+    for track in tracks.iter_mut() {
+        if track.track_id != track_id {
+            continue;
+        }
+        if track.album.is_none() {
+            track.album = album.map(str::to_string);
+        }
+        if track.cover.is_none() {
+            track.cover = cover.map(str::to_string);
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum SleepRequest {
     AfterSong,
@@ -517,7 +531,11 @@ pub enum Command {
     Volume(f64),
     Sleep(Option<SleepRequest>),
     Enqueue(Box<Track>, bool),
-    Album(String, String),
+    TrackInfo {
+        track_id: String,
+        album: Option<String>,
+        cover: Option<String>,
+    },
     Jump(usize),
     Remove(usize),
     Move(usize, usize),
@@ -1235,7 +1253,7 @@ impl Engine {
                 | Command::SetRepeat(_)
                 | Command::Shuffle(_)
                 | Command::Sleep(_)
-                | Command::Album(..)
+                | Command::TrackInfo { .. }
                 | Command::Remove(_)
                 | Command::Move(..)
         ) {
@@ -1300,13 +1318,18 @@ impl Engine {
                 self.sleep = next_sleep;
                 self.queue.lock().expect("queue lock").sleep_after_song = after_song;
             }
-            Command::Album(track_id, album) => {
+            Command::TrackInfo {
+                track_id,
+                album,
+                cover,
+            } => {
                 let mut queue = self.queue.lock().expect("queue lock");
-                for track in queue.tracks.iter_mut() {
-                    if track.track_id == track_id && track.album.is_none() {
-                        track.album = Some(album.clone());
-                    }
-                }
+                fill_track_info(
+                    &mut queue.tracks,
+                    &track_id,
+                    album.as_deref(),
+                    cover.as_deref(),
+                );
             }
             Command::Enqueue(track, next) => {
                 let mut queue = self.queue.lock().expect("queue lock");
@@ -1974,6 +1997,19 @@ mod tests {
             command_for("shuffle", 0.0),
             Some(Command::Shuffle(None))
         ));
+    }
+
+    #[test]
+    fn fills_missing_album_and_cover_without_overwriting_existing_values() {
+        let mut tracks = named(&["a", "b", "a"]);
+        tracks[2].album = Some("Existing".into());
+        fill_track_info(&mut tracks, "a", Some("Resolved"), Some("/api/cover/a"));
+        assert_eq!(tracks[0].album.as_deref(), Some("Resolved"));
+        assert_eq!(tracks[0].cover.as_deref(), Some("/api/cover/a"));
+        assert_eq!(tracks[1].album, None);
+        assert_eq!(tracks[1].cover, None);
+        assert_eq!(tracks[2].album.as_deref(), Some("Existing"));
+        assert_eq!(tracks[2].cover.as_deref(), Some("/api/cover/a"));
     }
 
     fn named(ids: &[&str]) -> Vec<Track> {

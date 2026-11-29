@@ -76,3 +76,92 @@ jobs:
           bundle: soundscape-desktop.flatpak
           manifest-path: flatpak/io.github.novakr12.SoundscapeDesktop.yml
           cache-key: flatpak-builder-${{ github.sha }}
+
+  windows:
+    name: Windows format, lint, tests and build
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install GStreamer MSVC
+        shell: pwsh
+        run: |
+          $url = "https://gstreamer.freedesktop.org/data/pkg/windows/1.28.9/msvc/gstreamer-1.0-msvc-x86_64-1.28.9.exe"
+          $installer = Join-Path $env:RUNNER_TEMP "gstreamer-installer.exe"
+          Invoke-WebRequest -Uri $url -OutFile $installer
+          $hash = (Get-FileHash -Path $installer -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($hash -ne "ce4008705e8c6fe92803535b82fb3d6551e183f438e6ef26682ac4d0aca61076") {
+            throw "Unexpected GStreamer checksum: $hash"
+          }
+          $proc = Start-Process -FilePath $installer -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/TYPE=devel", "/DIR=C:\gstreamer" -Wait -PassThru
+          if ($proc.ExitCode -ne 0) {
+            throw "GStreamer installer failed with exit code $($proc.ExitCode)"
+          }
+          Remove-Item -Force $installer
+          $gstRoot = @("C:\gstreamer", "C:\gstreamer\1.0\msvc_x86_64") |
+            Where-Object { Test-Path (Join-Path $_ "lib\pkgconfig\gstreamer-1.0.pc") } |
+            Select-Object -First 1
+          if (-not $gstRoot) {
+            throw "Missing GStreamer pkg-config files under C:\gstreamer"
+          }
+          "GSTREAMER_1_0_ROOT_MSVC_X86_64=$gstRoot" >> $env:GITHUB_ENV
+          "PKG_CONFIG_PATH=$gstRoot\lib\pkgconfig" >> $env:GITHUB_ENV
+          $pkgConfig = $null
+          foreach ($pc in @("pkg-config.exe", "pkgconf.exe")) {
+            $pcPath = Join-Path "$gstRoot\bin" $pc
+            if (Test-Path $pcPath) {
+              $pkgConfig = $pcPath
+              break
+            }
+          }
+          if (-not $pkgConfig) {
+            choco install pkgconf -y --no-progress | Out-Host
+            $pkgConfig = (Get-Command pkgconf -ErrorAction SilentlyContinue).Source
+            if (-not $pkgConfig) {
+              $pkgConfig = "C:\ProgramData\chocolatey\bin\pkgconf.exe"
+            }
+          }
+          "PKG_CONFIG=$pkgConfig" >> $env:GITHUB_ENV
+          "$gstRoot\bin" >> $env:GITHUB_PATH
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - run: cargo test --workspace --locked
+      - run: cargo build --workspace --release --locked
+      - name: Bundle and test Inno Setup installer
+        shell: pwsh
+        run: |
+          & "windows\bundle-gstreamer.ps1" -GstRoot $env:GSTREAMER_1_0_ROOT_MSVC_X86_64 -BuildDir "target\release" -OutDir "dist\windows\soundscape-desktop"
+          Compress-Archive -Path "dist\windows\soundscape-desktop" -DestinationPath "dist\windows\soundscape-desktop-ci-x86_64-portable.zip" -Force
+          $iscc = (Get-Command iscc -ErrorAction SilentlyContinue).Source
+          if (-not $iscc) {
+            foreach ($candidate in @(
+              "C:\Program Files (x86)\Inno Setup 6\ISCC.exe",
+              "C:\Program Files\Inno Setup 6\ISCC.exe"
+            )) {
+              if (Test-Path $candidate) {
+                $iscc = $candidate
+                break
+              }
+            }
+          }
+          if (-not $iscc) {
+            choco install innosetup -y --no-progress | Out-Host
+            $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          }
+          & $iscc "windows\soundscape-desktop.iss"
+          if ($LASTEXITCODE -ne 0) {
+            throw "ISCC failed with exit code $LASTEXITCODE"
+          }
+          Get-Item "dist\windows\soundscape-desktop-*-x86_64-setup.exe"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows-ci-artifacts
+          retention-days: 7
+          path: |
+            dist/windows/soundscape-desktop-*-x86_64-setup.exe
+            dist/windows/soundscape-desktop-ci-x86_64-portable.zip
+          if-no-files-found: error

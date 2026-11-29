@@ -1,0 +1,193 @@
+name: Windows Release
+
+on:
+  push:
+    tags:
+      - "windows-v*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Windows release version (e.g. 0.0.1)"
+        type: string
+        default: "0.0.1"
+        required: true
+      publish:
+        description: "Create GitHub pre-release"
+        type: boolean
+        default: false
+        required: false
+
+concurrency:
+  group: windows-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build Windows release artifacts
+    runs-on: windows-latest
+    timeout-minutes: 60
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      tag: ${{ steps.meta.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v5
+      - name: Resolve and validate version
+        id: meta
+        shell: pwsh
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          if ($env:EVENT_NAME -eq "push") {
+            if ($env:REF_NAME -cnotmatch '^windows-v(\d+\.\d+\.\d+)$') {
+              throw "Invalid Windows tag '$($env:REF_NAME)'; expected windows-vX.Y.Z"
+            }
+            $version = $Matches[1]
+            $tag = $env:REF_NAME
+          } else {
+            $version = $env:INPUT_VERSION.Trim() -replace '^windows-v', '' -replace '^v', ''
+            if ($version -cnotmatch '^\d+\.\d+\.\d+$') {
+              throw "Invalid Windows version '$version'; expected X.Y.Z"
+            }
+            $tag = "windows-v$version"
+          }
+          "version=$version" >> $env:GITHUB_OUTPUT
+          "tag=$tag" >> $env:GITHUB_OUTPUT
+          "SOUNDSCAPE_VERSION=$version" >> $env:GITHUB_ENV
+      - name: Install GStreamer MSVC
+        shell: pwsh
+        run: |
+          $url = "https://gstreamer.freedesktop.org/data/pkg/windows/1.28.9/msvc/gstreamer-1.0-msvc-x86_64-1.28.9.exe"
+          $installer = Join-Path $env:RUNNER_TEMP "gstreamer-installer.exe"
+          Invoke-WebRequest -Uri $url -OutFile $installer
+          $hash = (Get-FileHash -Path $installer -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($hash -ne "ce4008705e8c6fe92803535b82fb3d6551e183f438e6ef26682ac4d0aca61076") {
+            throw "Unexpected GStreamer checksum: $hash"
+          }
+          $proc = Start-Process -FilePath $installer -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/TYPE=devel", "/DIR=C:\gstreamer" -Wait -PassThru
+          if ($proc.ExitCode -ne 0) {
+            throw "GStreamer installer failed with exit code $($proc.ExitCode)"
+          }
+          Remove-Item -Force $installer
+          $gstRoot = @("C:\gstreamer", "C:\gstreamer\1.0\msvc_x86_64") |
+            Where-Object { Test-Path (Join-Path $_ "lib\pkgconfig\gstreamer-1.0.pc") } |
+            Select-Object -First 1
+          if (-not $gstRoot) {
+            throw "Missing GStreamer pkg-config files under C:\gstreamer"
+          }
+          "GSTREAMER_1_0_ROOT_MSVC_X86_64=$gstRoot" >> $env:GITHUB_ENV
+          "PKG_CONFIG_PATH=$gstRoot\lib\pkgconfig" >> $env:GITHUB_ENV
+          $pkgConfig = $null
+          foreach ($pc in @("pkg-config.exe", "pkgconf.exe")) {
+            $pcPath = Join-Path "$gstRoot\bin" $pc
+            if (Test-Path $pcPath) {
+              $pkgConfig = $pcPath
+              break
+            }
+          }
+          if (-not $pkgConfig) {
+            choco install pkgconf -y --no-progress | Out-Host
+            $pkgConfig = (Get-Command pkgconf -ErrorAction SilentlyContinue).Source
+            if (-not $pkgConfig) {
+              $pkgConfig = "C:\ProgramData\chocolatey\bin\pkgconf.exe"
+            }
+          }
+          "PKG_CONFIG=$pkgConfig" >> $env:GITHUB_ENV
+          "$gstRoot\bin" >> $env:GITHUB_PATH
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - run: cargo test --workspace --locked
+      - run: cargo build --workspace --release --locked
+      - name: Package portable zip, installer, and checksums
+        shell: pwsh
+        run: |
+          $version = $env:SOUNDSCAPE_VERSION
+          & "windows\bundle-gstreamer.ps1" -GstRoot $env:GSTREAMER_1_0_ROOT_MSVC_X86_64 -BuildDir "target\release" -OutDir "dist\windows\soundscape-desktop"
+          $zipName = "soundscape-desktop-$version-x86_64-portable.zip"
+          $exeName = "soundscape-desktop-$version-x86_64-setup.exe"
+          $zip = Join-Path "dist\windows" $zipName
+          Compress-Archive -Path "dist\windows\soundscape-desktop" -DestinationPath $zip -Force
+          $iscc = (Get-Command iscc -ErrorAction SilentlyContinue).Source
+          if (-not $iscc) {
+            foreach ($candidate in @(
+              "C:\Program Files (x86)\Inno Setup 6\ISCC.exe",
+              "C:\Program Files\Inno Setup 6\ISCC.exe"
+            )) {
+              if (Test-Path $candidate) {
+                $iscc = $candidate
+                break
+              }
+            }
+          }
+          if (-not $iscc) {
+            choco install innosetup -y --no-progress | Out-Host
+            $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          }
+          & $iscc "/DAppVersion=$version" "/DSourceDir=..\dist\windows\soundscape-desktop" "/DOutputDir=..\dist\windows" "windows\soundscape-desktop.iss"
+          if ($LASTEXITCODE -ne 0) {
+            throw "ISCC failed with exit code $LASTEXITCODE"
+          }
+          $sumsPath = Join-Path (Resolve-Path "dist\windows").Path "SHA256SUMS"
+          $lines = foreach ($name in @($exeName, $zipName)) {
+            $filePath = Join-Path "dist\windows" $name
+            if (-not (Test-Path $filePath)) {
+              throw "Missing packaged artifact: $filePath"
+            }
+            $hash = (Get-FileHash -Path $filePath -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$hash  $name"
+          }
+          [System.IO.File]::WriteAllText($sumsPath, ($lines -join "`n") + "`n", [System.Text.UTF8Encoding]::new($false))
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows-release-artifacts
+          path: |
+            dist/windows/soundscape-desktop-*-x86_64-setup.exe
+            dist/windows/soundscape-desktop-*-x86_64-portable.zip
+            dist/windows/SHA256SUMS
+          if-no-files-found: error
+
+  publish:
+    name: Publish Windows pre-release
+    needs: build
+    if: github.event_name == 'push' || inputs.publish == true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v8
+        with:
+          name: windows-release-artifacts
+          path: downloads
+      - name: Verify checksums and build release notes
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          (cd downloads && sha256sum -c SHA256SUMS)
+          cat windows/release-notes.md > release-notes.md
+          printf '\n## Install\n\n- **Installer (recommended):** Download `soundscape-desktop-%s-x86_64-setup.exe` and run it (supports automatic updates).\n- **Portable:** Download `soundscape-desktop-%s-x86_64-portable.zip`, extract it, and run `soundscape-desktop.exe`.\n\nYou need a Soundscape server new enough to have desktop app support.\n' "$VERSION" "$VERSION" >> release-notes.md
+      - name: Create the GitHub pre-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.build.outputs.tag }}
+          VERSION: ${{ needs.build.outputs.version }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          extra_args=()
+          if [ "$EVENT_NAME" = "push" ]; then
+            extra_args+=(--verify-tag)
+          else
+            extra_args+=(--target "$GITHUB_SHA")
+          fi
+          gh release create "$TAG" downloads/* \
+            --repo "$GITHUB_REPOSITORY" \
+            "${extra_args[@]}" \
+            --prerelease \
+            --title "Soundscape Desktop Windows ${VERSION}" \
+            --notes-file release-notes.md

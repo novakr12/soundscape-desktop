@@ -2,6 +2,7 @@ use crate::submit::Listen;
 use std::collections::HashMap;
 use std::fs;
 use std::io::Write;
+#[cfg(unix)]
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -82,16 +83,16 @@ impl Queue {
             .path
             .with_extension(format!("jsonl.new.{}.{seq}", std::process::id()));
         let written = (|| -> std::io::Result<()> {
-            let mut file = fs::OpenOptions::new()
-                .write(true)
-                .create(true)
-                .truncate(true)
-                .mode(0o600)
-                .open(&temporary)?;
+            let mut options = fs::OpenOptions::new();
+            options.write(true).create(true).truncate(true);
+            #[cfg(unix)]
+            options.mode(0o600);
+            let mut file = options.open(&temporary)?;
             for listen in listens {
                 writeln!(file, "{}", serde_json::to_string(listen)?)?;
             }
             file.sync_all()?;
+            drop(file);
             fs::rename(&temporary, &self.path)
         })();
         if written.is_ok() {

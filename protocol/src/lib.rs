@@ -23,28 +23,34 @@ pub fn allowed_keep_window(seconds: i64) -> i64 {
     }
 }
 
-pub const SAME_WINDOW: &str = concat!(
-    r#"(() => {
+pub const VERSION: &str = match option_env!("SOUNDSCAPE_VERSION") {
+    Some(version) if !version.is_empty() => version,
+    _ => env!("CARGO_PKG_VERSION"),
+};
+
+pub fn same_window_script() -> String {
+    let version = serde_json::to_string(VERSION).unwrap_or_else(|_| "\"0.0.0\"".into());
+    format!(
+        r#"(() => {{
   if (window.top !== window) return;
-  Object.defineProperty(window, "soundscapeDesktop", { value: true });
-  Object.defineProperty(window, "soundscapeDesktopVersion", { value: ""#,
-    env!("CARGO_PKG_VERSION"),
-    r#"" });
+  Object.defineProperty(window, "soundscapeDesktop", {{ value: true }});
+  Object.defineProperty(window, "soundscapeDesktopVersion", {{ value: {version} }});
   window.dispatchEvent(new Event("soundscape-desktop-ready"));
   document.addEventListener(
     "click",
-    (event) => {
+    (event) => {{
       const link = event.target instanceof Element ? event.target.closest("a[href][target]") : null;
       if (link && link.target !== "_self") link.target = "_self";
-    },
+    }},
     true,
   );
-  window.open = (address) => {
+  window.open = (address) => {{
     if (address) window.location.assign(new URL(String(address), window.location.href).href);
     return null;
-  };
-})();"#
-);
+  }};
+}})();"#
+    )
+}
 
 pub fn config_dir_from(config_home: Option<PathBuf>, home: Option<PathBuf>) -> Option<PathBuf> {
     config_home
@@ -53,6 +59,18 @@ pub fn config_dir_from(config_home: Option<PathBuf>, home: Option<PathBuf>) -> O
         .map(|dir| dir.join(IDENTIFIER))
 }
 
+pub fn config_dir_windows_from(appdata: Option<PathBuf>) -> Option<PathBuf> {
+    appdata
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .map(|dir| dir.join(IDENTIFIER))
+}
+
+#[cfg(target_os = "windows")]
+pub fn config_dir() -> Option<PathBuf> {
+    config_dir_windows_from(std::env::var_os("APPDATA").map(PathBuf::from))
+}
+
+#[cfg(not(target_os = "windows"))]
 pub fn config_dir() -> Option<PathBuf> {
     config_dir_from(
         std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from),
@@ -501,5 +519,16 @@ mod tests {
             read::<ToWindow>(&mut input),
             Some(Some(ToWindow::Fullscreen { on: None }))
         );
+    }
+
+    #[test]
+    fn builds_windows_config_dir_from_appdata() {
+        let appdata = PathBuf::from(r"C:\Users\me\AppData\Roaming");
+        assert_eq!(
+            config_dir_windows_from(Some(appdata.clone())),
+            Some(appdata.join(IDENTIFIER))
+        );
+        assert_eq!(config_dir_windows_from(Some(PathBuf::new())), None);
+        assert_eq!(config_dir_windows_from(None), None);
     }
 }

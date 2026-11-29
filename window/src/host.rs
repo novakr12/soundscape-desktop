@@ -16,7 +16,9 @@ pub enum Call {
     Server(Option<Url>),
     Native(Option<String>),
     Setup,
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     Smooth(bool),
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     Memory(u32),
     KeepWindow(i64),
     Theme(bool),
@@ -102,6 +104,7 @@ impl Link {
     }
 }
 
+#[cfg(target_os = "linux")]
 pub fn text(value: &servo::JSValue) -> Option<String> {
     match value {
         servo::JSValue::String(text) => Some(text.clone()),
@@ -109,6 +112,17 @@ pub fn text(value: &servo::JSValue) -> Option<String> {
         servo::JSValue::Number(number) => Some(number.to_string()),
         servo::JSValue::Null => Some("null".into()),
         servo::JSValue::Undefined => Some("undefined".into()),
+        _ => None,
+    }
+}
+
+#[cfg(any(target_os = "windows", test))]
+pub fn json_text(raw: &str) -> Option<String> {
+    match serde_json::from_str::<serde_json::Value>(raw).ok()? {
+        serde_json::Value::String(text) => Some(text),
+        serde_json::Value::Bool(on) => Some(on.to_string()),
+        serde_json::Value::Number(number) => Some(number.to_string()),
+        serde_json::Value::Null => Some("null".into()),
         _ => None,
     }
 }
@@ -171,5 +185,16 @@ mod tests {
         link.hidden(false);
         let sent = String::from_utf8(bytes.lock().unwrap().clone()).unwrap();
         assert_eq!(sent.lines().count(), 3);
+    }
+
+    #[test]
+    fn decodes_webview2_json_script_results() {
+        assert_eq!(json_text(r#""hello""#), Some("hello".into()));
+        assert_eq!(json_text(r#""{\"a\":1}""#), Some(r#"{"a":1}"#.into()));
+        assert_eq!(json_text("null"), Some("null".into()));
+        assert_eq!(json_text("true"), Some("true".into()));
+        assert_eq!(json_text("42"), Some("42".into()));
+        assert_eq!(json_text("{}"), None);
+        assert_eq!(json_text("not json"), None);
     }
 }

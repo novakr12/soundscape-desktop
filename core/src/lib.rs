@@ -1,4 +1,5 @@
 pub mod autostart;
+#[cfg(target_os = "linux")]
 pub mod bus;
 pub mod config;
 pub mod discord;
@@ -44,8 +45,8 @@ use std::path::PathBuf;
 use url::Url;
 
 pub use soundscape_protocol::{
-    allowed_keep_window, config_dir, config_dir_from, IDENTIFIER, KEEP_WINDOW_ALWAYS,
-    KEEP_WINDOW_CHOICES, KEEP_WINDOW_SECONDS,
+    allowed_keep_window, config_dir, config_dir_from, config_dir_windows_from, IDENTIFIER,
+    KEEP_WINDOW_ALWAYS, KEEP_WINDOW_CHOICES, KEEP_WINDOW_SECONDS,
 };
 pub use state::AppState;
 
@@ -206,6 +207,8 @@ pub fn shutdown(app: &AppHandle) {
         .lock()
         .expect("native lock")
         .take();
+    media::shutdown();
+    tray::shutdown();
 }
 
 pub fn stays_running(config: &Config) -> bool {
@@ -295,20 +298,16 @@ mod tests {
 
     #[test]
     fn keeps_its_settings_where_the_old_app_did() {
+        let root = std::env::temp_dir();
+        let home = root.join("home").join("u");
+        let custom = root.join("x").join("config");
         assert_eq!(
-            config_dir_from(None, Some(PathBuf::from("/home/u"))),
-            Some(PathBuf::from(
-                "/home/u/.config/io.github.novakr12.SoundscapeDesktop"
-            ))
+            config_dir_from(None, Some(home.clone())),
+            Some(home.join(".config").join(IDENTIFIER))
         );
         assert_eq!(
-            config_dir_from(
-                Some(PathBuf::from("/x/config")),
-                Some(PathBuf::from("/home/u"))
-            ),
-            Some(PathBuf::from(
-                "/x/config/io.github.novakr12.SoundscapeDesktop"
-            ))
+            config_dir_from(Some(custom.clone()), Some(home)),
+            Some(custom.join(IDENTIFIER))
         );
         assert_eq!(allowed_memory_limit(700), 700);
         assert_eq!(allowed_memory_limit(123), MEMORY_LIMIT_MB);

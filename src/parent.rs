@@ -176,19 +176,27 @@ impl WindowHost {
         let Ok(me) = std::env::current_exe() else {
             return;
         };
+        let binary = format!("{WINDOW_NAME}{}", std::env::consts::EXE_SUFFIX);
         let exe = {
-            let sibling = me.with_file_name(WINDOW_NAME);
+            let sibling = me.with_file_name(&binary);
             if sibling.is_file() {
                 sibling
             } else {
-                std::path::PathBuf::from(WINDOW_NAME)
+                std::path::PathBuf::from(&binary)
             }
         };
-        let spawned = Command::new(exe)
+        let mut command = Command::new(exe);
+        command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::inherit())
-            .spawn();
+            .stderr(Stdio::inherit());
+        #[cfg(target_os = "windows")]
+        {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            command.creation_flags(CREATE_NO_WINDOW);
+        }
+        let spawned = command.spawn();
         let mut process = match spawned {
             Ok(process) => process,
             Err(error) => {

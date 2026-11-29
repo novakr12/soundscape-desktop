@@ -1,16 +1,23 @@
 use crate::host::{AppHandle, Manager};
 use crate::MAIN;
 use serde::Deserialize;
+#[cfg(target_os = "linux")]
 use std::collections::HashMap;
+#[cfg(target_os = "linux")]
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::sync::Notify;
+#[cfg(target_os = "linux")]
 use zbus::object_server::SignalEmitter;
+#[cfg(target_os = "linux")]
 use zbus::zvariant::{ObjectPath, OwnedValue, Value};
+#[cfg(target_os = "linux")]
 use zbus::{interface, Connection};
 
 pub const BUS_NAME: &str = "org.mpris.MediaPlayer2.SoundscapeDesktop";
+#[cfg(target_os = "linux")]
 const PATH: &str = "/org/mpris/MediaPlayer2";
+#[cfg(target_os = "linux")]
 const TRACK: &str = "/io/github/novakr12/SoundscapeDesktop/Preview";
 const EVERY: Duration = Duration::from_millis(1000);
 const IDLE: Duration = Duration::from_secs(4);
@@ -108,6 +115,7 @@ pub struct Preview {
     pub up_next: Option<UpNext>,
 }
 
+#[cfg(any(target_os = "linux", target_os = "windows"))]
 impl Preview {
     fn same_song(&self, other: &Preview) -> bool {
         self.title == other.title
@@ -118,6 +126,13 @@ impl Preview {
     }
 }
 
+pub fn ticks_100ns(seconds: f64) -> i64 {
+    if !seconds.is_finite() {
+        return 0;
+    }
+    (seconds.max(0.0) * 10_000_000.0).round() as i64
+}
+
 pub fn parse(json: &str) -> Option<Preview> {
     serde_json::from_str::<Option<Preview>>(json)
         .ok()
@@ -125,14 +140,17 @@ pub fn parse(json: &str) -> Option<Preview> {
         .filter(|preview| !preview.title.trim().is_empty())
 }
 
+#[cfg(target_os = "linux")]
 fn micros(seconds: f64) -> i64 {
     (seconds.max(0.0) * 1_000_000.0) as i64
 }
 
+#[cfg(target_os = "linux")]
 fn value(value: Value<'_>) -> OwnedValue {
     OwnedValue::try_from(value).expect("plain values always convert")
 }
 
+#[cfg(target_os = "linux")]
 pub fn metadata(preview: Option<&Preview>) -> HashMap<String, OwnedValue> {
     let mut map = HashMap::new();
     let Some(preview) = preview else {
@@ -260,20 +278,24 @@ pub fn script(action: &str, seconds: f64) -> Option<String> {
     ))
 }
 
+#[cfg(target_os = "linux")]
 #[derive(Default)]
 struct Shared {
     preview: Mutex<Option<Preview>>,
     wake: Notify,
 }
 
+#[cfg(target_os = "linux")]
 impl Shared {
     fn preview(&self) -> Option<Preview> {
         self.preview.lock().expect("preview lock").clone()
     }
 }
 
+#[cfg(target_os = "linux")]
 struct Root(AppHandle);
 
+#[cfg(target_os = "linux")]
 #[interface(name = "org.mpris.MediaPlayer2")]
 impl Root {
     fn raise(&self) {
@@ -310,11 +332,13 @@ impl Root {
     }
 }
 
+#[cfg(target_os = "linux")]
 struct Player {
     app: AppHandle,
     shared: Arc<Shared>,
 }
 
+#[cfg(target_os = "linux")]
 impl Player {
     fn run(&self, action: &str, seconds: f64) {
         if crate::native_link::control(&self.app, action, seconds) {
@@ -330,6 +354,7 @@ impl Player {
     }
 }
 
+#[cfg(target_os = "linux")]
 #[interface(name = "org.mpris.MediaPlayer2.Player")]
 impl Player {
     fn play(&self) {
@@ -477,6 +502,7 @@ async fn read(app: &AppHandle) -> Option<Preview> {
     parse(&evaluate(app, READ).await?)
 }
 
+#[cfg(target_os = "linux")]
 fn mpris_preview(
     preview: Option<Preview>,
     credentials: Option<(url::Url, String)>,
@@ -510,6 +536,7 @@ fn mpris_preview(
     Some(preview)
 }
 
+#[cfg(target_os = "linux")]
 async fn announce(connection: &Connection, old: Option<&Preview>, new: Option<&Preview>) {
     let Ok(player) = connection
         .object_server()
@@ -562,6 +589,7 @@ async fn announce(connection: &Connection, old: Option<&Preview>, new: Option<&P
     }
 }
 
+#[cfg(target_os = "linux")]
 async fn connect(app: &AppHandle, shared: &Arc<Shared>) -> Option<Connection> {
     let connection = crate::bus::session().await.ok()?;
     let server = connection.object_server();
@@ -591,6 +619,7 @@ pub fn control_at(app: &AppHandle, action: &str, seconds: f64) {
     }
 }
 
+#[cfg(target_os = "linux")]
 pub async fn run(app: AppHandle) {
     let shared = Arc::new(Shared::default());
     let mut connection: Option<Connection> = None;
@@ -627,6 +656,468 @@ pub async fn run(app: AppHandle) {
                 .map(|_| false)
                 .unwrap_or(true);
         }
+    }
+}
+
+#[cfg(target_os = "linux")]
+pub fn shutdown() {}
+
+#[cfg(target_os = "windows")]
+mod windows_smtc {
+    use super::*;
+    use std::sync::atomic::{AtomicIsize, Ordering};
+    use std::sync::{Arc, Mutex, OnceLock};
+    use windows::core::{w, Interface, HSTRING};
+    use windows::Foundation::{TimeSpan, TypedEventHandler};
+    use windows::Media::{
+        AutoRepeatModeChangeRequestedEventArgs, MediaPlaybackAutoRepeatMode, MediaPlaybackStatus,
+        MediaPlaybackType, PlaybackPositionChangeRequestedEventArgs,
+        ShuffleEnabledChangeRequestedEventArgs, SystemMediaTransportControls,
+        SystemMediaTransportControlsButton, SystemMediaTransportControlsButtonPressedEventArgs,
+        SystemMediaTransportControlsTimelineProperties,
+    };
+    use windows::Storage::Streams::{
+        DataWriter, IOutputStream, IRandomAccessStream, InMemoryRandomAccessStream,
+        RandomAccessStreamReference,
+    };
+    use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
+    use windows::Win32::System::Com::{
+        CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED, COINIT_MULTITHREADED,
+    };
+    use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows::Win32::System::WinRT::ISystemMediaTransportControlsInterop;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW,
+        PostMessageW, RegisterClassW, TranslateMessage, MSG, WM_APP, WNDCLASSW, WS_EX_NOACTIVATE,
+        WS_EX_TOOLWINDOW, WS_OVERLAPPEDWINDOW,
+    };
+
+    const WM_SMTC_UPDATE: u32 = WM_APP + 2;
+    const WM_SMTC_STOP: u32 = WM_APP + 3;
+
+    pub type Thumbnail = RandomAccessStreamReference;
+
+    #[derive(Default)]
+    struct Pending {
+        dirty: bool,
+        preview: Option<Preview>,
+        thumb: Option<Thumbnail>,
+    }
+
+    #[derive(Default)]
+    struct Applied {
+        preview: Option<Preview>,
+        had_thumb: bool,
+        timeline_pos: f64,
+        timeline_len: Option<f64>,
+        timeline_playing: bool,
+    }
+
+    struct ComGuard(bool);
+
+    impl ComGuard {
+        fn sta() -> Self {
+            let hr = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+            Self(hr.is_ok())
+        }
+
+        fn mta() -> Self {
+            let hr = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+            Self(hr.is_ok())
+        }
+    }
+
+    impl Drop for ComGuard {
+        fn drop(&mut self) {
+            if self.0 {
+                unsafe { CoUninitialize() };
+            }
+        }
+    }
+
+    static STARTED: OnceLock<()> = OnceLock::new();
+    static HWND_RAW: AtomicIsize = AtomicIsize::new(0);
+    static PENDING: OnceLock<Arc<Mutex<Pending>>> = OnceLock::new();
+
+    fn pending() -> &'static Arc<Mutex<Pending>> {
+        PENDING.get_or_init(|| Arc::new(Mutex::new(Pending::default())))
+    }
+
+    unsafe extern "system" fn wnd_proc(
+        hwnd: HWND,
+        msg: u32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+    ) -> LRESULT {
+        unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+    }
+
+    fn build_thumbnail(bytes: &[u8]) -> windows::core::Result<Thumbnail> {
+        let stream = InMemoryRandomAccessStream::new()?;
+        let output: IOutputStream = stream.cast()?;
+        let writer = DataWriter::CreateDataWriter(&output)?;
+        writer.WriteBytes(bytes)?;
+        writer.StoreAsync()?.join()?;
+        writer.FlushAsync()?.join()?;
+        let _ = writer.DetachStream();
+        stream.Seek(0)?;
+        let ras: IRandomAccessStream = stream.cast()?;
+        RandomAccessStreamReference::CreateFromStream(&ras)
+    }
+
+    pub fn make_thumbnail(bytes: &[u8]) -> Option<Thumbnail> {
+        let _com = ComGuard::mta();
+        build_thumbnail(bytes).ok()
+    }
+
+    fn apply(smtc: &SystemMediaTransportControls, state: &mut Applied) {
+        let (preview, thumb) = {
+            let mut guard = pending().lock().expect("smtc lock");
+            if !guard.dirty {
+                return;
+            }
+            guard.dirty = false;
+            (guard.preview.clone(), guard.thumb.take())
+        };
+        let Some(next) = preview else {
+            if state.preview.is_some() {
+                let _ = smtc.SetIsEnabled(false);
+                let _ = smtc.SetPlaybackStatus(MediaPlaybackStatus::Stopped);
+                if let Ok(updater) = smtc.DisplayUpdater() {
+                    let _ = updater.ClearAll();
+                    let _ = updater.Update();
+                }
+                *state = Applied::default();
+            }
+            return;
+        };
+
+        let song_changed = state
+            .preview
+            .as_ref()
+            .is_none_or(|prev| !prev.same_song(&next));
+        let thumb_now = thumb.is_some();
+        let need_display = song_changed || (thumb_now && !state.had_thumb);
+
+        let _ = smtc.SetIsEnabled(true);
+        let _ = smtc.SetIsPlayEnabled(true);
+        let _ = smtc.SetIsPauseEnabled(true);
+        let _ = smtc.SetIsStopEnabled(true);
+        let _ = smtc.SetIsNextEnabled(next.has_next);
+        let _ = smtc.SetIsPreviousEnabled(next.has_previous);
+        let _ = smtc.SetPlaybackStatus(if next.playing {
+            MediaPlaybackStatus::Playing
+        } else {
+            MediaPlaybackStatus::Paused
+        });
+        let _ = smtc.SetShuffleEnabled(next.shuffle.unwrap_or(false));
+        let _ = smtc.SetAutoRepeatMode(match next.repeat.as_deref() {
+            Some("all") => MediaPlaybackAutoRepeatMode::List,
+            Some("one") => MediaPlaybackAutoRepeatMode::Track,
+            _ => MediaPlaybackAutoRepeatMode::None,
+        });
+
+        if need_display {
+            if let Ok(updater) = smtc.DisplayUpdater() {
+                let _ = updater.SetType(MediaPlaybackType::Music);
+                if let Ok(music) = updater.MusicProperties() {
+                    let _ = music.SetTitle(&HSTRING::from(next.title.as_str()));
+                    let _ = music.SetArtist(&HSTRING::from(next.artist.as_str()));
+                    let _ =
+                        music.SetAlbumTitle(&HSTRING::from(next.album.as_deref().unwrap_or("")));
+                }
+                match thumb.as_ref() {
+                    Some(thumb) => {
+                        let _ = updater.SetThumbnail(thumb);
+                    }
+                    None => {
+                        let _ = updater.SetThumbnail(Option::<&RandomAccessStreamReference>::None);
+                    }
+                }
+                let _ = updater.Update();
+            }
+            state.had_thumb = thumb_now;
+        }
+
+        if let Some(length) = next.length.filter(|l| l.is_finite() && *l > 0.0) {
+            let length_changed = state.timeline_len.map(|l| l.round()) != Some(length.round());
+            let drifted = (next.position - state.timeline_pos).abs() > 3.0;
+            if song_changed || state.timeline_playing != next.playing || length_changed || drifted {
+                let end = ticks_100ns(length);
+                let pos = ticks_100ns(next.position).min(end);
+                if let Ok(timeline) = SystemMediaTransportControlsTimelineProperties::new() {
+                    let _ = timeline.SetStartTime(TimeSpan { Duration: 0 });
+                    let _ = timeline.SetMinSeekTime(TimeSpan { Duration: 0 });
+                    let _ = timeline.SetEndTime(TimeSpan { Duration: end });
+                    let _ = timeline.SetMaxSeekTime(TimeSpan { Duration: end });
+                    let _ = timeline.SetPosition(TimeSpan { Duration: pos });
+                    let _ = smtc.UpdateTimelineProperties(&timeline);
+                }
+                state.timeline_pos = next.position;
+                state.timeline_len = Some(length);
+                state.timeline_playing = next.playing;
+            }
+        } else if song_changed && state.timeline_len.is_some() {
+            state.timeline_len = None;
+        }
+
+        state.preview = Some(next);
+    }
+
+    fn run_thread(app: AppHandle) {
+        let _com = ComGuard::sta();
+        let Ok(module) = (unsafe { GetModuleHandleW(None) }) else {
+            return;
+        };
+        let instance: HINSTANCE = module.into();
+        let class_name = w!("SoundscapeSmtcWindow");
+        let wc = WNDCLASSW {
+            lpfnWndProc: Some(wnd_proc),
+            hInstance: instance,
+            lpszClassName: class_name,
+            ..Default::default()
+        };
+        unsafe {
+            RegisterClassW(&wc);
+        }
+        let Ok(hwnd) = (unsafe {
+            CreateWindowExW(
+                WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
+                class_name,
+                w!("Soundscape"),
+                WS_OVERLAPPEDWINDOW,
+                0,
+                0,
+                0,
+                0,
+                None,
+                None,
+                Some(instance),
+                None,
+            )
+        }) else {
+            return;
+        };
+        let interop = match windows::core::factory::<
+            SystemMediaTransportControls,
+            ISystemMediaTransportControlsInterop,
+        >() {
+            Ok(interop) => interop,
+            Err(_) => {
+                unsafe {
+                    let _ = DestroyWindow(hwnd);
+                }
+                return;
+            }
+        };
+        let Ok(smtc) = (unsafe { interop.GetForWindow::<SystemMediaTransportControls>(hwnd) })
+        else {
+            unsafe {
+                let _ = DestroyWindow(hwnd);
+            }
+            return;
+        };
+
+        let btn_app = app.clone();
+        let _ = smtc.ButtonPressed(&TypedEventHandler::<
+            SystemMediaTransportControls,
+            SystemMediaTransportControlsButtonPressedEventArgs,
+        >::new(move |_sender, args| {
+            if let Some(args) = args.as_ref() {
+                if let Ok(button) = args.Button() {
+                    let action = match button {
+                        SystemMediaTransportControlsButton::Play => Some("play"),
+                        SystemMediaTransportControlsButton::Pause => Some("pause"),
+                        SystemMediaTransportControlsButton::Stop => Some("stop"),
+                        SystemMediaTransportControlsButton::Next => Some("next"),
+                        SystemMediaTransportControlsButton::Previous => Some("previous"),
+                        _ => None,
+                    };
+                    if let Some(action) = action {
+                        control(&btn_app, action);
+                        poke();
+                    }
+                }
+            }
+            Ok(())
+        }));
+
+        let pos_app = app.clone();
+        let _ = smtc.PlaybackPositionChangeRequested(&TypedEventHandler::<
+            SystemMediaTransportControls,
+            PlaybackPositionChangeRequestedEventArgs,
+        >::new(move |_sender, args| {
+            if let Some(args) = args.as_ref() {
+                if let Ok(pos) = args.RequestedPlaybackPosition() {
+                    let seconds = (pos.Duration.max(0) as f64) / 10_000_000.0;
+                    control_at(&pos_app, "position", seconds);
+                    poke();
+                }
+            }
+            Ok(())
+        }));
+
+        let shuf_app = app.clone();
+        let _ = smtc.ShuffleEnabledChangeRequested(&TypedEventHandler::<
+            SystemMediaTransportControls,
+            ShuffleEnabledChangeRequestedEventArgs,
+        >::new(move |_sender, args| {
+            if let Some(args) = args.as_ref() {
+                if let Ok(on) = args.RequestedShuffleEnabled() {
+                    set_shuffle(&shuf_app, on);
+                    poke();
+                }
+            }
+            Ok(())
+        }));
+
+        let rep_app = app;
+        let _ = smtc.AutoRepeatModeChangeRequested(&TypedEventHandler::<
+            SystemMediaTransportControls,
+            AutoRepeatModeChangeRequestedEventArgs,
+        >::new(move |_sender, args| {
+            if let Some(args) = args.as_ref() {
+                if let Ok(mode) = args.RequestedAutoRepeatMode() {
+                    let name = match mode {
+                        MediaPlaybackAutoRepeatMode::List => "all",
+                        MediaPlaybackAutoRepeatMode::Track => "one",
+                        _ => "off",
+                    };
+                    set_repeat(&rep_app, name);
+                    poke();
+                }
+            }
+            Ok(())
+        }));
+
+        HWND_RAW.store(hwnd.0 as isize, Ordering::Release);
+        let mut applied = Applied::default();
+        apply(&smtc, &mut applied);
+
+        let mut msg = MSG::default();
+        while unsafe { GetMessageW(&mut msg, None, 0, 0).0 } > 0 {
+            if msg.message == WM_SMTC_STOP {
+                break;
+            }
+            if msg.message == WM_SMTC_UPDATE {
+                apply(&smtc, &mut applied);
+            }
+            unsafe {
+                let _ = TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+        }
+
+        HWND_RAW.store(0, Ordering::Release);
+        let _ = smtc.SetIsEnabled(false);
+        unsafe {
+            let _ = DestroyWindow(hwnd);
+        }
+    }
+
+    pub fn start(app: AppHandle) {
+        STARTED.get_or_init(|| {
+            let _ = std::thread::Builder::new()
+                .name("soundscape-smtc".into())
+                .spawn(move || run_thread(app));
+        });
+    }
+
+    pub fn publish(preview: Option<Preview>, thumb: Option<Thumbnail>) {
+        {
+            let mut guard = pending().lock().expect("smtc lock");
+            guard.preview = preview;
+            guard.thumb = thumb;
+            guard.dirty = true;
+        }
+        let raw = HWND_RAW.load(Ordering::Acquire);
+        if raw != 0 {
+            unsafe {
+                let _ = PostMessageW(
+                    Some(HWND(raw as *mut core::ffi::c_void)),
+                    WM_SMTC_UPDATE,
+                    WPARAM(0),
+                    LPARAM(0),
+                );
+            }
+        }
+    }
+
+    pub fn shutdown() {
+        let raw = HWND_RAW.swap(0, Ordering::AcqRel);
+        if raw != 0 {
+            unsafe {
+                let _ = PostMessageW(
+                    Some(HWND(raw as *mut core::ffi::c_void)),
+                    WM_SMTC_STOP,
+                    WPARAM(0),
+                    LPARAM(0),
+                );
+            }
+        }
+    }
+}
+
+#[cfg(target_os = "windows")]
+pub fn shutdown() {
+    windows_smtc::shutdown();
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "windows")))]
+pub fn shutdown() {}
+
+#[cfg(target_os = "windows")]
+pub async fn run(app: AppHandle) {
+    windows_smtc::start(app.clone());
+    let mut wait = IDLE;
+    let mut last_cover: Option<(String, Option<windows_smtc::Thumbnail>)> = None;
+    loop {
+        tokio::select! {
+            _ = tokio::time::sleep(wait) => {}
+            _ = POKED.notified() => {}
+        }
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        let preview = read(&app).await;
+        wait = next_wait(preview.as_ref());
+        app.state::<crate::AppState>().set_preview(preview.clone());
+        let thumb = match preview.as_ref().and_then(|p| p.cover.clone()) {
+            Some(url) => match &last_cover {
+                Some((prev_url, prev_thumb)) if *prev_url == url => prev_thumb.clone(),
+                _ => {
+                    let thumb = match crate::mini::picture(&app, &url).await {
+                        Some(bytes) => tokio::task::spawn_blocking(move || {
+                            windows_smtc::make_thumbnail(&bytes)
+                        })
+                        .await
+                        .ok()
+                        .flatten(),
+                        None => None,
+                    };
+                    last_cover = Some((url, thumb.clone()));
+                    thumb
+                }
+            },
+            None => {
+                last_cover = None;
+                None
+            }
+        };
+        windows_smtc::publish(preview, thumb);
+    }
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "windows")))]
+pub async fn run(app: AppHandle) {
+    let mut wait = IDLE;
+    loop {
+        tokio::select! {
+            _ = tokio::time::sleep(wait) => {}
+            _ = POKED.notified() => {}
+        }
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        let preview = read(&app).await;
+        wait = next_wait(preview.as_ref());
+        app.state::<crate::AppState>().set_preview(preview);
     }
 }
 
@@ -680,6 +1171,7 @@ mod tests {
         );
     }
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn describes_the_preview_for_media_keys() {
         let preview = parse(r#"{"title":"Says","artist":"Nils Frahm","album":"30-second preview","cover":"https://example.com/a.jpg","playing":true,"position":3.2,"length":29.9}"#).unwrap();
@@ -721,6 +1213,7 @@ mod tests {
         assert_eq!(set_repeat_script("forever"), None);
     }
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn exposes_and_updates_mpris_volume_shuffle_and_loop_status() {
         if std::env::var_os("DBUS_SESSION_BUS_ADDRESS").is_none() {
@@ -836,6 +1329,7 @@ mod tests {
         });
     }
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn proxies_only_same_server_covers_for_mpris() {
         let server = url::Url::parse("https://box.tail1234.ts.net/").unwrap();
@@ -886,5 +1380,13 @@ mod tests {
             .cover
             .unwrap()
             .starts_with("https://box.tail1234.ts.net/"));
+    }
+
+    #[test]
+    fn converts_seconds_to_winrt_100ns_ticks() {
+        assert_eq!(ticks_100ns(1.5), 15_000_000);
+        assert_eq!(ticks_100ns(0.0), 0);
+        assert_eq!(ticks_100ns(-2.0), 0);
+        assert_eq!(ticks_100ns(f64::NAN), 0);
     }
 }

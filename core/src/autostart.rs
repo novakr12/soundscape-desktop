@@ -1,20 +1,37 @@
+#[cfg(target_os = "linux")]
 use std::collections::HashMap;
+#[cfg(target_os = "linux")]
 use std::fs;
+#[cfg(target_os = "linux")]
 use std::future::poll_fn;
+#[cfg(target_os = "linux")]
 use std::path::{Path, PathBuf};
+#[cfg(target_os = "linux")]
 use std::pin::Pin;
+#[cfg(target_os = "linux")]
 use std::time::Duration;
+#[cfg(target_os = "linux")]
 use zbus::export::futures_core::Stream;
+#[cfg(target_os = "linux")]
 use zbus::zvariant::{OwnedObjectPath, OwnedValue, Value};
 
 pub const APP_ID: &str = "io.github.novakr12.SoundscapeDesktop";
 pub const BACKGROUND_FLAG: &str = "--background";
+#[cfg(target_os = "linux")]
 const PORTAL_WAIT: Duration = Duration::from_secs(120);
 
 pub fn in_flatpak() -> bool {
-    Path::new("/.flatpak-info").exists()
+    #[cfg(target_os = "linux")]
+    {
+        Path::new("/.flatpak-info").exists()
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        false
+    }
 }
 
+#[cfg(target_os = "linux")]
 fn quote(path: &str) -> String {
     let mut quoted = String::from("\"");
     for character in path.chars() {
@@ -27,6 +44,7 @@ fn quote(path: &str) -> String {
     quoted
 }
 
+#[cfg(target_os = "linux")]
 pub fn desktop_entry(executable: &str) -> String {
     format!(
         "[Desktop Entry]\nType=Application\nName=Soundscape\nComment=Send what you play to Soundscape\nExec={} {BACKGROUND_FLAG}\nIcon={APP_ID}\nTerminal=false\nNoDisplay=true\nX-GNOME-Autostart-enabled=true\n",
@@ -34,12 +52,14 @@ pub fn desktop_entry(executable: &str) -> String {
     )
 }
 
+#[cfg(target_os = "linux")]
 pub fn entry_path(config_home: &Path) -> PathBuf {
     config_home
         .join("autostart")
         .join(format!("{APP_ID}.desktop"))
 }
 
+#[cfg(target_os = "linux")]
 fn config_home() -> Option<PathBuf> {
     std::env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)
@@ -47,6 +67,7 @@ fn config_home() -> Option<PathBuf> {
         .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".config")))
 }
 
+#[cfg(target_os = "linux")]
 pub fn set_file(config_home: &Path, executable: &str, on: bool) -> std::io::Result<()> {
     let path = entry_path(config_home);
     if on {
@@ -62,15 +83,18 @@ pub fn set_file(config_home: &Path, executable: &str, on: bool) -> std::io::Resu
     }
 }
 
+#[cfg(target_os = "linux")]
 pub fn request_path(unique_name: &str, token: &str) -> String {
     let sender = unique_name.trim_start_matches(':').replace('.', "_");
     format!("/org/freedesktop/portal/desktop/request/{sender}/{token}")
 }
 
+#[cfg(target_os = "linux")]
 async fn next<S: Stream + Unpin>(stream: &mut S) -> Option<S::Item> {
     poll_fn(|context| Pin::new(&mut *stream).poll_next(context)).await
 }
 
+#[cfg(target_os = "linux")]
 async fn ask_portal(on: bool) -> Result<bool, String> {
     static REQUEST_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let connection = crate::bus::session()
@@ -155,6 +179,7 @@ async fn ask_portal(on: bool) -> Result<bool, String> {
     }
 }
 
+#[cfg(target_os = "linux")]
 pub async fn set(on: bool) -> Result<bool, String> {
     if in_flatpak() {
         return ask_portal(on).await;
@@ -165,10 +190,118 @@ pub async fn set(on: bool) -> Result<bool, String> {
     Ok(true)
 }
 
+pub fn run_value(executable: &str) -> String {
+    format!("\"{}\" {BACKGROUND_FLAG}", executable.replace('"', ""))
+}
+
+#[cfg(target_os = "windows")]
+const RUN_SUBKEY: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+#[cfg(target_os = "windows")]
+const RUN_VALUE_NAME: &str = "Soundscape";
+
+#[cfg(target_os = "windows")]
+fn wide(text: &str) -> Vec<u16> {
+    text.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+#[cfg(target_os = "windows")]
+pub async fn set(on: bool) -> Result<bool, String> {
+    use windows_sys::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SUCCESS};
+    use windows_sys::Win32::System::Registry::{
+        RegCloseKey, RegCreateKeyExW, RegDeleteValueW, RegOpenKeyExW, RegSetValueExW, HKEY,
+        HKEY_CURRENT_USER, KEY_SET_VALUE, REG_SZ,
+    };
+
+    let subkey = wide(RUN_SUBKEY);
+    let value_name = wide(RUN_VALUE_NAME);
+    if on {
+        let executable = std::env::current_exe().map_err(|error| error.to_string())?;
+        let command = run_value(&executable.to_string_lossy());
+        let data = wide(&command);
+        let byte_len = u32::try_from(data.len().saturating_mul(std::mem::size_of::<u16>()))
+            .map_err(|_| "Autostart path is too long.".to_string())?;
+        let mut key: HKEY = std::ptr::null_mut();
+        let status = unsafe {
+            RegCreateKeyExW(
+                HKEY_CURRENT_USER,
+                subkey.as_ptr(),
+                0,
+                std::ptr::null(),
+                0,
+                KEY_SET_VALUE,
+                std::ptr::null(),
+                &mut key,
+                std::ptr::null_mut(),
+            )
+        };
+        if status != ERROR_SUCCESS || key.is_null() {
+            return Err(format!("RegCreateKeyExW failed ({status})"));
+        }
+        let wrote = unsafe {
+            let result = RegSetValueExW(
+                key,
+                value_name.as_ptr(),
+                0,
+                REG_SZ,
+                data.as_ptr().cast(),
+                byte_len,
+            );
+            RegCloseKey(key);
+            result
+        };
+        if wrote == ERROR_SUCCESS {
+            Ok(true)
+        } else {
+            Err(format!("RegSetValueExW failed ({wrote})"))
+        }
+    } else {
+        let mut key: HKEY = std::ptr::null_mut();
+        let status = unsafe {
+            RegOpenKeyExW(
+                HKEY_CURRENT_USER,
+                subkey.as_ptr(),
+                0,
+                KEY_SET_VALUE,
+                &mut key,
+            )
+        };
+        if status == ERROR_FILE_NOT_FOUND {
+            return Ok(true);
+        }
+        if status != ERROR_SUCCESS || key.is_null() {
+            return Err(format!("RegOpenKeyExW failed ({status})"));
+        }
+        let deleted = unsafe {
+            let result = RegDeleteValueW(key, value_name.as_ptr());
+            RegCloseKey(key);
+            result
+        };
+        if deleted == ERROR_SUCCESS || deleted == ERROR_FILE_NOT_FOUND {
+            Ok(true)
+        } else {
+            Err(format!("RegDeleteValueW failed ({deleted})"))
+        }
+    }
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "windows")))]
+pub async fn set(_on: bool) -> Result<bool, String> {
+    Err("Starting at login isn't supported on this system.".into())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    #[test]
+    fn formats_windows_autostart_command() {
+        assert_eq!(
+            run_value(r"C:\Users\me\AppData\Local\Programs\Soundscape\soundscape-desktop.exe"),
+            r#""C:\Users\me\AppData\Local\Programs\Soundscape\soundscape-desktop.exe" --background"#
+        );
+    }
+
+    #[cfg(target_os = "linux")]
     #[test]
     fn predicts_portal_request_path_from_unique_name() {
         assert_eq!(
@@ -177,6 +310,7 @@ mod tests {
         );
     }
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn writes_a_login_entry_that_starts_hidden() {
         let entry = desktop_entry("/home/me/My Apps/soundscape-desktop");
@@ -186,6 +320,7 @@ mod tests {
         assert!(desktop_entry("/odd/$name\"x").contains(r#"Exec="/odd/\$name\"x" --background"#));
     }
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn adds_and_removes_the_entry() {
         let home = std::env::temp_dir().join(format!(

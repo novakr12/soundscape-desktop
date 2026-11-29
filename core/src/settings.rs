@@ -40,10 +40,10 @@ pub struct SettingsView {
     pub discord: bool,
     pub native_player: bool,
     pub cpu_rendering: bool,
-    pub cpu_rendering_now: bool,
+    pub cpu_rendering_now: Option<bool>,
     pub faster_scripts: bool,
-    pub faster_scripts_now: bool,
-    pub memory_limit: u32,
+    pub faster_scripts_now: Option<bool>,
+    pub memory_limit: Option<u32>,
     pub keep_window: i64,
     pub smooth_scrolling: bool,
     pub visualizer: bool,
@@ -97,7 +97,17 @@ pub fn view(app: &AppHandle) -> SettingsView {
     let state = app.state::<AppState>();
     let config = state.config();
     let status = state.status();
-    let running = app.host().running();
+    #[cfg(target_os = "linux")]
+    let (cpu_rendering_now, faster_scripts_now, memory_limit) = {
+        let running = app.host().running();
+        (
+            Some(running.cpu_rendering),
+            Some(running.faster_scripts),
+            Some(config.memory_limit.unwrap_or(crate::MEMORY_LIMIT_MB)),
+        )
+    };
+    #[cfg(not(target_os = "linux"))]
+    let (cpu_rendering_now, faster_scripts_now, memory_limit) = (None, None, None);
     SettingsView {
         server: config
             .server
@@ -115,10 +125,10 @@ pub fn view(app: &AppHandle) -> SettingsView {
         discord: config.discord,
         native_player: config.native_player,
         cpu_rendering: config.cpu_rendering,
-        cpu_rendering_now: running.cpu_rendering,
+        cpu_rendering_now,
         faster_scripts: config.faster_scripts,
-        faster_scripts_now: running.faster_scripts,
-        memory_limit: config.memory_limit.unwrap_or(crate::MEMORY_LIMIT_MB),
+        faster_scripts_now,
+        memory_limit,
         keep_window: crate::allowed_keep_window(
             config.keep_window.unwrap_or(crate::KEEP_WINDOW_SECONDS),
         ),

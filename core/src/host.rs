@@ -3,6 +3,7 @@ use std::collections::HashMap;
 use std::fmt;
 use std::future::Future;
 use std::ops::Deref;
+#[cfg(not(target_os = "windows"))]
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex, OnceLock};
 use url::Url;
@@ -318,6 +319,7 @@ impl WebviewWindowBuilder {
 
 pub const APP_ID: &str = "io.github.novakr12.SoundscapeDesktop";
 
+#[cfg(not(target_os = "windows"))]
 pub fn open_url(url: &str) -> std::result::Result<(), String> {
     Command::new("xdg-open")
         .arg(url)
@@ -327,4 +329,28 @@ pub fn open_url(url: &str) -> std::result::Result<(), String> {
         .spawn()
         .map(|_| ())
         .map_err(|error| error.to_string())
+}
+
+#[cfg(target_os = "windows")]
+pub fn open_url(url: &str) -> std::result::Result<(), String> {
+    use windows_sys::Win32::UI::Shell::ShellExecuteW;
+    use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+
+    let verb: Vec<u16> = "open\0".encode_utf16().collect();
+    let target: Vec<u16> = url.encode_utf16().chain(std::iter::once(0)).collect();
+    let result = unsafe {
+        ShellExecuteW(
+            std::ptr::null_mut(),
+            verb.as_ptr(),
+            target.as_ptr(),
+            std::ptr::null(),
+            std::ptr::null(),
+            SW_SHOWNORMAL,
+        )
+    };
+    if (result as isize) > 32 {
+        Ok(())
+    } else {
+        Err(format!("ShellExecuteW failed ({})", result as isize))
+    }
 }

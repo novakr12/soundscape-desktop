@@ -1,22 +1,32 @@
 use crate::host::{AppHandle, Manager};
 use crate::submit::Failure;
 use crate::AppState;
+#[cfg(target_os = "linux")]
 use futures_util::StreamExt;
 use serde::Deserialize;
+#[cfg(target_os = "linux")]
 use std::collections::HashMap;
+#[cfg(target_os = "linux")]
 use std::sync::Mutex;
 use std::time::Duration;
+#[cfg(target_os = "linux")]
 use tokio::sync::OnceCell;
 use url::Url;
+#[cfg(target_os = "linux")]
 use zbus::message::Type;
+#[cfg(target_os = "linux")]
 use zbus::{Connection, MatchRule, MessageStream};
 
 const EVERY: Duration = Duration::from_secs(60);
 const FIRST: Duration = Duration::from_secs(10);
 const AT_MOST: usize = 3;
+#[cfg(any(target_os = "linux", target_os = "windows", test))]
 const REMEMBERED: usize = 50;
+#[cfg(target_os = "linux")]
 const NOTIFICATIONS: &str = "org.freedesktop.Notifications";
+#[cfg(target_os = "linux")]
 const NOTIFICATIONS_PATH: &str = "/org/freedesktop/Notifications";
+#[cfg(target_os = "linux")]
 const OPEN_ACTION: &str = "default";
 pub const NOTIFICATIONS_PAGE: &str = "/notifications";
 
@@ -27,7 +37,9 @@ pub enum Click {
     Downloads,
 }
 
+#[cfg(target_os = "linux")]
 static LISTENING: OnceCell<()> = OnceCell::const_new();
+#[cfg(target_os = "linux")]
 static WAITING: Mutex<Vec<(u32, Click)>> = Mutex::new(Vec::new());
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
@@ -81,6 +93,7 @@ pub fn summary(items: &[Item]) -> Vec<(String, String, Click)> {
     all
 }
 
+#[cfg(any(target_os = "linux", test))]
 pub fn remember(waiting: &mut Vec<(u32, Click)>, id: u32, click: Click) {
     waiting.retain(|(seen, _)| *seen != id);
     waiting.push((id, click));
@@ -90,11 +103,13 @@ pub fn remember(waiting: &mut Vec<(u32, Click)>, id: u32, click: Click) {
     }
 }
 
+#[cfg(any(target_os = "linux", test))]
 pub fn clicked(waiting: &mut Vec<(u32, Click)>, id: u32) -> Option<Click> {
     let at = waiting.iter().position(|(seen, _)| *seen == id)?;
     Some(waiting.remove(at).1)
 }
 
+#[cfg(any(target_os = "linux", target_os = "windows"))]
 fn open(app: &AppHandle, click: Click) {
     match click {
         Click::Window => crate::show(app),
@@ -112,6 +127,7 @@ fn open(app: &AppHandle, click: Click) {
     }
 }
 
+#[cfg(target_os = "linux")]
 async fn listen(app: AppHandle, connection: Connection) -> zbus::Result<()> {
     let rule = MatchRule::builder()
         .msg_type(Type::Signal)
@@ -137,6 +153,7 @@ async fn listen(app: AppHandle, connection: Connection) -> zbus::Result<()> {
     Ok(())
 }
 
+#[cfg(target_os = "linux")]
 async fn bus(app: &AppHandle) -> zbus::Result<Connection> {
     let connection = crate::bus::session().await?;
     LISTENING
@@ -154,6 +171,7 @@ async fn bus(app: &AppHandle) -> zbus::Result<Connection> {
     Ok(connection)
 }
 
+#[cfg(target_os = "linux")]
 async fn send(app: &AppHandle, title: &str, body: &str, click: Click) -> zbus::Result<()> {
     let connection = bus(app).await?;
     let hints: HashMap<&str, zbus::zvariant::Value<'_>> = HashMap::from([(
@@ -196,11 +214,209 @@ pub async fn fetch(server: &Url, token: &str, after: Option<i64>) -> Result<Vec<
         .map(|answer| answer.notifications)
 }
 
+#[cfg(target_os = "linux")]
 pub async fn show(app: &AppHandle, title: &str, body: &str, click: Click) -> Result<(), String> {
     send(app, title, body, click).await.map_err(|error| {
         eprintln!("Couldn't show the notification \"{title}\": {error}");
         error.to_string()
     })
+}
+
+pub fn escape_xml(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for ch in text.chars() {
+        if ch.is_control() && !matches!(ch, '\t' | '\n' | '\r') {
+            continue;
+        }
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&apos;"),
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+
+pub fn toast_xml(title: &str, body: &str) -> String {
+    format!(
+        "<toast><visual><binding template=\"ToastGeneric\"><text>{}</text><text>{}</text></binding></visual></toast>",
+        escape_xml(title),
+        escape_xml(body),
+    )
+}
+
+#[cfg(target_os = "windows")]
+pub fn set_process_aumid() {
+    use windows_sys::Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID;
+
+    let id: Vec<u16> = crate::host::APP_ID
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
+    unsafe {
+        let _ = SetCurrentProcessExplicitAppUserModelID(id.as_ptr());
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+pub fn set_process_aumid() {}
+
+#[cfg(target_os = "windows")]
+mod windows_toast {
+    use super::*;
+    use std::collections::VecDeque;
+    use std::path::PathBuf;
+    use std::sync::{Mutex, OnceLock};
+    use windows::core::{IInspectable, HSTRING};
+    use windows::Data::Xml::Dom::XmlDocument;
+    use windows::Foundation::TypedEventHandler;
+    use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_MULTITHREADED};
+    use windows::UI::Notifications::{ToastNotification, ToastNotificationManager};
+    use windows_sys::Win32::Foundation::ERROR_SUCCESS;
+    use windows_sys::Win32::System::Registry::{
+        RegCloseKey, RegCreateKeyExW, RegSetValueExW, HKEY, HKEY_CURRENT_USER, KEY_SET_VALUE,
+        REG_SZ,
+    };
+
+    const TOAST_ICON_PNG: &[u8] = include_bytes!("../../icons/128x128.png");
+    static REGISTERED: OnceLock<()> = OnceLock::new();
+    static ACTIVE_TOASTS: Mutex<VecDeque<ToastNotification>> = Mutex::new(VecDeque::new());
+
+    struct ComGuard(bool);
+
+    impl ComGuard {
+        fn mta() -> Self {
+            let hr = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+            Self(hr.is_ok())
+        }
+    }
+
+    impl Drop for ComGuard {
+        fn drop(&mut self) {
+            if self.0 {
+                unsafe { CoUninitialize() };
+            }
+        }
+    }
+
+    fn wide(text: &str) -> Vec<u16> {
+        text.encode_utf16().chain(std::iter::once(0)).collect()
+    }
+
+    fn set_reg_sz(key: HKEY, name: &str, value: &str) {
+        let name_wide = wide(name);
+        let data_wide = wide(value);
+        if let Ok(byte_len) =
+            u32::try_from(data_wide.len().saturating_mul(std::mem::size_of::<u16>()))
+        {
+            unsafe {
+                RegSetValueExW(
+                    key,
+                    name_wide.as_ptr(),
+                    0,
+                    REG_SZ,
+                    data_wide.as_ptr().cast(),
+                    byte_len,
+                );
+            }
+        }
+    }
+
+    fn ensure_aumid_registered() {
+        REGISTERED.get_or_init(|| {
+            let dir = std::env::var_os("LOCALAPPDATA")
+                .filter(|value| !value.is_empty())
+                .map(PathBuf::from)
+                .unwrap_or_else(std::env::temp_dir)
+                .join(crate::IDENTIFIER);
+            let icon_path = dir.join("icon.png");
+            if std::fs::create_dir_all(dir).is_ok() && !icon_path.exists() {
+                let _ = std::fs::write(&icon_path, TOAST_ICON_PNG);
+            }
+
+            let subkey = wide(&format!(
+                "Software\\Classes\\AppUserModelId\\{}",
+                crate::host::APP_ID
+            ));
+            let mut key: HKEY = std::ptr::null_mut();
+            let status = unsafe {
+                RegCreateKeyExW(
+                    HKEY_CURRENT_USER,
+                    subkey.as_ptr(),
+                    0,
+                    std::ptr::null(),
+                    0,
+                    KEY_SET_VALUE,
+                    std::ptr::null(),
+                    &mut key,
+                    std::ptr::null_mut(),
+                )
+            };
+            if status == ERROR_SUCCESS && !key.is_null() {
+                set_reg_sz(key, "DisplayName", "Soundscape");
+                if icon_path.is_file() {
+                    set_reg_sz(key, "IconUri", &icon_path.to_string_lossy());
+                }
+                unsafe {
+                    RegCloseKey(key);
+                }
+            }
+        });
+    }
+
+    pub fn show_sync(app: AppHandle, xml: String, click: Click) -> Result<(), String> {
+        ensure_aumid_registered();
+        let _com = ComGuard::mta();
+        let doc = XmlDocument::new().map_err(|error| error.to_string())?;
+        doc.LoadXml(&HSTRING::from(xml))
+            .map_err(|error| error.to_string())?;
+        let toast =
+            ToastNotification::CreateToastNotification(&doc).map_err(|error| error.to_string())?;
+        let handler =
+            TypedEventHandler::<ToastNotification, IInspectable>::new(move |_sender, _args| {
+                open(&app, click.clone());
+                Ok(())
+            });
+        let _ = toast.Activated(&handler);
+        let notifier = ToastNotificationManager::CreateToastNotifierWithId(&HSTRING::from(
+            crate::host::APP_ID,
+        ))
+        .map_err(|error| error.to_string())?;
+        notifier.Show(&toast).map_err(|error| error.to_string())?;
+        if let Ok(mut active) = ACTIVE_TOASTS.lock() {
+            active.push_back(toast);
+            while active.len() > REMEMBERED {
+                active.pop_front();
+            }
+        }
+        Ok(())
+    }
+}
+
+#[cfg(target_os = "windows")]
+pub async fn show(app: &AppHandle, title: &str, body: &str, click: Click) -> Result<(), String> {
+    let xml = toast_xml(title, body);
+    let app = app.clone();
+    tokio::task::spawn_blocking(move || windows_toast::show_sync(app, xml, click))
+        .await
+        .map_err(|error| error.to_string())?
+        .map_err(|error| {
+            eprintln!("Couldn't show the notification \"{title}\": {error}");
+            error
+        })
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "windows")))]
+pub async fn show(
+    _app: &AppHandle,
+    _title: &str,
+    _body: &str,
+    _click: Click,
+) -> Result<(), String> {
+    Err("Desktop notifications aren't supported on this system.".into())
 }
 
 pub async fn run(app: AppHandle) {
@@ -324,5 +540,13 @@ mod tests {
         }
         assert_eq!(waiting.len(), REMEMBERED);
         assert_eq!(clicked(&mut waiting, 4), None);
+    }
+
+    #[test]
+    fn builds_escaped_windows_toast_xml() {
+        let xml = toast_xml("A & <B>\x07", "She said \"hi\" & 'bye'");
+        assert!(xml.contains("<text>A &amp; &lt;B&gt;</text>"));
+        assert!(xml.contains("<text>She said &quot;hi&quot; &amp; &apos;bye&apos;</text>"));
+        assert!(!xml.contains('\x07'));
     }
 }

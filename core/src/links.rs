@@ -1,14 +1,17 @@
 use crate::host::AppHandle;
+#[cfg(target_os = "linux")]
 use std::collections::HashMap;
 use url::Url;
+#[cfg(target_os = "linux")]
 use zbus::zvariant::Value;
 
-pub use soundscape_protocol::SAME_WINDOW;
+pub use soundscape_protocol::same_window_script;
 
 pub fn openable(target: &Url) -> bool {
     matches!(target.scheme(), "http" | "https" | "mailto")
 }
 
+#[cfg(target_os = "linux")]
 async fn through_portal(target: &str) -> zbus::Result<()> {
     let connection = crate::bus::session().await?;
     let options: HashMap<&str, Value<'_>> = HashMap::new();
@@ -30,6 +33,7 @@ pub fn open(_app: &AppHandle, target: &Url) {
     }
     let target = target.to_string();
     crate::host::async_runtime::spawn(async move {
+        #[cfg(target_os = "linux")]
         if through_portal(&target).await.is_ok() {
             return;
         }
@@ -47,9 +51,9 @@ mod tests {
     fn tells_the_page_which_version_it_runs_in() {
         let line = format!(
             r#"Object.defineProperty(window, "soundscapeDesktopVersion", {{ value: "{}" }});"#,
-            env!("CARGO_PKG_VERSION")
+            soundscape_protocol::VERSION
         );
-        assert!(SAME_WINDOW.contains(&line));
+        assert!(same_window_script().contains(&line));
     }
 
     #[test]

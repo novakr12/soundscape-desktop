@@ -49,7 +49,10 @@ pub fn client() -> reqwest::Client {
                 .read_timeout(Duration::from_secs(90))
                 .pool_max_idle_per_host(2)
                 .pool_idle_timeout(Duration::from_secs(30))
-                .user_agent(concat!("SoundscapeDesktop/", env!("CARGO_PKG_VERSION")))
+                .user_agent(format!(
+                    "SoundscapeDesktop/{}",
+                    soundscape_protocol::VERSION
+                ))
                 .build()
                 .expect("HTTP client")
         })

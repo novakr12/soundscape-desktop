@@ -23,7 +23,7 @@ fn metadata(track: &Track, player: &str) -> Value {
     let mut info = json!({
         "media_player": player,
         "submission_client": "Soundscape Desktop",
-        "submission_client_version": env!("CARGO_PKG_VERSION"),
+        "submission_client_version": soundscape_protocol::VERSION,
     });
     if let Some(length) = track.length_ms {
         info["duration_ms"] = json!(length);

@@ -554,6 +554,7 @@ pub enum Command {
 pub struct Snapshot {
     pub track: Track,
     pub playing: bool,
+    pub loading: bool,
     pub time: f64,
     pub duration: Option<f64>,
     pub volume: f64,
@@ -926,6 +927,7 @@ struct Engine {
     muted: bool,
     levelling: bool,
     want_playing: bool,
+    buffering: bool,
     seek_when_ready: Option<f64>,
     released: bool,
     resume_time: f64,
@@ -1104,6 +1106,7 @@ impl Engine {
             return;
         };
         let _ = self.playbin.set_state(gst::State::Null);
+        self.buffering = false;
         self.heard_ahead.clear();
         self.playbin.set_property("uri", uri.as_str());
         self.seek_when_ready = (time > 0.5).then_some(time);
@@ -1135,6 +1138,7 @@ impl Engine {
             return;
         };
         let _ = self.playbin.set_state(gst::State::Null);
+        self.buffering = false;
         self.heard_ahead.clear();
         self.playbin.set_property("uri", uri.as_str());
         self.seek_when_ready = (pos > 0.5).then_some(pos);
@@ -1431,6 +1435,7 @@ impl Engine {
                 }
             }
             Command::Stop => {
+                self.buffering = false;
                 let _ = self.playbin.set_state(gst::State::Null);
                 trim_heap();
                 return false;
@@ -1446,6 +1451,7 @@ impl Engine {
         while let Some(message) = bus.timed_pop(gst::ClockTime::ZERO) {
             match message.view() {
                 gst::MessageView::StreamStart(_) => {
+                    self.buffering = false;
                     let moved = {
                         let mut queue = self.queue.lock().expect("queue lock");
                         match queue.coming.take() {
@@ -1475,6 +1481,7 @@ impl Engine {
                     self.failures = 0;
                 }
                 gst::MessageView::Eos(_) => {
+                    self.buffering = false;
                     if matches!(self.sleep, Some(Sleep::AfterSong)) {
                         self.sleep = None;
                         let next = {
@@ -1514,6 +1521,7 @@ impl Engine {
                     }
                 }
                 gst::MessageView::Error(_) => {
+                    self.buffering = false;
                     self.failures += 1;
                     let (at, length, repeat) = {
                         let queue = self.queue.lock().expect("queue lock");
@@ -1536,6 +1544,9 @@ impl Engine {
                         }
                     }
                 }
+                gst::MessageView::Buffering(buffering) => {
+                    self.buffering = buffering.percent() < 100;
+                }
                 gst::MessageView::Element(element) if self.visualizer.on => {
                     if let Some(heard) = element.structure().and_then(read_spectrum) {
                         self.heard_ahead.push_back(heard);
@@ -1546,11 +1557,26 @@ impl Engine {
         }
     }
 
+    fn is_loading(&self) -> bool {
+        if !self.want_playing || self.released {
+            return false;
+        }
+        let (_, current, _) = self.playbin.state(gst::ClockTime::ZERO);
+        playback_loading(
+            self.want_playing,
+            self.released,
+            current,
+            self.buffering,
+            self.seek_when_ready.is_some(),
+        )
+    }
+
     fn show_spectrum(&mut self) {
         let live = self.visualizer.on
             && self.spectrum_element.is_some()
             && self.want_playing
-            && !self.released;
+            && !self.released
+            && !self.is_loading();
         if live {
             if let Some(mags) = self
                 .playbin
@@ -1588,7 +1614,7 @@ impl Engine {
     }
 
     fn listen(&mut self) {
-        if !self.want_playing || self.released {
+        if !self.want_playing || self.released || self.is_loading() {
             self.last = None;
             return;
         }
@@ -1631,6 +1657,7 @@ impl Engine {
             .and_then(|at| queue.tracks.get(at));
         let position = self.position();
         let playing = self.want_playing && !self.released;
+        let loading = self.is_loading();
         let effective_volume = if self.muted { 0.0 } else { self.volume };
         let preview = Preview {
             title: track.title.clone(),
@@ -1638,6 +1665,7 @@ impl Engine {
             album: track.album.clone(),
             cover: cover_for(&self.server, track),
             playing,
+            loading,
             position,
             length: self.stream_length().or(track.duration),
             has_next: next_index(
@@ -1662,6 +1690,7 @@ impl Engine {
         let snapshot = Snapshot {
             track: track.clone(),
             playing,
+            loading,
             time: position,
             duration: self.stream_length().or(track.duration),
             volume: effective_volume,
@@ -1681,6 +1710,16 @@ impl Engine {
         shown.preview = Some(preview);
         shown.snapshot = Some(snapshot);
     }
+}
+
+fn playback_loading(
+    want_playing: bool,
+    released: bool,
+    state: gst::State,
+    buffering: bool,
+    seek_when_ready: bool,
+) -> bool {
+    want_playing && !released && (buffering || seek_when_ready || state != gst::State::Playing)
 }
 
 fn audio_sink() -> Option<gst::Element> {
@@ -1750,6 +1789,7 @@ pub fn start(
         muted: handover.muted,
         levelling: handover.levelling,
         want_playing: handover.playing,
+        buffering: false,
         seek_when_ready: None,
         seek_target: std::cell::Cell::new(None),
         last_shown: std::cell::Cell::new(initial_time),
@@ -1835,6 +1875,7 @@ pub fn start(
                 let prev_released = engine.released;
                 let was_playing = engine.want_playing;
                 let prev_sleep = engine.sleep;
+                let prev_loading = engine.is_loading();
                 engine.step_sleep();
                 if engine.want_playing
                     || engine.fade.is_some()
@@ -1851,6 +1892,7 @@ pub fn start(
                     engine.listen();
                     engine.release_when_quiet();
                 }
+                let now_loading = engine.is_loading();
                 if was_command
                     || was_playing
                     || engine.want_playing
@@ -1858,8 +1900,13 @@ pub fn start(
                     || engine.outgoing.is_some()
                     || engine.released != prev_released
                     || engine.sleep != prev_sleep
+                    || now_loading != prev_loading
                 {
                     engine.publish();
+                }
+                if now_loading != prev_loading {
+                    crate::native_link::wake();
+                    crate::mini::wake();
                 }
                 engine.show_spectrum();
             }
@@ -2367,5 +2414,52 @@ mod tests {
             boosted_peak > cut_peak + 10.0,
             "expected +12 dB at 474 Hz ({boosted_peak} dB) to be >10 dB hotter than -12 dB ({cut_peak} dB)"
         );
+    }
+
+    #[test]
+    fn reports_loading_only_when_playing_and_not_ready() {
+        assert!(!playback_loading(
+            false,
+            false,
+            gst::State::Paused,
+            true,
+            true
+        ));
+        assert!(!playback_loading(true, true, gst::State::Null, true, true));
+        assert!(playback_loading(
+            true,
+            false,
+            gst::State::Paused,
+            false,
+            false
+        ));
+        assert!(playback_loading(
+            true,
+            false,
+            gst::State::Ready,
+            false,
+            false
+        ));
+        assert!(playback_loading(
+            true,
+            false,
+            gst::State::Playing,
+            true,
+            false
+        ));
+        assert!(playback_loading(
+            true,
+            false,
+            gst::State::Playing,
+            false,
+            true
+        ));
+        assert!(!playback_loading(
+            true,
+            false,
+            gst::State::Playing,
+            false,
+            false
+        ));
     }
 }

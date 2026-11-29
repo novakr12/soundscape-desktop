@@ -338,7 +338,13 @@ impl Player {
             }
         }
         let same_song = view.title == self.view.title && view.kind == self.view.kind;
-        if self.seek_hold.is_none() && same_song && view.playing && self.view.playing {
+        if self.seek_hold.is_none()
+            && same_song
+            && view.playing
+            && self.view.playing
+            && !view.loading
+            && !self.view.loading
+        {
             let shown = self.position();
             if let Some(at) = view.position_ms
                 && at < shown
@@ -393,7 +399,7 @@ impl Player {
             return at;
         }
         let mut at = self.view.position_ms.unwrap_or(0);
-        if self.view.playing {
+        if self.view.playing && !self.view.loading {
             at += self.received.elapsed().as_millis() as u64;
         }
         match self.length() {
@@ -623,7 +629,11 @@ impl ApplicationHandler<Event> for Player {
             self.redraw();
         }
         let mut earliest: Option<Instant> = None;
-        if self.shown.is_some() && self.view.playing && self.dragging.is_none() {
+        if self.shown.is_some()
+            && self.view.playing
+            && !self.view.loading
+            && self.dragging.is_none()
+        {
             let due = match self.next_tick {
                 Some(due) if now < due => due,
                 _ => {

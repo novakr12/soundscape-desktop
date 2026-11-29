@@ -31,6 +31,7 @@ const READ: &str = r#"(() => {
     album: meta.album || null,
     cover: meta.artwork?.[0]?.src ?? null,
     playing: !audio.paused && !audio.ended,
+    loading: !audio.paused && !audio.ended && audio.readyState < 2,
     position: Number.isFinite(audio.currentTime) ? audio.currentTime : 0,
     length: Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : (() => {
       try {
@@ -89,6 +90,8 @@ pub struct Preview {
     pub album: Option<String>,
     pub cover: Option<String>,
     pub playing: bool,
+    #[serde(default)]
+    pub loading: bool,
     pub position: f64,
     pub length: Option<f64>,
     #[serde(default, rename = "hasNext")]
@@ -779,6 +782,7 @@ mod tests {
                 album: None,
                 cover: None,
                 playing: true,
+                loading: false,
                 position: 3.0,
                 length: Some(60.0),
                 has_next: true,
@@ -843,6 +847,7 @@ mod tests {
             album: Some("Dopesmoker".into()),
             cover: Some("https://box.tail1234.ts.net/api/navidrome/cover/al-1".into()),
             playing: true,
+            loading: false,
             position: 10.0,
             length: Some(3800.0),
             has_next: false,

@@ -98,6 +98,14 @@
   </supports>
 
   <releases>
+    <release version="0.16.1" date="2026-11-28">
+      <description>
+        <ul>
+          <li>Remove the box rendered around radio buttons in the built-in window</li>
+          <li>Report buffering state while loading tracks and pause the playback clock, mini player timer, visualizer, and Discord presence until audio is ready</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.16.0" date="2026-11-28">
       <description>
         <ul>

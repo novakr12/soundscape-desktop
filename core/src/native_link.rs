@@ -463,6 +463,7 @@ pub fn report_json(id: &str, name: &str, snapshot: Option<&Snapshot>, volume: f6
         Some(now) => json!({
             "track": track_json(&now.track),
             "playing": now.playing,
+            "loading": now.playing && now.loading,
             "time": if now.time.is_finite() && now.time > 0.0 { now.time } else { 0.0 },
             "duration": now.duration.filter(|length| length.is_finite() && *length > 0.0),
             "volume": now.volume.clamp(0.0, 1.0),
@@ -480,6 +481,7 @@ pub fn report_json(id: &str, name: &str, snapshot: Option<&Snapshot>, volume: f6
         None => json!({
             "track": null,
             "playing": false,
+            "loading": false,
             "time": 0,
             "duration": null,
             "volume": volume.clamp(0.0, 1.0),
@@ -657,6 +659,10 @@ static VOLUME_SAVE: AtomicU64 = AtomicU64::new(0);
 static EQ_SAVE: AtomicU64 = AtomicU64::new(0);
 const IDLE_EVERY: Duration = Duration::from_secs(5);
 const VOLUME_SAVE_AFTER: Duration = Duration::from_millis(300);
+
+pub(crate) fn wake() {
+    RUN_WAKE.notify_one();
+}
 
 fn reset_report() {
     *LAST_REPORT.lock().expect("report lock") = None;
@@ -1385,6 +1391,7 @@ pub type ChangeKey = (
     Option<String>,
     Option<String>,
     bool,
+    bool,
     String,
     i64,
     Option<String>,
@@ -1398,6 +1405,7 @@ pub fn change_key(snapshot: Option<&Snapshot>) -> Option<ChangeKey> {
             now.track.album.clone(),
             now.track.cover.clone(),
             now.playing,
+            now.loading,
             format!(
                 "{}{}",
                 now.repeat,
@@ -1651,6 +1659,7 @@ mod tests {
         let snapshot = |left: usize, repeat: &str| Snapshot {
             track: track("now"),
             playing: true,
+            loading: false,
             time: 10.0,
             duration: Some(200.0),
             volume: 0.8,
@@ -1733,6 +1742,7 @@ mod tests {
         let now = Snapshot {
             track: track("a"),
             playing: true,
+            loading: false,
             time: 12.0,
             duration: Some(200.0),
             volume: 0.6,
@@ -1745,6 +1755,8 @@ mod tests {
             serde_json::from_str(&report_json("abcdefgh12", "Desktop app", Some(&now), 0.8))
                 .unwrap();
         assert_eq!(report["kind"], "desktop");
+        assert_eq!(report["state"]["playing"], true);
+        assert_eq!(report["state"]["loading"], false);
         assert_eq!(report["state"]["track"]["trackId"], "a");
         assert_eq!(report["state"]["track"]["songId"], "nd-a");
         assert_eq!(report["state"]["upNext"][0]["title"], "Song b");
@@ -1752,9 +1764,24 @@ mod tests {
         assert_eq!(report["state"]["shuffle"], true);
         assert_eq!(report["state"]["sleep"]["kind"], "time");
         assert_eq!(report["state"]["sleep"]["left"], 120.0);
+        let buffering = Snapshot {
+            loading: true,
+            ..now.clone()
+        };
+        let loading_report: Value = serde_json::from_str(&report_json(
+            "abcdefgh12",
+            "Desktop app",
+            Some(&buffering),
+            0.8,
+        ))
+        .unwrap();
+        assert_eq!(loading_report["state"]["playing"], true);
+        assert_eq!(loading_report["state"]["loading"], true);
         let idle: Value =
             serde_json::from_str(&report_json("abcdefgh12", "Desktop app", None, 0.5)).unwrap();
         assert_eq!(idle["state"]["track"], Value::Null);
+        assert_eq!(idle["state"]["playing"], false);
+        assert_eq!(idle["state"]["loading"], false);
         assert_eq!(idle["state"]["volume"], 0.5);
         assert_eq!(idle["state"]["sleep"], Value::Null);
         assert!(report_script("{}").contains("soundscapeNativeReport"));
@@ -1862,6 +1889,7 @@ mod tests {
         let now = Snapshot {
             track: track("a"),
             playing: true,
+            loading: false,
             time: 12.0,
             duration: Some(200.0),
             volume: 0.6,
@@ -1875,6 +1903,11 @@ mod tests {
             ..now.clone()
         };
         assert_eq!(change_key(Some(&now)), change_key(Some(&later)));
+        let loading = Snapshot {
+            loading: true,
+            ..now.clone()
+        };
+        assert_ne!(change_key(Some(&now)), change_key(Some(&loading)));
         let sleeping = Snapshot {
             sleep: Some(SleepSnapshot::AfterSong),
             ..now.clone()

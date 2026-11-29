@@ -1679,4 +1679,13 @@ mod tests {
         assert!(CONTROLS.contains("textarea::selection"));
         assert!(CONTROLS.contains("color-mix(in srgb, var(--accent, #1db954) 32%, transparent)"));
     }
+
+    #[test]
+    fn clears_servo_radio_button_box() {
+        assert!(CONTROLS.contains("input[type=\"radio\"]"));
+        assert!(CONTROLS.contains("background: transparent;"));
+        assert!(CONTROLS.contains("border: 0;"));
+        assert!(CONTROLS.contains("border-radius: 50%;"));
+        assert!(CONTROLS.contains("padding: 0;"));
+    }
 }

@@ -224,7 +224,7 @@ fn current(app: &AppHandle) -> Option<Playing> {
     }
     state
         .preview()
-        .filter(|preview| preview.playing)
+        .filter(|preview| preview.playing && !preview.loading)
         .map(|preview| Playing {
             song: Song {
                 title: preview.title,

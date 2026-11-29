@@ -71,6 +71,17 @@ input[type="checkbox"] {
   vertical-align: -2px;
 }
 
+input[type="radio"],
+input[type="radio"]:hover,
+input[type="radio"]:active,
+input[type="radio"]:checked {
+  background: transparent;
+  border: 0;
+  border-radius: 50%;
+  padding: 0;
+  box-shadow: none;
+}
+
 input[type="radio"]::before {
   border: 2px solid color-mix(in srgb, var(--muted, #888888) 80%, transparent);
   background: transparent;
@@ -91,6 +102,7 @@ input[type="radio"]:checked::after {
 }
 
 input[type="checkbox"] {
+  padding: 0;
   border: 2px solid color-mix(in srgb, var(--muted, #888888) 80%, transparent);
   border-radius: 3px;
   background: transparent;

@@ -84,6 +84,7 @@ pub struct MiniView {
     pub source: String,
     pub art: Option<String>,
     pub playing: bool,
+    pub loading: bool,
     pub position_ms: Option<u64>,
     pub length_ms: Option<u64>,
     pub can_skip: bool,
@@ -225,6 +226,7 @@ pub fn view(app: &AppHandle) -> MiniView {
                 .cover
                 .filter(|cover| cover.starts_with("https://") || cover.starts_with("http://")),
             playing: preview.playing,
+            loading: preview.loading,
             position_ms: Some((preview.position * 1000.0) as u64),
             length_ms: preview.length.map(|length| (length * 1000.0) as u64),
             can_skip: preview.has_previous,

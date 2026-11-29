@@ -6,6 +6,7 @@ use std::net::{IpAddr, Ipv4Addr};
 use std::path::PathBuf;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
+#[cfg(unix)]
 use tokio::net::UnixStream;
 use tokio::time::{sleep, timeout};
 
@@ -151,6 +152,12 @@ pub fn needs_update(before: Option<&Shown>, after: Option<&Shown>) -> bool {
 
 pub fn valid_app_id(text: &str) -> bool {
     (17..=20).contains(&text.len()) && text.chars().all(|c| c.is_ascii_digit())
+}
+
+pub fn pipe_paths() -> Vec<String> {
+    (0..10)
+        .map(|i| format!(r"\\.\pipe\discord-ipc-{i}"))
+        .collect()
 }
 
 pub fn socket_paths(runtime: Option<&str>, temp: Option<&str>) -> Vec<PathBuf> {
@@ -336,11 +343,35 @@ async fn read_frame<R: tokio::io::AsyncRead + Unpin>(stream: &mut R) -> std::io:
     Ok(())
 }
 
-async fn connect(app_id: &str) -> Option<UnixStream> {
+#[cfg(unix)]
+type Stream = UnixStream;
+
+#[cfg(windows)]
+type Stream = tokio::net::windows::named_pipe::NamedPipeClient;
+
+#[cfg(unix)]
+async fn connect(app_id: &str) -> Option<Stream> {
     let runtime = std::env::var("XDG_RUNTIME_DIR").ok();
     let temp = std::env::var("TMPDIR").ok();
     for path in socket_paths(runtime.as_deref(), temp.as_deref()) {
         let Ok(mut stream) = UnixStream::connect(&path).await else {
+            continue;
+        };
+        let hello = frame(HANDSHAKE, &json!({ "v": 1, "client_id": app_id }));
+        let wrote = timeout(Duration::from_secs(5), stream.write_all(&hello)).await;
+        if matches!(wrote, Ok(Ok(()))) && read_frame(&mut stream).await.is_ok() {
+            return Some(stream);
+        }
+    }
+    None
+}
+
+#[cfg(windows)]
+async fn connect(app_id: &str) -> Option<Stream> {
+    use tokio::net::windows::named_pipe::ClientOptions;
+
+    for path in pipe_paths() {
+        let Ok(mut stream) = ClientOptions::new().open(path) else {
             continue;
         };
         let hello = frame(HANDSHAKE, &json!({ "v": 1, "client_id": app_id }));
@@ -367,7 +398,7 @@ fn wanted(app: &AppHandle) -> Option<String> {
 }
 
 pub async fn run(app: AppHandle) {
-    let mut stream: Option<(String, UnixStream)> = None;
+    let mut stream: Option<(String, Stream)> = None;
     let mut shown: Option<Option<Shown>> = None;
     let mut looked: HashMap<Song, Cached> = HashMap::new();
     let mut nonce = 0u64;
@@ -459,6 +490,13 @@ mod tests {
         assert!(paths.contains(&PathBuf::from("/run/user/1000/snap.discord/discord-ipc-3")));
         assert_eq!(paths.last(), Some(&PathBuf::from("/tmp/discord-ipc-9")));
         assert_eq!(paths.len(), 40);
+        let pipes = pipe_paths();
+        assert_eq!(pipes[0], r"\\.\pipe\discord-ipc-0");
+        assert_eq!(
+            pipes.last().map(String::as_str),
+            Some(r"\\.\pipe\discord-ipc-9")
+        );
+        assert_eq!(pipes.len(), 10);
     }
 
     #[test]

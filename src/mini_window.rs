@@ -17,7 +17,9 @@ use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalSize, PhysicalPosition};
 use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
+#[cfg(target_os = "linux")]
 use winit::platform::wayland::EventLoopBuilderExtWayland;
+#[cfg(target_os = "linux")]
 use winit::platform::x11::EventLoopBuilderExtX11;
 use winit::window::{CursorIcon, Window, WindowId, WindowLevel};
 
@@ -138,8 +140,16 @@ pub fn problem(text: &str) {
 
 fn run(app: AppHandle, sender: mpsc::Sender<Option<EventLoopProxy<Event>>>) {
     let mut builder = EventLoop::<Event>::with_user_event();
-    EventLoopBuilderExtWayland::with_any_thread(&mut builder, true);
-    EventLoopBuilderExtX11::with_any_thread(&mut builder, true);
+    #[cfg(target_os = "linux")]
+    {
+        EventLoopBuilderExtWayland::with_any_thread(&mut builder, true);
+        EventLoopBuilderExtX11::with_any_thread(&mut builder, true);
+    }
+    #[cfg(target_os = "windows")]
+    {
+        use winit::platform::windows::EventLoopBuilderExtWindows;
+        EventLoopBuilderExtWindows::with_any_thread(&mut builder, true);
+    }
     let Ok(event_loop) = builder.build() else {
         let _ = sender.send(None);
         return;

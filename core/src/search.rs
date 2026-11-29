@@ -1,20 +1,33 @@
-use crate::host::{AppHandle, Manager};
+use crate::host::AppHandle;
+#[cfg(target_os = "linux")]
+use crate::host::Manager;
+#[cfg(target_os = "linux")]
 use crate::submit::Failure;
+#[cfg(target_os = "linux")]
 use crate::AppState;
+#[cfg(any(target_os = "linux", test))]
 use serde::Deserialize;
+#[cfg(target_os = "linux")]
 use std::collections::HashMap;
+#[cfg(target_os = "linux")]
 use std::sync::{Arc, Mutex};
 use url::Url;
+#[cfg(target_os = "linux")]
 use zbus::zvariant::{OwnedValue, Value};
+#[cfg(target_os = "linux")]
 use zbus::{interface, Connection};
 
+#[cfg(target_os = "linux")]
 pub const BUS_NAME: &str = "io.github.novakr12.SoundscapeDesktop.SearchProvider";
+#[cfg(target_os = "linux")]
 const PATH: &str = "/io/github/novakr12/SoundscapeDesktop/SearchProvider";
+#[cfg(target_os = "linux")]
 const ICON: &str = "io.github.novakr12.SoundscapeDesktop";
 const SHORTEST: usize = 2;
 const EXACT_MATCH: i32 = 100;
 const POSSIBLE_MATCH: i32 = 30;
 
+#[cfg(any(target_os = "linux", test))]
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 struct Artist {
     id: String,
@@ -23,6 +36,7 @@ struct Artist {
     url: String,
 }
 
+#[cfg(any(target_os = "linux", test))]
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 struct Song {
     id: String,
@@ -32,6 +46,7 @@ struct Song {
     url: String,
 }
 
+#[cfg(any(target_os = "linux", test))]
 #[derive(Debug, Deserialize)]
 struct Answer {
     artists: Vec<Artist>,
@@ -46,6 +61,7 @@ pub struct Hit {
     pub url: String,
 }
 
+#[cfg(any(target_os = "linux", test))]
 fn plays(count: u64) -> String {
     if count == 1 {
         "1 play".into()
@@ -54,6 +70,7 @@ fn plays(count: u64) -> String {
     }
 }
 
+#[cfg(any(target_os = "linux", test))]
 fn hits(answer: Answer) -> Vec<Hit> {
     let artists = answer.artists.into_iter().map(|artist| Hit {
         id: format!("artist:{}", artist.id),
@@ -88,20 +105,24 @@ pub fn page(server: &Url, path: &str) -> Option<Url> {
     (target.origin() == server.origin()).then_some(target)
 }
 
+#[cfg(target_os = "linux")]
 async fn fetch(server: &Url, token: &str, text: &str) -> Result<Vec<Hit>, Failure> {
     crate::server::get_json::<Answer>(server, token, "/api/search", &[("q", text)])
         .await
         .map(hits)
 }
 
+#[cfg(target_os = "linux")]
 const MAX_FOUND: usize = 500;
 
+#[cfg(target_os = "linux")]
 #[derive(Clone)]
 struct Search {
     app: AppHandle,
     found: Arc<Mutex<HashMap<String, Hit>>>,
 }
 
+#[cfg(target_os = "linux")]
 impl Search {
     async fn find(&self, terms: &[String]) -> Vec<Hit> {
         let Some(text) = query(terms) else {
@@ -154,12 +175,15 @@ impl Search {
     }
 }
 
+#[cfg(target_os = "linux")]
 fn text(value: &str) -> OwnedValue {
     OwnedValue::try_from(Value::from(value.to_string())).expect("strings always convert")
 }
 
+#[cfg(target_os = "linux")]
 struct Gnome(Search);
 
+#[cfg(target_os = "linux")]
 #[interface(name = "org.gnome.Shell.SearchProvider2")]
 impl Gnome {
     async fn get_initial_result_set(&self, terms: Vec<String>) -> Vec<String> {
@@ -207,8 +231,10 @@ impl Gnome {
     }
 }
 
+#[cfg(target_os = "linux")]
 struct Krunner(Search);
 
+#[cfg(target_os = "linux")]
 type Match = (
     String,
     String,
@@ -218,6 +244,7 @@ type Match = (
     HashMap<String, OwnedValue>,
 );
 
+#[cfg(target_os = "linux")]
 #[interface(name = "org.kde.krunner1")]
 impl Krunner {
     fn actions(&self) -> Vec<(String, String, String)> {
@@ -256,6 +283,7 @@ impl Krunner {
     }
 }
 
+#[cfg(target_os = "linux")]
 async fn serve(app: AppHandle) -> zbus::Result<Connection> {
     let search = Search {
         app,
@@ -271,12 +299,16 @@ async fn serve(app: AppHandle) -> zbus::Result<Connection> {
     Ok(connection)
 }
 
+#[cfg(target_os = "linux")]
 pub async fn run(app: AppHandle) {
     match serve(app).await {
         Ok(_connection) => std::future::pending::<()>().await,
         Err(error) => eprintln!("Couldn't offer search to the desktop: {error}"),
     }
 }
+
+#[cfg(not(target_os = "linux"))]
+pub async fn run(_app: AppHandle) {}
 
 #[cfg(test)]
 mod tests {

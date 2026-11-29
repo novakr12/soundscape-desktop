@@ -1,3 +1,4 @@
+#[cfg(not(target_os = "windows"))]
 use std::io::Read;
 use std::sync::Arc;
 use std::time::Duration;
@@ -27,11 +28,32 @@ impl Drop for RelayInner {
     }
 }
 
+#[cfg(not(target_os = "windows"))]
 fn new_secret() -> Result<String, String> {
     let mut bytes = [0u8; 16];
     std::fs::File::open("/dev/urandom")
         .and_then(|mut source| source.read_exact(&mut bytes))
         .map_err(|error| error.to_string())?;
+    Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
+}
+
+#[cfg(target_os = "windows")]
+fn new_secret() -> Result<String, String> {
+    use windows_sys::Win32::Security::Cryptography::{
+        BCryptGenRandom, BCRYPT_USE_SYSTEM_PREFERRED_RNG,
+    };
+    let mut bytes = [0u8; 16];
+    let status = unsafe {
+        BCryptGenRandom(
+            std::ptr::null_mut(),
+            bytes.as_mut_ptr(),
+            bytes.len() as u32,
+            BCRYPT_USE_SYSTEM_PREFERRED_RNG,
+        )
+    };
+    if status < 0 {
+        return Err(format!("BCryptGenRandom failed: {status}"));
+    }
     Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
 }
 

@@ -4,8 +4,11 @@ use crate::host::{async_runtime, AppHandle, Manager};
 use crate::music::Playlist;
 use crate::scrobbler::{PlayerChoice, Status};
 use crate::{scrobbler, AppState};
+#[cfg(target_os = "linux")]
 use ksni::menu::{CheckmarkItem, MenuItem, StandardItem, SubMenu};
+#[cfg(target_os = "linux")]
 use ksni::{Handle, Icon, ToolTip, TrayMethods};
+#[cfg(any(target_os = "linux", target_os = "windows"))]
 use std::sync::OnceLock;
 
 const LONGEST: usize = 60;
@@ -30,7 +33,12 @@ pub const QUIT: &str = "quit";
 const SMALL_ICON: &[u8] = include_bytes!("../../icons/32x32.png");
 const LARGE_ICON: &[u8] = include_bytes!("../../icons/128x128.png");
 
+#[cfg(target_os = "linux")]
 static HANDLE: OnceLock<Handle<SoundscapeTray>> = OnceLock::new();
+
+pub fn escape_mnemonic(text: &str) -> String {
+    text.replace('&', "&&")
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SongActions {
@@ -169,6 +177,7 @@ pub fn view(app: &AppHandle) -> View {
     }
 }
 
+#[cfg(target_os = "linux")]
 pub struct SoundscapeTray {
     app: AppHandle,
     view: View,
@@ -204,6 +213,7 @@ pub fn window_picture(accent: Option<u32>) -> Option<Picture> {
     picture(LARGE_ICON, accent)
 }
 
+#[cfg(target_os = "linux")]
 fn icon(bytes: &[u8], accent: Option<u32>) -> Option<Icon> {
     let shown = picture(bytes, accent)?;
     Some(Icon {
@@ -219,6 +229,7 @@ fn icon(bytes: &[u8], accent: Option<u32>) -> Option<Icon> {
     })
 }
 
+#[cfg(target_os = "linux")]
 pub fn icons(accent: Option<u32>) -> Vec<Icon> {
     [SMALL_ICON, LARGE_ICON]
         .into_iter()
@@ -226,6 +237,7 @@ pub fn icons(accent: Option<u32>) -> Vec<Icon> {
         .collect()
 }
 
+#[cfg(target_os = "linux")]
 pub fn recolor(accent: Option<u32>) {
     let Some(handle) = HANDLE.get() else {
         return;
@@ -239,6 +251,7 @@ pub fn recolor(accent: Option<u32>) {
     });
 }
 
+#[cfg(target_os = "linux")]
 fn item(label: impl Into<String>, id: &str, enabled: bool) -> MenuItem<SoundscapeTray> {
     let id = id.to_string();
     StandardItem {
@@ -250,6 +263,7 @@ fn item(label: impl Into<String>, id: &str, enabled: bool) -> MenuItem<Soundscap
     .into()
 }
 
+#[cfg(target_os = "linux")]
 fn note(label: impl Into<String>) -> MenuItem<SoundscapeTray> {
     StandardItem {
         label: label.into(),
@@ -259,6 +273,7 @@ fn note(label: impl Into<String>) -> MenuItem<SoundscapeTray> {
     .into()
 }
 
+#[cfg(target_os = "linux")]
 fn check(
     label: impl Into<String>,
     id: &str,
@@ -276,6 +291,7 @@ fn check(
     .into()
 }
 
+#[cfg(target_os = "linux")]
 fn submenu(
     label: impl Into<String>,
     items: Vec<MenuItem<SoundscapeTray>>,
@@ -288,6 +304,7 @@ fn submenu(
     .into()
 }
 
+#[cfg(target_os = "linux")]
 fn players_items(players: &[PlayerChoice]) -> Vec<MenuItem<SoundscapeTray>> {
     if players.is_empty() {
         return vec![note("No players open")];
@@ -305,6 +322,7 @@ fn players_items(players: &[PlayerChoice]) -> Vec<MenuItem<SoundscapeTray>> {
         .collect()
 }
 
+#[cfg(target_os = "linux")]
 fn friends_items(friends: &[Friend]) -> Vec<MenuItem<SoundscapeTray>> {
     if friends.is_empty() {
         return vec![note("Nobody you follow is playing")];
@@ -331,6 +349,7 @@ fn friends_items(friends: &[Friend]) -> Vec<MenuItem<SoundscapeTray>> {
         .collect()
 }
 
+#[cfg(target_os = "linux")]
 fn music_items(playlists: &[Playlist]) -> Vec<MenuItem<SoundscapeTray>> {
     let mut items = vec![item("Open Music", MUSIC_OPEN, true)];
     if playlists.is_empty() {
@@ -348,10 +367,11 @@ fn music_items(playlists: &[Playlist]) -> Vec<MenuItem<SoundscapeTray>> {
     items
 }
 
+#[cfg(target_os = "linux")]
 pub fn menu(view: &View) -> Vec<MenuItem<SoundscapeTray>> {
     let mut items = vec![item("Open Soundscape", OPEN, true)];
     if let Some(version) = &view.update {
-        items.push(item(crate::updates::menu_text(version), UPDATE, true));
+        items.push(item(crate::updates::menu_label(version), UPDATE, true));
     }
     items.extend([MenuItem::Separator, note(view.listening.clone())]);
     if let Some(today) = &view.today {
@@ -382,6 +402,7 @@ pub fn menu(view: &View) -> Vec<MenuItem<SoundscapeTray>> {
     items
 }
 
+#[cfg(target_os = "linux")]
 impl ksni::Tray for SoundscapeTray {
     const MENU_ON_ACTIVATE: bool = true;
 
@@ -411,6 +432,7 @@ impl ksni::Tray for SoundscapeTray {
     }
 }
 
+#[cfg(target_os = "linux")]
 pub fn create(app: &AppHandle) {
     let tray = SoundscapeTray {
         app: app.clone(),
@@ -432,6 +454,7 @@ pub fn create(app: &AppHandle) {
     });
 }
 
+#[cfg(target_os = "linux")]
 pub fn refresh(app: &AppHandle) {
     let Some(handle) = HANDLE.get() else {
         return;
@@ -448,6 +471,315 @@ pub fn refresh(app: &AppHandle) {
             .await;
     });
 }
+
+#[cfg(target_os = "linux")]
+pub fn shutdown() {}
+
+#[cfg(target_os = "windows")]
+mod windows_tray {
+    use super::*;
+    use muda::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu};
+    use std::sync::{Arc, Mutex};
+    use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+    use windows_sys::Win32::System::Threading::GetCurrentThreadId;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        DispatchMessageW, GetMessageW, PostThreadMessageW, TranslateMessage, MSG, WM_APP, WM_QUIT,
+    };
+
+    const WM_TRAY_UPDATE: u32 = WM_APP + 1;
+
+    struct TrayState {
+        view: View,
+        accent: Option<u32>,
+        view_dirty: bool,
+        icon_dirty: bool,
+    }
+
+    static THREAD_ID: OnceLock<u32> = OnceLock::new();
+    static STATE: OnceLock<Arc<Mutex<TrayState>>> = OnceLock::new();
+
+    fn tray_icon(accent: Option<u32>) -> Option<Icon> {
+        let shown = picture(SMALL_ICON, accent)?;
+        Icon::from_rgba(shown.rgba, shown.width, shown.height).ok()
+    }
+
+    fn note_item(seq: &mut usize, label: &str) -> MenuItem {
+        *seq += 1;
+        MenuItem::with_id(
+            format!("note:{}", *seq),
+            escape_mnemonic(label),
+            false,
+            None,
+        )
+    }
+
+    fn action_item(label: &str, id: &str, enabled: bool) -> MenuItem {
+        MenuItem::with_id(id, escape_mnemonic(label), enabled, None)
+    }
+
+    fn check_item(label: &str, id: &str, enabled: bool, checked: bool) -> CheckMenuItem {
+        CheckMenuItem::with_id(id, escape_mnemonic(label), enabled, checked, None)
+    }
+
+    fn build_menu(view: &View) -> Menu {
+        let menu = Menu::new();
+        let mut note_seq = 0usize;
+        let _ = menu.append(&action_item("Open Soundscape", OPEN, true));
+        if let Some(version) = &view.update {
+            let _ = menu.append(&action_item(
+                &crate::updates::menu_label(version),
+                UPDATE,
+                true,
+            ));
+        }
+        let _ = menu.append(&PredefinedMenuItem::separator());
+        let _ = menu.append(&note_item(&mut note_seq, &view.listening));
+        if let Some(today) = &view.today {
+            let _ = menu.append(&note_item(&mut note_seq, today));
+        }
+        let _ = menu.append(&check_item(
+            view.actions.love_text,
+            LOVE,
+            view.actions.can_love,
+            view.actions.loved,
+        ));
+        let _ = menu.append(&action_item(
+            view.actions.skip_text,
+            SKIP,
+            view.actions.can_skip,
+        ));
+        let _ = menu.append(&action_item(FIX_TEXT, FIX, true));
+        let _ = menu.append(&note_item(&mut note_seq, &view.status));
+        let _ = menu.append(&action_item("Connect this app…", CONNECT, view.can_connect));
+        let _ = menu.append(&PredefinedMenuItem::separator());
+        let _ = menu.append(&check_item("Scrobbling", SCROBBLING, true, view.scrobbling));
+        let _ = menu.append(&action_item(&view.pause, PAUSE, view.can_pause));
+
+        let players_sub = Submenu::new("Players", true);
+        if view.players.is_empty() {
+            let _ = players_sub.append(&note_item(&mut note_seq, "No players open"));
+        } else {
+            for player in &view.players {
+                let _ = players_sub.append(&check_item(
+                    &short(&player.name),
+                    &format!("player:{}", player.id),
+                    true,
+                    player.enabled,
+                ));
+            }
+        }
+        let _ = menu.append(&players_sub);
+
+        let friends_sub = Submenu::new("Friends listening", true);
+        if view.friends.is_empty() {
+            let _ = friends_sub.append(&note_item(&mut note_seq, "Nobody you follow is playing"));
+        } else {
+            for friend in &view.friends {
+                let sub = Submenu::new(
+                    escape_mnemonic(&short(&crate::friends::label(friend))),
+                    true,
+                );
+                let _ = sub.append(&action_item(
+                    "▶ Play this song",
+                    &format!("friend-play:{}", friend.user),
+                    friend.track_id.is_some(),
+                ));
+                let _ = sub.append(&action_item(
+                    &format!("Open {}'s profile", friend.user),
+                    &format!("friend:{}", friend.user),
+                    true,
+                ));
+                let _ = friends_sub.append(&sub);
+            }
+        }
+        let _ = menu.append(&friends_sub);
+
+        let _ = menu.append(&PredefinedMenuItem::separator());
+
+        let music_sub = Submenu::new("Music", true);
+        let _ = music_sub.append(&action_item("Open Music", MUSIC_OPEN, true));
+        if !view.playlists.is_empty() {
+            let _ = music_sub.append(&PredefinedMenuItem::separator());
+            let _ = music_sub.append(&note_item(&mut note_seq, "Play a playlist"));
+            for playlist in &view.playlists {
+                let _ = music_sub.append(&action_item(
+                    &short(&format!("▶ {}", crate::music::label(playlist))),
+                    &format!("music-playlist:{}", playlist.id),
+                    true,
+                ));
+            }
+        }
+        let _ = menu.append(&music_sub);
+
+        let _ = menu.append(&action_item("Mini player", MINI, true));
+        let _ = menu.append(&action_item("Settings…", SETTINGS, true));
+        let _ = menu.append(&action_item("Quit", QUIT, true));
+        menu
+    }
+
+    fn win_tooltip(text: &str) -> String {
+        text.chars().take(127).collect()
+    }
+
+    fn apply_updates(tray: &tray_icon::TrayIcon, shared: &Mutex<TrayState>) {
+        let (view, accent) = {
+            let mut state = shared.lock().expect("tray lock");
+            let view = state.view_dirty.then(|| {
+                state.view_dirty = false;
+                state.view.clone()
+            });
+            let accent = state.icon_dirty.then(|| {
+                state.icon_dirty = false;
+                state.accent
+            });
+            (view, accent)
+        };
+        if let Some(view) = view {
+            tray.set_menu(Some(Box::new(build_menu(&view))));
+            let _ = tray.set_tooltip(Some(win_tooltip(&view.tooltip)));
+        }
+        if let Some(accent) = accent {
+            if let Some(icon) = tray_icon(accent) {
+                let _ = tray.set_icon(Some(icon));
+            }
+        }
+    }
+
+    pub fn create(app: &AppHandle) {
+        let initial_view = view(app);
+        let initial_accent = app.state::<AppState>().config().icon_accent;
+        let shared = STATE
+            .get_or_init(|| {
+                Arc::new(Mutex::new(TrayState {
+                    view: initial_view.clone(),
+                    accent: initial_accent,
+                    view_dirty: false,
+                    icon_dirty: false,
+                }))
+            })
+            .clone();
+
+        let click_app = app.clone();
+        TrayIconEvent::set_event_handler(Some(move |event| match event {
+            TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                ..
+            }
+            | TrayIconEvent::DoubleClick {
+                button: MouseButton::Left,
+                ..
+            } => crate::show(&click_app),
+            _ => {}
+        }));
+
+        let menu_app = app.clone();
+        MenuEvent::set_event_handler(Some(Arc::new(move |event: MenuEvent| {
+            let id = event.id.as_ref();
+            if !id.starts_with("note:") {
+                handle(&menu_app, id);
+            }
+        })));
+
+        let _ = std::thread::Builder::new()
+            .name("soundscape-tray".into())
+            .spawn(move || {
+                let (first_view, first_accent) = {
+                    let state = shared.lock().expect("tray lock");
+                    (state.view.clone(), state.accent)
+                };
+                let mut builder = TrayIconBuilder::new()
+                    .with_id("soundscape-desktop")
+                    .with_menu(Box::new(build_menu(&first_view)))
+                    .with_tooltip(win_tooltip(&first_view.tooltip))
+                    .with_menu_on_left_click(false)
+                    .with_menu_on_right_click(true);
+                if let Some(icon) = tray_icon(first_accent) {
+                    builder = builder.with_icon(icon);
+                }
+                let tray = match builder.build() {
+                    Ok(tray) => tray,
+                    Err(error) => {
+                        eprintln!("No tray: {error}");
+                        return;
+                    }
+                };
+                let tid = unsafe { GetCurrentThreadId() };
+                let _ = THREAD_ID.set(tid);
+                apply_updates(&tray, &shared);
+
+                let mut msg: MSG = unsafe { std::mem::zeroed() };
+                while unsafe { GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) } > 0 {
+                    if msg.message == WM_TRAY_UPDATE {
+                        apply_updates(&tray, &shared);
+                    }
+                    unsafe {
+                        TranslateMessage(&msg);
+                        DispatchMessageW(&msg);
+                    }
+                }
+            });
+    }
+
+    pub fn refresh(app: &AppHandle) {
+        let Some(shared) = STATE.get() else {
+            return;
+        };
+        let fresh = view(app);
+        {
+            let mut state = shared.lock().expect("tray lock");
+            if state.view == fresh {
+                return;
+            }
+            state.view = fresh;
+            state.view_dirty = true;
+        }
+        if let Some(&tid) = THREAD_ID.get() {
+            unsafe {
+                PostThreadMessageW(tid, WM_TRAY_UPDATE, 0, 0);
+            }
+        }
+    }
+
+    pub fn recolor(accent: Option<u32>) {
+        let Some(shared) = STATE.get() else {
+            return;
+        };
+        {
+            let mut state = shared.lock().expect("tray lock");
+            state.accent = accent;
+            state.icon_dirty = true;
+        }
+        if let Some(&tid) = THREAD_ID.get() {
+            unsafe {
+                PostThreadMessageW(tid, WM_TRAY_UPDATE, 0, 0);
+            }
+        }
+    }
+
+    pub fn shutdown() {
+        if let Some(&tid) = THREAD_ID.get() {
+            unsafe {
+                PostThreadMessageW(tid, WM_QUIT, 0, 0);
+            }
+        }
+    }
+}
+
+#[cfg(target_os = "windows")]
+pub use windows_tray::{create, recolor, refresh, shutdown};
+
+#[cfg(not(any(target_os = "linux", target_os = "windows")))]
+pub fn create(_app: &AppHandle) {}
+
+#[cfg(not(any(target_os = "linux", target_os = "windows")))]
+pub fn refresh(_app: &AppHandle) {}
+
+#[cfg(not(any(target_os = "linux", target_os = "windows")))]
+pub fn recolor(_accent: Option<u32>) {}
+
+#[cfg(not(any(target_os = "linux", target_os = "windows")))]
+pub fn shutdown() {}
 
 fn open_friend(app: &AppHandle, user: &str, play: bool) {
     let state = app.state::<AppState>();
@@ -635,6 +967,7 @@ mod tests {
         assert!(status_text(&status, &connected()).starts_with("Signed out"));
     }
 
+    #[cfg(target_os = "linux")]
     fn labels(items: &[MenuItem<SoundscapeTray>]) -> Vec<String> {
         items
             .iter()
@@ -648,6 +981,7 @@ mod tests {
             .collect()
     }
 
+    #[cfg(target_os = "linux")]
     fn quiet() -> View {
         let status = Status::default();
         View {
@@ -667,6 +1001,7 @@ mod tests {
         }
     }
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn lays_out_the_tray_menu_like_before() {
         assert_eq!(
@@ -702,6 +1037,7 @@ mod tests {
         assert_eq!(shown[4], "Today: 3 plays");
     }
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn fills_the_submenus() {
         let friend = Friend {
@@ -736,11 +1072,19 @@ mod tests {
         assert_eq!(labels(&players_items(&[])), ["No players open"]);
     }
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn draws_the_icon_from_the_bundled_pictures() {
         let shown = icons(None);
         assert_eq!(shown.len(), 2);
         assert_eq!((shown[0].width, shown[0].height), (32, 32));
         assert_eq!(shown[0].data.len(), 32 * 32 * 4);
+    }
+
+    #[test]
+    fn escapes_ampersands_for_windows_tray_menus() {
+        assert_eq!(escape_mnemonic("Simon & Garfunkel"), "Simon && Garfunkel");
+        assert_eq!(escape_mnemonic("Plain"), "Plain");
+        assert!(window_picture(None).is_some());
     }
 }

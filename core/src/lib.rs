@@ -1,4 +1,5 @@
 pub mod autostart;
+#[cfg(target_os = "linux")]
 pub mod bus;
 pub mod config;
 pub mod discord;
@@ -44,8 +45,8 @@ use std::path::PathBuf;
 use url::Url;
 
 pub use soundscape_protocol::{
-    allowed_keep_window, config_dir, config_dir_from, IDENTIFIER, KEEP_WINDOW_ALWAYS,
-    KEEP_WINDOW_CHOICES, KEEP_WINDOW_SECONDS,
+    allowed_keep_window, config_dir, config_dir_from, config_dir_windows_from, IDENTIFIER,
+    KEEP_WINDOW_ALWAYS, KEEP_WINDOW_CHOICES, KEEP_WINDOW_SECONDS,
 };
 pub use state::AppState;
 
@@ -206,6 +207,8 @@ pub fn shutdown(app: &AppHandle) {
         .lock()
         .expect("native lock")
         .take();
+    media::shutdown();
+    tray::shutdown();
 }
 
 pub fn stays_running(config: &Config) -> bool {

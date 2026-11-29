@@ -1,6 +1,8 @@
 use crate::host::AppHandle;
+#[cfg(target_os = "linux")]
 use std::collections::HashMap;
 use url::Url;
+#[cfg(target_os = "linux")]
 use zbus::zvariant::Value;
 
 pub use soundscape_protocol::SAME_WINDOW;
@@ -9,6 +11,7 @@ pub fn openable(target: &Url) -> bool {
     matches!(target.scheme(), "http" | "https" | "mailto")
 }
 
+#[cfg(target_os = "linux")]
 async fn through_portal(target: &str) -> zbus::Result<()> {
     let connection = crate::bus::session().await?;
     let options: HashMap<&str, Value<'_>> = HashMap::new();
@@ -30,6 +33,7 @@ pub fn open(_app: &AppHandle, target: &Url) {
     }
     let target = target.to_string();
     crate::host::async_runtime::spawn(async move {
+        #[cfg(target_os = "linux")]
         if through_portal(&target).await.is_ok() {
             return;
         }

@@ -11,11 +11,42 @@ serde_json = "1"
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 url = "2"
 gethostname = "1"
-zbus = { version = "5", default-features = false, features = ["tokio"] }
 gstreamer = "0.25"
-ksni = { version = "0.3", default-features = false, features = ["tokio"] }
 png = "0.18"
-futures-util = "0.3"
-oo7 = { version = "0.6", default-features = false, features = ["tokio", "native_crypto"] }
-libc = "0.2"
 soundscape-protocol = { path = "../protocol" }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+zbus = { version = "5", default-features = false, features = ["tokio"] }
+ksni = { version = "0.3", default-features = false, features = ["tokio"] }
+oo7 = { version = "0.6", default-features = false, features = ["tokio", "native_crypto"] }
+futures-util = "0.3"
+libc = "0.2"
+
+[target.'cfg(target_os = "windows")'.dependencies]
+tray-icon = { version = "0.27", default-features = false }
+muda = { version = "0.22", default-features = false }
+sha2 = "0.10"
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Security_Credentials",
+    "Win32_Security_Cryptography",
+    "Win32_System_Registry",
+    "Win32_System_Threading",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
+windows = { version = "0.62", features = [
+    "Foundation",
+    "Foundation_Collections",
+    "Data_Xml_Dom",
+    "UI_Notifications",
+    "Media",
+    "Media_Control",
+    "Storage_Streams",
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_System_Com",
+    "Win32_System_LibraryLoader",
+    "Win32_System_WinRT",
+    "Win32_UI_WindowsAndMessaging",
+] }

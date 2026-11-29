@@ -357,11 +357,14 @@ const PRIMARY_FAMILIES: [&str; 5] = [
     "Inter",
 ];
 
-const FALLBACK_FAMILIES: [&str; 4] = [
+const FALLBACK_FAMILIES: [&str; 7] = [
     "Noto Sans CJK JP",
     "Noto Sans CJK SC",
     "Droid Sans Fallback",
     "DejaVu Sans",
+    "Yu Gothic UI",
+    "Microsoft YaHei UI",
+    "Segoe UI Symbol",
 ];
 
 fn read_font(path: &Path) -> Option<Arc<memmap2::Mmap>> {

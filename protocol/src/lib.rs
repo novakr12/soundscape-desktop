@@ -53,6 +53,18 @@ pub fn config_dir_from(config_home: Option<PathBuf>, home: Option<PathBuf>) -> O
         .map(|dir| dir.join(IDENTIFIER))
 }
 
+pub fn config_dir_windows_from(appdata: Option<PathBuf>) -> Option<PathBuf> {
+    appdata
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .map(|dir| dir.join(IDENTIFIER))
+}
+
+#[cfg(target_os = "windows")]
+pub fn config_dir() -> Option<PathBuf> {
+    config_dir_windows_from(std::env::var_os("APPDATA").map(PathBuf::from))
+}
+
+#[cfg(not(target_os = "windows"))]
 pub fn config_dir() -> Option<PathBuf> {
     config_dir_from(
         std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from),
@@ -501,5 +513,16 @@ mod tests {
             read::<ToWindow>(&mut input),
             Some(Some(ToWindow::Fullscreen { on: None }))
         );
+    }
+
+    #[test]
+    fn builds_windows_config_dir_from_appdata() {
+        let appdata = PathBuf::from(r"C:\Users\me\AppData\Roaming");
+        assert_eq!(
+            config_dir_windows_from(Some(appdata.clone())),
+            Some(appdata.join(IDENTIFIER))
+        );
+        assert_eq!(config_dir_windows_from(Some(PathBuf::new())), None);
+        assert_eq!(config_dir_windows_from(None), None);
     }
 }

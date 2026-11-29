@@ -11,6 +11,7 @@ use serde_json::{json, Value};
 use std::collections::VecDeque;
 use std::fs;
 use std::io::Write;
+#[cfg(unix)]
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -424,7 +425,8 @@ pub fn page_script(id: &str, name: &str) -> String {
       parsed.settings = settings();
       sent = JSON.stringify(parsed);
     }} catch {{}}
-    console.log(prefix + sent);
+    if (window.ipc && typeof window.ipc.postMessage === "function") window.ipc.postMessage(prefix + sent);
+    else console.log(prefix + sent);
   }};
   window.soundscapeNative = {{ postMessage: post }};
   window.addEventListener("soundscape:player-options", () => post(JSON.stringify({{ do: "hello" }})));
@@ -1015,15 +1017,16 @@ pub fn save_saved_queue(dir: &Path, saved: &SavedQueue) -> std::io::Result<()> {
     let temporary = dir.join(format!("player-queue.json.new.{}", std::process::id()));
     let bytes = serde_json::to_vec(saved)?;
     let written = (|| -> std::io::Result<()> {
-        let mut file = fs::OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .mode(0o600)
-            .open(&temporary)?;
+        let mut options = fs::OpenOptions::new();
+        options.write(true).create(true).truncate(true);
+        #[cfg(unix)]
+        options.mode(0o600);
+        let mut file = options.open(&temporary)?;
+        #[cfg(unix)]
         file.set_permissions(fs::Permissions::from_mode(0o600))?;
         file.write_all(&bytes)?;
         file.sync_all()?;
+        drop(file);
         fs::rename(&temporary, &path)
     })();
     if written.is_err() {
@@ -2009,8 +2012,11 @@ mod tests {
             unshuffled: Some(vec![("a".into(), Some("nd-a".into()))]),
         };
         save_saved_queue(&dir, &saved).unwrap();
-        let mode = fs::metadata(queue_path(&dir)).unwrap().permissions().mode() & 0o777;
-        assert_eq!(mode, 0o600);
+        #[cfg(unix)]
+        {
+            let mode = fs::metadata(queue_path(&dir)).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600);
+        }
         assert_eq!(load_saved_queue(&dir, &server), Some(saved));
         assert_eq!(load_saved_queue(&dir, &other), None);
         clear_saved_queue(&dir);

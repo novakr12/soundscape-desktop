@@ -1,11 +1,17 @@
 use crate::host::{AppHandle, Manager};
 use crate::mpris::{self, Player};
 use crate::queue::Queue;
-use crate::scrobble::{Engine, Event, Track};
-use crate::submit::{self, Failure, Listen, BATCH};
+use crate::scrobble::Track;
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+use crate::scrobble::{Engine, Event};
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+use crate::submit::Listen;
+use crate::submit::{self, Failure, BATCH};
 use crate::AppState;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+use std::time::{SystemTime, UNIX_EPOCH};
 use url::Url;
 
 const EVERY: Duration = Duration::from_secs(2);
@@ -31,6 +37,7 @@ pub struct Status {
     pub signed_out: bool,
 }
 
+#[cfg(any(target_os = "linux", target_os = "windows"))]
 fn now_ms() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -123,9 +130,11 @@ pub fn focus(
         .cloned()
 }
 
+#[cfg(any(target_os = "linux", target_os = "windows"))]
 pub async fn run(app: AppHandle) {
     let mut engine = Engine::default();
     let mut last_focus: Option<String> = None;
+    #[cfg(target_os = "linux")]
     let mut connection: Option<zbus::Connection> = None;
     let mut retry_after: Option<Instant> = None;
     loop {
@@ -134,22 +143,27 @@ pub async fn run(app: AppHandle) {
         let config = state.config();
         let queue = Queue::new(&state.dir);
 
-        if connection.is_none() {
-            connection = crate::bus::session().await.ok();
-        }
-        let found = match &connection {
-            Some(bus) => match mpris::players(bus).await {
-                Ok(found) => found,
-                Err(_) => {
-                    if bus.is_closed() {
-                        crate::bus::reset(bus).await;
+        #[cfg(target_os = "linux")]
+        let found = {
+            if connection.is_none() {
+                connection = crate::bus::session().await.ok();
+            }
+            match &connection {
+                Some(bus) => match mpris::players(bus).await {
+                    Ok(found) => found,
+                    Err(_) => {
+                        if bus.is_closed() {
+                            crate::bus::reset(bus).await;
+                        }
+                        connection = None;
+                        Vec::new()
                     }
-                    connection = None;
-                    Vec::new()
-                }
-            },
-            None => Vec::new(),
+                },
+                None => Vec::new(),
+            }
         };
+        #[cfg(target_os = "windows")]
+        let found = mpris::windows_players().await;
         let allowed = |id: &str| enabled(&config.players, id);
         let now = crate::config::now_seconds();
         if config.paused_until.is_some() && config.paused_minutes(now).is_none() {
@@ -277,6 +291,49 @@ pub async fn run(app: AppHandle) {
                 .collect(),
             waiting: queue.len(),
             signed_out,
+        };
+        if state.set_status(status) {
+            crate::tray::refresh(&app);
+        }
+    }
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "windows")))]
+pub async fn run(app: AppHandle) {
+    let mut retry_after: Option<Instant> = None;
+    loop {
+        tokio::time::sleep(EVERY).await;
+        let state = app.state::<AppState>();
+        let mut config = state.config();
+        let queue = Queue::new(&state.dir);
+        let now = crate::config::now_seconds();
+        if config.paused_until.is_some() && config.paused_minutes(now).is_none() {
+            config = state.update(|config| config.paused_until = None);
+        }
+        let due = retry_after.is_none_or(|at| Instant::now() >= at);
+        if due && !state.signed_out() && !queue.is_empty() {
+            match send_waiting(&app).await {
+                Err(Failure::Offline) => retry_after = Some(Instant::now() + RETRY),
+                Ok(sent) if sent > 0 => {
+                    retry_after = None;
+                    let app = app.clone();
+                    crate::host::async_runtime::spawn(
+                        async move { crate::today::check(&app).await },
+                    );
+                }
+                _ => retry_after = None,
+            }
+        }
+        let status = Status {
+            scrobbling: config.scrobbling,
+            connected: config.connected(),
+            counted: false,
+            listening: None,
+            paused_minutes: config.paused_minutes(now),
+            original: None,
+            players: Vec::new(),
+            waiting: queue.len(),
+            signed_out: state.signed_out(),
         };
         if state.set_status(status) {
             crate::tray::refresh(&app);

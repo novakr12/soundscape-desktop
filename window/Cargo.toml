@@ -24,6 +24,7 @@ libc = "0.2"
 
 [target.'cfg(target_os = "windows")'.dependencies]
 wry = { version = "0.58", default-features = false }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging"] }
 
 [target.'cfg(target_os = "windows")'.build-dependencies]
 winresource = "0.1"

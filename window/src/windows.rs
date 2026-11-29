@@ -4,10 +4,13 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use url::Url;
+use windows_sys::Win32::Foundation::HWND;
+use windows_sys::Win32::UI::WindowsAndMessaging::{SW_SHOWMAXIMIZED, ShowWindow};
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalSize, PhysicalSize};
 use winit::event::WindowEvent;
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
+use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use winit::window::{Fullscreen, Icon, Theme as WinitTheme, Window, WindowAttributes, WindowId};
 use wry::{
     MemoryUsageLevel, NewWindowResponse, PageLoadEvent, Theme as WryTheme, WebContext, WebView,
@@ -16,6 +19,7 @@ use wry::{
 
 const ICON_PNG: &[u8] = include_bytes!("../../icons/128x128.png");
 const POLL_EVERY: Duration = Duration::from_millis(400);
+const REVEAL_LIMIT: Duration = Duration::from_secs(1);
 const SHUTDOWN_LIMIT: Duration = Duration::from_secs(3);
 const WINDOW_KEY_PREFIX: &str = "soundscape-window-key ";
 
@@ -102,6 +106,7 @@ enum Wake {
     Key(String),
     Title(String),
     PageUrl(String),
+    PageLoaded(String),
     Quit,
 }
 
@@ -169,23 +174,36 @@ fn window_icon(accent: Option<u32>) -> Option<Icon> {
     Icon::from_rgba(pixels, frame.width, frame.height).ok()
 }
 
-fn attributes(
-    size: Option<PhysicalSize<u32>>,
-    maximized: bool,
-    icon: Option<u32>,
-    dark: bool,
-) -> WindowAttributes {
+fn attributes(size: Option<PhysicalSize<u32>>, icon: Option<u32>, dark: bool) -> WindowAttributes {
     let mut attrs = Window::default_attributes()
         .with_title("Soundscape")
+        .with_visible(false)
+        .with_maximized(false)
         .with_min_inner_size(LogicalSize::new(380.0, 480.0))
         .with_theme(Some(winit_theme(dark)))
-        .with_maximized(maximized)
         .with_window_icon(window_icon(icon));
     attrs = match size {
         Some(size) => attrs.with_inner_size(size),
         None => attrs.with_inner_size(LogicalSize::new(1200.0, 820.0)),
     };
     attrs
+}
+
+fn show_maximized(window: &Window) -> bool {
+    if let Ok(handle) = window.window_handle()
+        && let RawWindowHandle::Win32(win32) = handle.as_raw()
+    {
+        unsafe {
+            ShowWindow(win32.hwnd.get() as HWND, SW_SHOWMAXIMIZED);
+        }
+        true
+    } else {
+        false
+    }
+}
+
+fn should_reveal_on_load(url: &str) -> bool {
+    !url.is_empty() && url != "about:blank"
 }
 
 fn setup_url() -> String {
@@ -239,13 +257,15 @@ struct Shell {
     hidden: bool,
     keep_window: i64,
     lingering: Option<Instant>,
+    reveal_by: Option<Instant>,
     failed: bool,
 }
 
 impl Shell {
-    fn build_webview(&mut self, initial_url: &str) -> bool {
+    fn build_webview(&mut self, initial_url: &str, focused: bool) -> bool {
         let mut builder = WebViewBuilder::new_with_web_context(&mut self.context)
             .with_url(initial_url)
+            .with_focused(focused)
             .with_background_color(backdrop_u8(self.dark))
             .with_autoplay(true)
             .with_clipboard(true)
@@ -320,9 +340,12 @@ impl Shell {
         });
 
         let load_proxy = self.proxy.clone();
-        builder = builder.with_on_page_load_handler(move |event, url| {
-            if matches!(event, PageLoadEvent::Started | PageLoadEvent::Finished) {
+        builder = builder.with_on_page_load_handler(move |event, url| match event {
+            PageLoadEvent::Started => {
                 let _ = load_proxy.send_event(Wake::PageUrl(url));
+            }
+            PageLoadEvent::Finished => {
+                let _ = load_proxy.send_event(Wake::PageLoaded(url));
             }
         });
 
@@ -339,7 +362,7 @@ impl Shell {
     }
 
     fn note_size(&mut self) {
-        if self.window.fullscreen().is_some() {
+        if self.hidden || self.reveal_by.is_some() || self.window.fullscreen().is_some() {
             return;
         }
         let maximized = self.window.is_maximized();
@@ -376,13 +399,19 @@ impl Shell {
 
     fn show_window(&mut self) {
         self.lingering = None;
+        self.reveal_by = None;
         self.hidden = false;
         self.link.hidden(false);
         if let Some(webview) = &self.webview {
             let _ = webview.set_memory_usage_level(MemoryUsageLevel::Normal);
             let _ = webview.set_visible(true);
         }
+        let want_maximized = self.maximized && self.window.fullscreen().is_none();
+        let shown_maximized = want_maximized && show_maximized(&self.window);
         self.window.set_visible(true);
+        if want_maximized && !shown_maximized {
+            self.window.set_maximized(true);
+        }
         self.window.set_minimized(false);
         self.window.focus_window();
         if let Some(webview) = &self.webview {
@@ -392,6 +421,7 @@ impl Shell {
 
     fn hide_window(&mut self) {
         self.remember_window();
+        self.reveal_by = None;
         self.hidden = true;
         self.link.hidden(true);
         self.lingering = Some(Instant::now());
@@ -414,7 +444,8 @@ impl Shell {
             .filter(|url| !url.is_empty())
             .unwrap_or_else(|| "about:blank".to_string());
         self.webview.take();
-        if !self.build_webview(&current) {
+        let focused = !self.hidden && self.reveal_by.is_none();
+        if !self.build_webview(&current, focused) {
             self.failed = true;
         }
     }
@@ -468,9 +499,16 @@ impl Shell {
                 }
                 None => reply(None),
             },
-            host::Call::Show => self.show_window(),
+            host::Call::Show => {
+                if self.reveal_by.is_none() {
+                    self.show_window();
+                }
+            }
             host::Call::Hide => self.hide_window(),
             host::Call::Focus => {
+                if self.reveal_by.is_some() {
+                    return;
+                }
                 if self.hidden {
                     self.show_window();
                 } else {
@@ -495,7 +533,9 @@ impl Shell {
                 if let Some(webview) = &self.webview {
                     let _ = webview.load_url(&setup_url());
                 }
-                self.show_window();
+                if self.reveal_by.is_none() {
+                    self.show_window();
+                }
             }
             host::Call::Smooth(_) | host::Call::Memory(_) => {}
             host::Call::KeepWindow(seconds) => self.keep_window = seconds,
@@ -570,7 +610,7 @@ impl App {
             .filter(|(width, height)| *width >= 200 && *height >= 200)
             .map(|(width, height)| PhysicalSize::new(width, height));
         let window = event_loop
-            .create_window(attributes(saved_size, start.maximized, start.icon, dark))
+            .create_window(attributes(saved_size, start.icon, dark))
             .expect("window");
         let desktop_font =
             clean_font(std::env::var("SOUNDSCAPE_FONT").ok()).or_else(|| start.font.clone());
@@ -599,17 +639,15 @@ impl App {
             hidden: false,
             keep_window: start.keep_window,
             lingering: None,
+            reveal_by: None,
             failed: false,
         });
         if let Ok(parsed) = Url::parse(&initial_url) {
             shell.link.url(&parsed);
         }
-        if shell.build_webview(&initial_url) {
+        if shell.build_webview(&initial_url, false) {
             shell.link.hidden(false);
-            shell.window.focus_window();
-            if let Some(webview) = &shell.webview {
-                let _ = webview.focus();
-            }
+            shell.reveal_by = Some(Instant::now() + REVEAL_LIMIT);
         } else {
             shell.failed = true;
         }
@@ -669,6 +707,14 @@ impl ApplicationHandler<Wake> for Runner {
                         shell.link.url(&parsed);
                     }
                 }
+                Wake::PageLoaded(raw) => {
+                    if let Ok(parsed) = Url::parse(&raw) {
+                        shell.link.url(&parsed);
+                    }
+                    if shell.reveal_by.is_some() && should_reveal_on_load(&raw) {
+                        shell.show_window();
+                    }
+                }
                 Wake::Quit => shell.quit(event_loop),
             }
         }
@@ -704,12 +750,20 @@ impl ApplicationHandler<Wake> for Runner {
                 shell.quit(event_loop);
                 return;
             }
+            if let Some(at) = shell.reveal_by {
+                if now >= at {
+                    shell.show_window();
+                } else {
+                    earliest = Some(at);
+                }
+            }
             if !shell.hidden {
                 if now >= self.next_poll {
                     shell.note_url();
                     self.next_poll = now + POLL_EVERY;
                 }
-                earliest = Some(self.next_poll);
+                earliest =
+                    Some(earliest.map_or(self.next_poll, |current| current.min(self.next_poll)));
             } else if shell.keep_window != soundscape_protocol::KEEP_WINDOW_ALWAYS
                 && let Some(since) = shell.lingering
             {
@@ -777,5 +831,18 @@ pub fn run() {
     };
     if let Err(error) = event_loop.run_app(&mut runner) {
         eprintln!("The Soundscape window stopped: {error}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::should_reveal_on_load;
+
+    #[test]
+    fn skips_blank_pages_when_waiting_to_reveal() {
+        assert!(!should_reveal_on_load(""));
+        assert!(!should_reveal_on_load("about:blank"));
+        assert!(should_reveal_on_load("https://music.example/"));
+        assert!(should_reveal_on_load("data:text/html;charset=utf-8,hi"));
     }
 }

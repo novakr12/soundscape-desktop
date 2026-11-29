@@ -1,6 +1,7 @@
 use crate::mini_draw::{
-    Fonts, Icon, Icons, baseline, centered, circle, clock, colors, cover_pixmap, faded, fill,
-    fitted, rounded, text, visualizer, visualizer_levels, visualizer_width,
+    Fonts, Icon, Icons, MARQUEE_MIN_OVERFLOW, TextClip, baseline, centered, circle, clock, colors,
+    cover_pixmap, faded, fill, marquee_delay, marquee_step, rounded, text_clipped, text_width,
+    visualizer, visualizer_levels, visualizer_width,
 };
 use resvg::tiny_skia::{
     FillRule, FilterQuality, Paint, Pattern, Pixmap, Rect, SpreadMode, Transform,
@@ -33,6 +34,7 @@ const SEEK_ARRIVED_MS: u64 = 1500;
 const SEEK_GIVE_UP: Duration = Duration::from_secs(4);
 const TOGGLE_GIVE_UP: Duration = Duration::from_secs(2);
 const TICK: Duration = Duration::from_millis(250);
+const MARQUEE_FRAME: Duration = Duration::from_millis(33);
 const VISUALIZER_PAD: f32 = 5.0;
 const VOLUME_STEP: f64 = 0.05;
 const VOLUME_HUD_SHOW: Duration = Duration::from_millis(1200);
@@ -171,6 +173,8 @@ fn run(app: AppHandle, sender: mpsc::Sender<Option<EventLoopProxy<Event>>>) {
         icons: Icons::default(),
         canvas: None,
         next_tick: None,
+        marquee_since: Instant::now(),
+        marquee_next: None,
         view: MiniView::default(),
         received: Instant::now(),
         problem: None,
@@ -210,6 +214,8 @@ struct Player {
     icons: Icons,
     canvas: Option<Pixmap>,
     next_tick: Option<Instant>,
+    marquee_since: Instant,
+    marquee_next: Option<Instant>,
     view: MiniView,
     received: Instant,
     problem: Option<String>,
@@ -259,6 +265,8 @@ impl Player {
         });
         self.problem = None;
         self.next_tick = None;
+        self.marquee_since = Instant::now();
+        self.marquee_next = None;
         OPEN.store(true, Ordering::Relaxed);
         soundscape_core::mini::wake();
         let app = self.app.clone();
@@ -269,6 +277,7 @@ impl Player {
         OPEN.store(false, Ordering::Relaxed);
         self.dragging = None;
         self.next_tick = None;
+        self.marquee_next = None;
         self.volume_hold = None;
         self.volume_hud = None;
         self.scroll_accum = 0.0;
@@ -302,6 +311,15 @@ impl Player {
         let art = view.art.clone();
         if view.title != self.view.title || view.kind != self.view.kind {
             self.seek_hold = None;
+        }
+        if view.title != self.view.title
+            || view.artist != self.view.artist
+            || view.source != self.view.source
+            || view.kind != self.view.kind
+            || self.problem.is_some()
+        {
+            self.marquee_since = Instant::now();
+            self.marquee_next = None;
         }
         let mut since = Instant::now();
         if let Some((wanted, asked)) = self.toggle_hold {
@@ -458,7 +476,7 @@ impl Player {
         };
         let mut icons = std::mem::take(&mut self.icons);
         let mut fonts = self.fonts.take();
-        let spots = draw(&mut canvas, &mut icons, fonts.as_mut(), self, scale);
+        let (spots, marquee_wait) = draw(&mut canvas, &mut icons, fonts.as_mut(), self, scale);
         self.icons = icons;
         self.fonts = fonts;
         if let Some(shown) = self.shown.as_mut()
@@ -473,6 +491,7 @@ impl Player {
             self.spots = spots;
         }
         self.canvas = Some(canvas);
+        self.marquee_next = marquee_wait.map(|delay| Instant::now() + delay);
         if self.view.playing && self.dragging.is_none() {
             self.next_tick = Some(Instant::now() + TICK);
         } else {
@@ -491,6 +510,8 @@ impl ApplicationHandler<Event> for Player {
             Event::View(view) => self.take_view(*view),
             Event::Problem(text) => {
                 self.problem = Some(text);
+                self.marquee_since = Instant::now();
+                self.marquee_next = None;
                 self.redraw();
             }
             Event::Cover(art, picture) => {
@@ -651,6 +672,19 @@ impl ApplicationHandler<Event> for Player {
             let hud_due = since + VOLUME_HUD_SHOW;
             earliest = Some(earliest.map_or(hud_due, |other| other.min(hud_due)));
         }
+        if self.shown.is_some()
+            && let Some(due) = self.marquee_next
+        {
+            let next_marquee = if now >= due {
+                self.redraw();
+                let next = now + MARQUEE_FRAME;
+                self.marquee_next = Some(next);
+                next
+            } else {
+                due
+            };
+            earliest = Some(earliest.map_or(next_marquee, |other| other.min(next_marquee)));
+        }
         match earliest {
             Some(due) => event_loop.set_control_flow(ControlFlow::WaitUntil(due)),
             None => event_loop.set_control_flow(ControlFlow::Wait),
@@ -664,7 +698,7 @@ fn draw(
     fonts: Option<&mut Fonts>,
     player: &Player,
     scale: f32,
-) -> Vec<(Spot, Rect, bool)> {
+) -> (Vec<(Spot, Rect, bool)>, Option<Duration>) {
     let palette = colors(
         player.dark,
         player
@@ -756,7 +790,7 @@ fn draw(
     }
 
     let Some(fonts) = fonts else {
-        return spots;
+        return (spots, None);
     };
     let base_left = PAD + COVER + 12.0;
     let top = PAD + (COVER - 44.0) / 2.0;
@@ -777,7 +811,7 @@ fn draw(
         );
         left += visualizer_width(look.bars) + VISUALIZER_PAD;
     }
-    let room = WIDTH - left - PAD - if shown_love { BUTTON + 8.0 } else { 0.0 };
+    let room = (WIDTH - left - PAD - if shown_love { BUTTON + 8.0 } else { 0.0 }).max(0.0);
     let title = if active {
         view.title.as_str()
     } else {
@@ -790,28 +824,72 @@ fn draw(
     };
     fonts.ensure_fallbacks_for(title);
     fonts.ensure_fallbacks_for(&second);
-    let title = fitted(&fonts.bold, title, k(16.0), k(room));
-    text(
+    let elapsed = player.marquee_since.elapsed().as_secs_f32();
+    let title_overflow = ((text_width(&fonts.bold, title, k(16.0)) - k(room)) / scale).max(0.0);
+    let title_step = marquee_step(elapsed, title_overflow);
+    text_clipped(
         canvas,
         &fonts.bold,
-        &title,
+        title,
         k(16.0),
-        (k(left), k(baseline(&fonts.bold, 16.0, top, 22.0))),
+        (
+            k(left - title_step.offset),
+            k(baseline(&fonts.bold, 16.0, top, 22.0)),
+        ),
+        TextClip {
+            left: k(left),
+            right: k(left + room),
+            fade_left: if title_step.offset > 0.5 { k(8.0) } else { 0.0 },
+            fade_right: if title_overflow > MARQUEE_MIN_OVERFLOW
+                && title_step.offset < title_overflow - 0.5
+            {
+                k(8.0)
+            } else {
+                0.0
+            },
+        },
         palette.text,
     );
-    let second_room = WIDTH - base_left - PAD - if shown_love { BUTTON + 8.0 } else { 0.0 };
-    let second = fitted(&fonts.regular, &second, k(15.0), k(second_room));
-    text(
+    let second_room =
+        (WIDTH - base_left - PAD - if shown_love { BUTTON + 8.0 } else { 0.0 }).max(0.0);
+    let second_overflow =
+        ((text_width(&fonts.regular, &second, k(15.0)) - k(second_room)) / scale).max(0.0);
+    let second_step = marquee_step(elapsed, second_overflow);
+    text_clipped(
         canvas,
         &fonts.regular,
         &second,
         k(15.0),
         (
-            k(base_left),
+            k(base_left - second_step.offset),
             k(baseline(&fonts.regular, 15.0, top + 22.0, 22.0)),
         ),
+        TextClip {
+            left: k(base_left),
+            right: k(base_left + second_room),
+            fade_left: if second_step.offset > 0.5 {
+                k(8.0)
+            } else {
+                0.0
+            },
+            fade_right: if second_overflow > MARQUEE_MIN_OVERFLOW
+                && second_step.offset < second_overflow - 0.5
+            {
+                k(8.0)
+            } else {
+                0.0
+            },
+        },
         tint,
     );
+    let marquee_wait = match (
+        marquee_delay(elapsed, title_overflow, MARQUEE_FRAME),
+        marquee_delay(elapsed, second_overflow, MARQUEE_FRAME),
+    ) {
+        (Some(a), Some(b)) => Some(a.min(b)),
+        (Some(a), None) | (None, Some(a)) => Some(a),
+        (None, None) => None,
+    };
 
     let middle = WIDTH / 2.0;
     let row = PAD + COVER + 14.0 + PLAY_SIZE / 2.0;
@@ -1028,7 +1106,7 @@ fn draw(
             palette.text,
         );
     }
-    spots
+    (spots, marquee_wait)
 }
 
 #[cfg(test)]

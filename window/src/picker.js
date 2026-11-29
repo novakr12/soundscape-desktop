@@ -4,7 +4,10 @@
   const rect = RECT;
   document.getElementById("soundscape-picker")?.remove();
   const ratio = window.devicePixelRatio || 1;
-  const dark = matchMedia("(prefers-color-scheme: dark)").matches;
+  const theme = document.documentElement.dataset.theme;
+  const dark =
+    theme === "dark" ||
+    (theme !== "light" && matchMedia("(prefers-color-scheme: dark)").matches);
   const shade = document.createElement("div");
   shade.id = "soundscape-picker";
   shade.style.cssText = "position:fixed;inset:0;z-index:2147483647";

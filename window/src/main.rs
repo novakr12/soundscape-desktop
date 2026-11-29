@@ -1688,4 +1688,12 @@ mod tests {
         assert!(CONTROLS.contains("border-radius: 50%;"));
         assert!(CONTROLS.contains("padding: 0;"));
     }
+
+    #[test]
+    fn overrides_servo_select_hover_highlight() {
+        assert!(CONTROLS.contains("select,\ninput[type=\"file\"]::file-selector-button"));
+        assert!(CONTROLS.contains("select:hover:not(:disabled)"));
+        assert!(CONTROLS.contains("select:active:not(:disabled)"));
+        assert!(CONTROLS.contains("select:disabled"));
+    }
 }

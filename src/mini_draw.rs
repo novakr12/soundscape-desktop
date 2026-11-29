@@ -6,9 +6,71 @@ use std::collections::HashMap;
 use std::collections::hash_map::Entry;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 
 const BAR_WIDTH: f32 = 2.0;
 const BAR_GAP: f32 = 1.25;
+pub const MARQUEE_PAUSE_SECS: f32 = 2.0;
+pub const MARQUEE_SPEED_PX_PER_SEC: f32 = 28.0;
+pub const MARQUEE_MIN_OVERFLOW: f32 = 1.0;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MarqueeStep {
+    pub offset: f32,
+    pub pause_remaining_secs: Option<f32>,
+}
+
+pub fn marquee_step(elapsed_secs: f32, overflow: f32) -> MarqueeStep {
+    if !overflow.is_finite() || overflow <= MARQUEE_MIN_OVERFLOW {
+        return MarqueeStep {
+            offset: 0.0,
+            pause_remaining_secs: None,
+        };
+    }
+    let safe_elapsed = if elapsed_secs.is_finite() {
+        elapsed_secs
+    } else {
+        0.0
+    };
+    let travel = overflow / MARQUEE_SPEED_PX_PER_SEC;
+    let cycle = 2.0 * MARQUEE_PAUSE_SECS + 2.0 * travel;
+    let t = safe_elapsed.rem_euclid(cycle);
+    if t < MARQUEE_PAUSE_SECS {
+        MarqueeStep {
+            offset: 0.0,
+            pause_remaining_secs: Some(MARQUEE_PAUSE_SECS - t),
+        }
+    } else if t < MARQUEE_PAUSE_SECS + travel {
+        let progress = (t - MARQUEE_PAUSE_SECS) / travel;
+        MarqueeStep {
+            offset: progress * overflow,
+            pause_remaining_secs: None,
+        }
+    } else if t < 2.0 * MARQUEE_PAUSE_SECS + travel {
+        let t_end = t - (MARQUEE_PAUSE_SECS + travel);
+        MarqueeStep {
+            offset: overflow,
+            pause_remaining_secs: Some(MARQUEE_PAUSE_SECS - t_end),
+        }
+    } else {
+        let t_back = t - (2.0 * MARQUEE_PAUSE_SECS + travel);
+        let progress = t_back / travel;
+        MarqueeStep {
+            offset: (1.0 - progress) * overflow,
+            pause_remaining_secs: None,
+        }
+    }
+}
+
+pub fn marquee_delay(elapsed_secs: f32, overflow: f32, frame: Duration) -> Option<Duration> {
+    if !overflow.is_finite() || overflow <= MARQUEE_MIN_OVERFLOW {
+        return None;
+    }
+    match marquee_step(elapsed_secs, overflow).pause_remaining_secs {
+        Some(remaining) => Some(Duration::from_secs_f32(remaining.max(0.016))),
+        None => Some(frame),
+    }
+}
 
 const SHUFFLE: &str = r#"<path d="M3 7h3.5c2 0 3.2 1 4.3 2.7l2.4 4.6c1.1 1.7 2.3 2.7 4.3 2.7H20" /><path d="M3 17h3.5c1.3 0 2.3-.4 3.1-1.2M13.4 8.2c.8-.8 1.8-1.2 3.1-1.2H20" /><path d="M17.5 4.5 20 7l-2.5 2.5M17.5 14.5 20 17l-2.5 2.5" />"#;
 const PREVIOUS: &str = r#"<rect x="5" y="5" width="2.5" height="14" rx="1" /><path d="M19 6.2v11.6a1 1 0 0 1-1.55.83L9.2 13.1a1.3 1.3 0 0 1 0-2.2l8.25-5.53A1 1 0 0 1 19 6.2z" />"#;
@@ -462,19 +524,16 @@ fn lay_out<'a>(fonts: &'a [Face], text: &str, size: f32) -> (Vec<Glyph<'a>>, f32
     (glyphs, x)
 }
 
-pub fn fitted(fonts: &[Face], text: &str, size: f32, room: f32) -> String {
-    if lay_out(fonts, text, size).1 <= room {
-        return text.to_string();
-    }
-    let mut kept: Vec<char> = text.chars().collect();
-    while !kept.is_empty() {
-        kept.pop();
-        let trimmed: String = kept.iter().collect::<String>().trim_end().to_string() + "…";
-        if lay_out(fonts, &trimmed, size).1 <= room {
-            return trimmed;
-        }
-    }
-    "…".into()
+pub fn text_width(fonts: &[Face], words: &str, size: f32) -> f32 {
+    lay_out(fonts, words, size).1
+}
+
+#[derive(Clone, Copy)]
+pub struct TextClip {
+    pub left: f32,
+    pub right: f32,
+    pub fade_left: f32,
+    pub fade_right: f32,
 }
 
 fn blend(canvas: &mut Pixmap, x: i32, y: i32, color: Color, coverage: f32) {
@@ -499,14 +558,7 @@ fn blend(canvas: &mut Pixmap, x: i32, y: i32, color: Color, coverage: f32) {
     }
 }
 
-pub fn text(
-    canvas: &mut Pixmap,
-    fonts: &[Face],
-    words: &str,
-    size: f32,
-    at: (f32, f32),
-    color: Color,
-) {
+fn text(canvas: &mut Pixmap, fonts: &[Face], words: &str, size: f32, at: (f32, f32), color: Color) {
     let (glyphs, _) = lay_out(fonts, words, size);
     for glyph in glyphs {
         let placed = glyph
@@ -522,6 +574,60 @@ pub fn text(
                     color,
                     coverage,
                 );
+            });
+        }
+    }
+}
+
+pub fn text_clipped(
+    canvas: &mut Pixmap,
+    fonts: &[Face],
+    words: &str,
+    size: f32,
+    at: (f32, f32),
+    clip: TextClip,
+    color: Color,
+) {
+    let (glyphs, _) = lay_out(fonts, words, size);
+    let min_x = clip.left.floor() as i32;
+    let max_x = clip.right.ceil() as i32;
+    for glyph in glyphs {
+        let glyph_x = at.0 + glyph.x;
+        let advance = glyph
+            .font
+            .as_scaled(em(&glyph.font, size))
+            .h_advance(glyph.id);
+        if glyph_x + advance.max(size) < clip.left || glyph_x - size > clip.right {
+            continue;
+        }
+        let placed = glyph
+            .id
+            .with_scale_and_position(em(&glyph.font, size), ab_glyph::point(glyph_x, at.1));
+        if let Some(outline) = glyph.font.outline_glyph(placed) {
+            let bounds = outline.px_bounds();
+            let px0 = bounds.min.x as i32;
+            let py0 = bounds.min.y as i32;
+            outline.draw(|x, y, coverage| {
+                let px = px0 + x as i32;
+                if px < min_x || px >= max_x {
+                    return;
+                }
+                let mut fade = 1.0_f32;
+                if clip.fade_left > 0.0 {
+                    let dist = px as f32 + 0.5 - clip.left;
+                    if dist < clip.fade_left {
+                        fade = fade.min((dist / clip.fade_left).clamp(0.0, 1.0));
+                    }
+                }
+                if clip.fade_right > 0.0 {
+                    let dist = clip.right - (px as f32 + 0.5);
+                    if dist < clip.fade_right {
+                        fade = fade.min((dist / clip.fade_right).clamp(0.0, 1.0));
+                    }
+                }
+                if fade > 0.0 {
+                    blend(canvas, px, py0 + y as i32, color, coverage * fade);
+                }
             });
         }
     }
@@ -651,5 +757,45 @@ mod tests {
             "a wave is centred: {wave:?}"
         );
         assert!(dots.1 - dots.0 < 5 && dots.1 < 30, "a dot jumps: {dots:?}");
+    }
+
+    #[test]
+    fn marquee_scrolls_front_to_back_and_pauses_at_ends() {
+        let frame = Duration::from_millis(33);
+        for fit in [-5.0, 0.0, 1.0, f32::NAN] {
+            let step = marquee_step(3.5, fit);
+            assert_eq!(step.offset, 0.0);
+            assert_eq!(step.pause_remaining_secs, None);
+            assert_eq!(marquee_delay(3.5, fit, frame), None);
+        }
+
+        let overflow = MARQUEE_SPEED_PX_PER_SEC * 5.0; // 5s travel each way, 14s cycle
+        let start = marquee_step(0.5, overflow);
+        assert_eq!(start.offset, 0.0);
+        assert!((start.pause_remaining_secs.unwrap() - 1.5).abs() < 1e-4);
+        assert_eq!(
+            marquee_delay(1.999, overflow, frame),
+            Some(Duration::from_secs_f32(0.016))
+        );
+
+        let mid_fwd = marquee_step(MARQUEE_PAUSE_SECS + 2.5, overflow);
+        assert!((mid_fwd.offset - overflow / 2.0).abs() < 1e-3);
+        assert_eq!(mid_fwd.pause_remaining_secs, None);
+        assert_eq!(
+            marquee_delay(MARQUEE_PAUSE_SECS + 2.5, overflow, frame),
+            Some(frame)
+        );
+
+        let end = marquee_step(MARQUEE_PAUSE_SECS + 6.25, overflow);
+        assert!((end.offset - overflow).abs() < 1e-3);
+        assert!((end.pause_remaining_secs.unwrap() - 0.75).abs() < 1e-4);
+
+        let mid_back = marquee_step(2.0 * MARQUEE_PAUSE_SECS + 7.5, overflow);
+        assert!((mid_back.offset - overflow / 2.0).abs() < 1e-3);
+        assert_eq!(mid_back.pause_remaining_secs, None);
+
+        let wrapped = marquee_step(14.0 + 0.5, overflow);
+        assert_eq!(wrapped.offset, 0.0);
+        assert!((wrapped.pause_remaining_secs.unwrap() - 1.5).abs() < 1e-4);
     }
 }

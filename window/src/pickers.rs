@@ -220,6 +220,7 @@ mod tests {
             DeviceIntRect::new((10, 20).into(), (110, 60).into()),
         );
         assert!(script.contains(r#"const nonce = "abc";"#));
+        assert!(script.contains("dataset.theme"));
         assert!(script.contains(r#""label":"Off \"now\"""#));
         for part in [r#""x":10"#, r#""y":20"#, r#""width":100"#, r#""height":40"#] {
             assert!(script.contains(part), "{part}");

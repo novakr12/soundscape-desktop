@@ -98,6 +98,14 @@
   </supports>
 
   <releases>
+    <release version="0.16.2" date="2026-11-29">
+      <description>
+        <ul>
+          <li>Fix unreadable hover and active highlight colors on select controls and match select popups to the chosen theme in the built-in window</li>
+          <li>Scroll overflowing song titles and artist metadata front to back in the mini player</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.16.1" date="2026-11-28">
       <description>
         <ul>

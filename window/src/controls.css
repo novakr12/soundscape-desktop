@@ -130,6 +130,36 @@ input[type="checkbox"]:disabled {
   opacity: 0.5;
 }
 
+select,
+input[type="file"]::file-selector-button {
+  color: var(--fg, ButtonText);
+  background: color-mix(in srgb, var(--muted, #888888) 14%, var(--bg, Canvas));
+  border: 1px solid color-mix(in srgb, var(--muted, #888888) 35%, transparent);
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+select:hover:not(:disabled),
+input[type="file"]:hover:not(:disabled)::file-selector-button {
+  background: color-mix(in srgb, var(--muted, #888888) 26%, var(--bg, Canvas));
+  border-color: color-mix(in srgb, var(--muted, #888888) 55%, transparent);
+}
+
+select:active:not(:disabled),
+input[type="file"]:active:not(:disabled)::file-selector-button {
+  background: color-mix(in srgb, var(--muted, #888888) 34%, var(--bg, Canvas));
+  border-color: color-mix(in srgb, var(--muted, #888888) 65%, transparent);
+}
+
+select:disabled,
+input[type="file"]:disabled::file-selector-button {
+  color: var(--muted, GrayText);
+  background: color-mix(in srgb, var(--muted, #888888) 10%, var(--bg, Canvas));
+  border-color: color-mix(in srgb, var(--muted, #888888) 25%, transparent);
+  opacity: 0.5;
+  cursor: default;
+}
+
 #soundscape-scrollbar {
   position: fixed;
   top: 0;

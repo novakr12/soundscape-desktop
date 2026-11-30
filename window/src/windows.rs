@@ -22,6 +22,7 @@ const POLL_EVERY: Duration = Duration::from_millis(400);
 const REVEAL_LIMIT: Duration = Duration::from_secs(1);
 const SHUTDOWN_LIMIT: Duration = Duration::from_secs(3);
 const WINDOW_KEY_PREFIX: &str = "soundscape-window-key ";
+const WINDOWS_BROWSER_ARGS: &str = "--disable-features=HardwareMediaKeyHandling,msWebOOUI,msPdfOOUI,msSmartScreenProtection --autoplay-policy=no-user-gesture-required";
 
 const WINDOWS_BRIDGE: &str = r#"(() => {
   if (window.top !== window) return;
@@ -270,7 +271,7 @@ impl Shell {
             .with_autoplay(true)
             .with_clipboard(true)
             .with_theme(wry_theme(self.dark))
-            .with_additional_browser_args("--disable-features=HardwareMediaKeyHandling")
+            .with_additional_browser_args(WINDOWS_BROWSER_ARGS)
             .with_initialization_script(soundscape_protocol::same_window_script())
             .with_initialization_script(WINDOWS_BRIDGE)
             .with_initialization_script(font::page_script(self.desktop_font.as_deref()));
@@ -425,11 +426,11 @@ impl Shell {
         self.hidden = true;
         self.link.hidden(true);
         self.lingering = Some(Instant::now());
+        self.window.set_visible(false);
         if let Some(webview) = &self.webview {
             let _ = webview.set_visible(false);
             let _ = webview.set_memory_usage_level(MemoryUsageLevel::Low);
         }
-        self.window.set_visible(false);
     }
 
     fn set_native(&mut self, script: Option<String>) {
@@ -570,6 +571,9 @@ impl Shell {
 
     fn quit(&mut self, event_loop: &ActiveEventLoop) {
         self.remember_window();
+        self.reveal_by = None;
+        self.hidden = true;
+        self.window.set_visible(false);
         self.webview.take();
         self.lingering = None;
         self.link.send(FromWindow::Done);

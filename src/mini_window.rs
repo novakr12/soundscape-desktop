@@ -21,7 +21,7 @@ use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy}
 use winit::platform::wayland::EventLoopBuilderExtWayland;
 #[cfg(target_os = "linux")]
 use winit::platform::x11::EventLoopBuilderExtX11;
-use winit::window::{CursorIcon, Window, WindowId, WindowLevel};
+use winit::window::{CursorIcon, Theme, Window, WindowId, WindowLevel};
 
 const WIDTH: f32 = 420.0;
 const HEIGHT: f32 = 172.0;
@@ -204,6 +204,10 @@ fn run(app: AppHandle, sender: mpsc::Sender<Option<EventLoopProxy<Event>>>) {
     let _ = event_loop.run_app(&mut player);
 }
 
+fn winit_theme(dark: bool) -> Theme {
+    if dark { Theme::Dark } else { Theme::Light }
+}
+
 struct Shown {
     window: Rc<Window>,
     surface: softbuffer::Surface<Rc<Window>, Rc<Window>>,
@@ -249,10 +253,14 @@ impl Player {
             shown.window.focus_window();
             return;
         }
+        if self.fonts.is_none() {
+            self.fonts = Some(Fonts::load());
+        }
         let attributes = Window::default_attributes()
             .with_title("Soundscape mini player")
             .with_inner_size(LogicalSize::new(WIDTH, HEIGHT))
             .with_resizable(false)
+            .with_theme(Some(winit_theme(self.dark)))
             .with_window_level(WindowLevel::AlwaysOnTop)
             .with_window_icon(crate::window_icon(self.view.icon));
         let Ok(window) = event_loop.create_window(crate::named(attributes, "mini")) else {
@@ -265,9 +273,6 @@ impl Player {
         let Ok(surface) = softbuffer::Surface::new(&context, window.clone()) else {
             return;
         };
-        if self.fonts.is_none() {
-            self.fonts = Some(Fonts::load());
-        }
         self.shown = Some(Shown {
             window,
             surface,
@@ -293,6 +298,9 @@ impl Player {
         self.scroll_accum = 0.0;
         self.last_scroll = None;
         self.canvas = None;
+        if let Some(shown) = &self.shown {
+            shown.window.set_visible(false);
+        }
         self.shown = None;
         self.fonts = None;
         self.icons = Icons::default();
@@ -532,6 +540,9 @@ impl ApplicationHandler<Event> for Player {
             }
             Event::Dark(dark) => {
                 self.dark = dark;
+                if let Some(shown) = &self.shown {
+                    shown.window.set_theme(Some(winit_theme(dark)));
+                }
                 self.redraw();
             }
         }

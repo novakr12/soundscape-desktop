@@ -1,6 +1,8 @@
-Windows preview release (`0.0.2`). Linux builds remain on `0.16.2`; Windows runs as a pre-release line while Windows packaging and runtime polish mature.
+Windows preview release (`0.0.3`). Linux builds remain on `0.16.2`; Windows runs as a pre-release line while Windows packaging and runtime polish mature.
 
-- Fixed a startup flash where an un-maximized white/black rectangle appeared briefly while WebView2 initialized, by creating the window hidden and revealing it once the page loads (showing maximized windows atomically via `SW_SHOWMAXIMIZED`)
+- Fixed a white flash when closing or quitting by hiding the window before hiding or tearing down WebView2
+- Restored WebView2 autoplay policy and Edge mini-menu suppression alongside hardware media key disabling
+- Synced the mini player titlebar with the app's dark/light theme and preloaded fonts before showing it
 - Native Windows WebView2 app window with custom dark/light backdrop matching and app-wide theme sync
 - Floating desktop mini player window with cover art, seek bar, visualizer, and playback controls
 - Native audio playback engine powered by bundled GStreamer (equalizer, replay gain/normalization, crossfade, and spectrum visualizer)

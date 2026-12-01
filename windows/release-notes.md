@@ -1,5 +1,6 @@
-Windows preview release (`0.0.3`). Linux builds remain on `0.16.2`; Windows runs as a pre-release line while Windows packaging and runtime polish mature.
+Windows preview release (`0.0.4`). Linux builds are on `0.16.3`; Windows runs as a pre-release line while Windows packaging and runtime polish mature.
 
+- Upgraded the native audio visualizer to 512 frequency bands with spectral contrast separation and transient punch for a bouncier response
 - Fixed a white flash when closing or quitting by hiding the window before hiding or tearing down WebView2
 - Restored WebView2 autoplay policy and Edge mini-menu suppression alongside hardware media key disabling
 - Synced the mini player titlebar with the app's dark/light theme and preloaded fonts before showing it

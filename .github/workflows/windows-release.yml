@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Windows release version (e.g. 0.0.3)"
+        description: "Windows release version (e.g. 0.0.4)"
         type: string
-        default: "0.0.3"
+        default: "0.0.4"
         required: true
       publish:
         description: "Create GitHub pre-release"

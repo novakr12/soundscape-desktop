@@ -18,7 +18,7 @@ const SLEEP_FADE: Duration = Duration::from_secs(10);
 const SPECTRUM_BAR_CHOICES: [usize; 4] = [4, 6, 8, 12];
 const SPECTRUM_BARS: usize = 8;
 pub const SPECTRUM_REST: f32 = 0.15;
-const SPECTRUM_RAW_BANDS: u32 = 128;
+const SPECTRUM_RAW_BANDS: u32 = 512;
 const SPECTRUM_THRESHOLD_DB: i32 = -70;
 const SPECTRUM_LEAD_LIMIT: gst::ClockTime = gst::ClockTime::from_seconds(5);
 const RESTART_AFTER_SECONDS: f64 = 3.0;
@@ -229,21 +229,84 @@ impl Default for Visualizer {
     }
 }
 
-fn band_edges(bars: usize) -> &'static [usize] {
-    match bars {
-        4 => &[0, 2, 7, 25, 128],
-        6 => &[0, 2, 4, 9, 20, 48, 128],
-        12 => &[0, 1, 2, 3, 5, 7, 10, 14, 21, 32, 48, 76, 128],
-        _ => &[0, 1, 2, 4, 7, 13, 25, 52, 128],
+fn band_edges(bars: usize, count: usize) -> Vec<usize> {
+    let band_count = if SPECTRUM_BAR_CHOICES.contains(&bars) {
+        bars
+    } else {
+        SPECTRUM_BARS
+    };
+    if count < 16 {
+        let mut edges = Vec::with_capacity(band_count + 1);
+        edges.push(0);
+        for i in 1..band_count {
+            let target = i * count / band_count;
+            edges.push(target.max(edges[i - 1]).min(count.saturating_sub(1)));
+        }
+        edges.push(count);
+        return edges;
     }
+    let min_bin = if count >= 256 { 1 } else { 0 };
+    let max_bin = ((count * 74) / 100).max(min_bin + band_count).min(count);
+    let span = max_bin - min_bin;
+    let mut edges = Vec::with_capacity(band_count + 1);
+    edges.push(min_bin);
+    for i in 1..band_count {
+        let ratio = i as f64 / band_count as f64;
+        let target = if min_bin >= 1 {
+            ((min_bin as f64) * ((max_bin as f64 / min_bin as f64).powf(ratio))).round() as usize
+        } else {
+            ((((span + 1) as f64).powf(ratio)) - 1.0).round() as usize
+        };
+        let next = target.max(edges[i - 1] + 1).min(max_bin - (band_count - i));
+        edges.push(next);
+    }
+    edges.push(max_bin);
+    edges
 }
 
-fn bounce_profile(bounce: Bounce) -> (f32, f32, f32) {
+struct BounceProfile {
+    exponent: f32,
+    ceil_offset: f32,
+    decay: f32,
+    boost: f32,
+    carve: f32,
+    punch: f32,
+}
+
+fn bounce_profile(bounce: Bounce) -> BounceProfile {
     match bounce {
-        Bounce::Gentle => (1.9, 3.0, 0.80),
-        Bounce::Normal => (1.65, 1.0, 0.73),
-        Bounce::Lively => (1.45, -0.5, 0.63),
-        Bounce::Extreme => (1.2, -3.0, 0.50),
+        Bounce::Gentle => BounceProfile {
+            exponent: 1.85,
+            ceil_offset: 3.0,
+            decay: 0.70,
+            boost: 0.22,
+            carve: 0.55,
+            punch: 0.15,
+        },
+        Bounce::Normal => BounceProfile {
+            exponent: 1.65,
+            ceil_offset: 1.0,
+            decay: 0.56,
+            boost: 0.32,
+            carve: 0.75,
+            punch: 0.28,
+        },
+        Bounce::Lively => BounceProfile {
+            exponent: 1.48,
+            ceil_offset: -1.0,
+            decay: 0.40,
+            boost: 0.44,
+            carve: 0.95,
+            punch: 0.42,
+        },
+        Bounce::Extreme => BounceProfile {
+            exponent: 1.32,
+            ceil_offset: -3.0,
+            decay: 0.24,
+            boost: 0.56,
+            carve: 1.15,
+            punch: 0.58,
+        },
     }
 }
 
@@ -253,24 +316,22 @@ pub fn normalize_spectrum_db(
     bars: usize,
     bounce: Bounce,
 ) -> Vec<f32> {
-    let edges = band_edges(bars);
-    let band_count = edges.len() - 1;
+    let band_count = if SPECTRUM_BAR_CHOICES.contains(&bars) {
+        bars
+    } else {
+        SPECTRUM_BARS
+    };
     let mut out = vec![SPECTRUM_REST; band_count];
     if magnitudes.is_empty() {
         return out;
     }
-    let (exponent, ceil_offset, decay) = bounce_profile(bounce);
+    let profile = bounce_profile(bounce);
     let count = magnitudes.len();
-    for (i, slot) in out.iter_mut().enumerate() {
-        let (start, end) = if count >= 16 {
-            let s = (edges[i] * count / 128).min(count - 1);
-            let e = (edges[i + 1] * count / 128).max(s + 1).min(count);
-            (s, e)
-        } else {
-            let s = (i * count / band_count).min(count - 1);
-            let e = ((i + 1) * count / band_count).max(s + 1).min(count);
-            (s, e)
-        };
+    let edges = band_edges(band_count, count);
+    let mut raw = vec![0.0f32; band_count];
+    for (i, slot) in raw.iter_mut().enumerate() {
+        let start = edges[i].min(count - 1);
+        let end = edges[i + 1].max(start + 1).min(count);
         let mut peak_db = SPECTRUM_THRESHOLD_DB as f32;
         let mut sum_linear = 0.0f32;
         for &db in &magnitudes[start..end] {
@@ -280,24 +341,53 @@ pub fn normalize_spectrum_db(
             sum_linear += 10.0f32.powf(db / 20.0);
         }
         let avg_db = 20.0 * (sum_linear / (end - start) as f32).max(1e-6).log10();
-        let effective_db = peak_db * 0.75 + avg_db * 0.25;
+        let effective_db = peak_db * 0.80 + avg_db * 0.20;
         let share = if band_count > 1 {
             i as f32 / (band_count - 1) as f32
         } else {
             0.0
         };
-        let floor = -46.0 - share * 15.0;
-        let ceil = -10.0 - share * 17.0 + ceil_offset;
-        let norm = ((effective_db - floor) / (ceil - floor)).clamp(0.0, 1.0);
-        let curved = norm.powf(exponent);
-        let target = (0.15 + 0.85 * curved).clamp(0.15, 1.0);
-        let prev = previous.and_then(|p| p.get(i).copied()).unwrap_or(0.15);
-        let next = if target >= prev {
-            target
+        let floor = -48.0 - share * 16.0;
+        let ceil = -8.0 - share * 19.0 + profile.ceil_offset;
+        *slot = ((effective_db - floor) / (ceil - floor)).clamp(0.0, 1.0);
+    }
+
+    let mean = raw.iter().sum::<f32>() / band_count as f32;
+    for (i, slot) in out.iter_mut().enumerate() {
+        let neighbors = if band_count == 1 {
+            raw[0]
+        } else if i == 0 {
+            raw[1]
+        } else if i + 1 == band_count {
+            raw[band_count - 2]
         } else {
-            (prev * decay + target * (1.0 - decay)).max(0.15)
+            (raw[i - 1] + raw[i + 1]) * 0.5
         };
-        *slot = if next < 0.165 { 0.15 } else { next };
+        let reference = neighbors * 0.65 + mean * 0.35;
+        let contrast = raw[i] - reference;
+        let floor_presence = (reference * 2.5).min(1.0);
+        let separated = (raw[i]
+            + if contrast >= 0.0 {
+                contrast * profile.boost * floor_presence
+            } else {
+                contrast * profile.carve
+            })
+        .clamp(0.0, 1.0);
+        let curved = separated.powf(profile.exponent);
+        let target = (SPECTRUM_REST + (1.0 - SPECTRUM_REST) * curved).clamp(SPECTRUM_REST, 1.0);
+        let prev = previous
+            .and_then(|p| p.get(i).copied())
+            .unwrap_or(SPECTRUM_REST);
+        let next = if target >= prev {
+            if previous.is_some() {
+                (target + (target - prev) * profile.punch).min(1.0)
+            } else {
+                target
+            }
+        } else {
+            (prev * profile.decay + target * (1.0 - profile.decay)).max(SPECTRUM_REST)
+        };
+        *slot = if next < 0.165 { SPECTRUM_REST } else { next };
     }
     out
 }
@@ -2287,8 +2377,34 @@ mod tests {
         let decayed = shape(&silent, Some(&bars));
         assert!(decayed[0] < bars[0] && decayed[0] > 0.15);
 
+        let mut dense = vec![-44.0f32; 512];
+        let edges_512 = band_edges(8, 512);
+        assert_eq!(edges_512[0], 1);
+        for slot in &mut dense[edges_512[2]..edges_512[3]] {
+            *slot = -18.0;
+        }
+        for slot in &mut dense[edges_512[3]..edges_512[4]] {
+            *slot = -36.0;
+        }
+        for slot in &mut dense[edges_512[4]..edges_512[5]] {
+            *slot = -18.0;
+        }
+        let gentle_mix = normalize_spectrum_db(&dense, None, 8, Bounce::Gentle);
+        let extreme_mix = normalize_spectrum_db(&dense, None, 8, Bounce::Extreme);
+        assert!(extreme_mix[2] - extreme_mix[3] > gentle_mix[2] - gentle_mix[3]);
+
+        let mut hit = vec![-70.0f32; 512];
+        for slot in &mut hit[edges_512[4]..edges_512[5]] {
+            *slot = -26.0;
+        }
+        let rest_prev = [SPECTRUM_REST; 8];
+        let steady = normalize_spectrum_db(&hit, None, 8, Bounce::Extreme)[4];
+        let punched = normalize_spectrum_db(&hit, Some(&rest_prev), 8, Bounce::Extreme)[4];
+        assert!(steady > SPECTRUM_REST && steady < 1.0);
+        assert!(punched > steady);
+
         let Ok(pipeline) = gst::parse::launch(
-            "audiotestsrc num-buffers=5 wave=sine freq=440 ! spectrum bands=128 threshold=-70 interval=10000000 post-messages=true ! fakesink",
+            "audiotestsrc num-buffers=5 wave=sine freq=440 ! spectrum bands=512 threshold=-70 interval=10000000 post-messages=true ! fakesink",
         ) else {
             return;
         };
@@ -2309,7 +2425,7 @@ mod tests {
         }
         let _ = pipeline.set_state(gst::State::Null);
         let mags = received.expect("GStreamer spectrum element should emit magnitude list");
-        assert_eq!(mags.len(), 128);
+        assert_eq!(mags.len(), 512);
         let normalized = shape(&mags, None);
         assert!(
             normalized.iter().any(|&v| v > 0.4),

@@ -1,0 +1,458 @@
+use super::*;
+
+impl App {
+    pub fn update(&mut self, message: Message) -> Task<Message> {
+        match message {
+            Message::LyricScrollFrame(now) => self.on_lyric_frame(now),
+            Message::Tick => self.on_tick(),
+            Message::KeyEvent(event) => self.on_key(event),
+            Message::WindowResized(width, height) => {
+                self.window_width = width;
+                self.window_height = height;
+                if !self.fullscreen && !self.hidden_to_tray {
+                    self.window_size_dirty = true;
+                }
+                Task::none()
+            }
+            Message::CloseRequested(id) => {
+                self.persist_queue();
+                self.flush_window_size();
+                if self.config.keep_running {
+                    self.hidden_to_tray = true;
+                    window::set_mode(id, window::Mode::Hidden)
+                } else {
+                    self.quit_app()
+                }
+            }
+            Message::SwitchScreen(screen) => self.navigate_to(screen, true),
+            Message::NavBack => {
+                if let Some(target) =
+                    pop_back(&mut self.nav_back, &mut self.nav_forward, &mut self.screen)
+                {
+                    return self.open_screen(target);
+                }
+                Task::none()
+            }
+            Message::NavForward => {
+                if let Some(target) =
+                    pop_forward(&mut self.nav_back, &mut self.nav_forward, &mut self.screen)
+                {
+                    return self.open_screen(target);
+                }
+                Task::none()
+            }
+            Message::NavHome => self.navigate_to(Screen::Library("albums:added".into()), true),
+            Message::SetupServerChanged(value) => {
+                self.setup_server = value;
+                self.setup_error = None;
+                Task::none()
+            }
+            Message::SetupTokenChanged(value) => {
+                self.setup_token = value;
+                self.setup_error = None;
+                Task::none()
+            }
+            Message::ConnectSubmitted => self.on_connect_submitted(),
+            Message::ConnectionValidated(result) => self.on_connection_validated(result),
+            Message::SignInAgain => self.on_sign_in_again(),
+            Message::OpenConnectPage => self.on_open_connect_page(),
+            Message::OpenFinder => {
+                self.finder_open = true;
+                self.finder_active = 0;
+                operation::focus(Self::finder_input_id())
+            }
+            Message::CloseFinder => {
+                self.reset_finder();
+                Task::none()
+            }
+            Message::ToggleFinder => {
+                if self.finder_open {
+                    self.reset_finder();
+                    Task::none()
+                } else {
+                    self.update(Message::OpenFinder)
+                }
+            }
+            Message::FinderRowAction { index, action } => self.activate_finder_entry(index, action),
+            Message::FinderInputChanged(value) => self.on_finder_input_changed(value),
+            Message::FinderSearchRun(query) => self.on_finder_search_run(query),
+            Message::FinderLoaded(query, result) => self.on_finder_loaded(query, result),
+            Message::OpenArtist { name, cover } => {
+                let target = Screen::Artist { name: name.clone() };
+                push_history(
+                    &mut self.nav_back,
+                    &mut self.nav_forward,
+                    &mut self.screen,
+                    target,
+                );
+                self.reset_finder();
+                self.load_artist_detail(name, cover)
+            }
+            Message::ArtistDetailLoaded(name, boxed) => self.on_artist_detail_loaded(name, *boxed),
+            Message::OpenAlbum {
+                artist,
+                title,
+                cover,
+            } => {
+                let target = Screen::Album {
+                    artist: artist.clone(),
+                    title: title.clone(),
+                };
+                push_history(
+                    &mut self.nav_back,
+                    &mut self.nav_forward,
+                    &mut self.screen,
+                    target,
+                );
+                self.reset_finder();
+                self.load_album_detail(artist, title, cover)
+            }
+            Message::AlbumDetailLoaded(artist, title, boxed) => {
+                self.on_album_detail_loaded(artist, title, *boxed)
+            }
+            Message::OpenSong(track) => self.on_open_song(track),
+            Message::SongDetailLoaded(track_id, boxed) => {
+                self.on_song_detail_loaded(track_id, *boxed)
+            }
+            Message::LoadNode(node) => {
+                self.reset_finder();
+                self.play_shuffle_when_loaded = node == SHUFFLE_NODE;
+                self.navigate_to(Screen::Library(node), true)
+            }
+            Message::LibraryLoaded(node, result) => self.on_library_loaded(node, result),
+            Message::SidebarPlaylistsLoaded(result) => self.on_sidebar_playlists_loaded(result),
+            Message::CoverLoaded(key, decoded) => self.on_cover_loaded(key, decoded),
+            Message::PlayTracks(tracks, position) => self.on_play_tracks(tracks, position),
+            Message::EnqueueTrack(track, next) => {
+                if self.player.is_some() {
+                    self.send_command(Command::Enqueue(Box::new(track), next));
+                    self.sync_player_state();
+                    self.persist_queue();
+                    return Task::none();
+                }
+                self.update(Message::PlayTracks(Arc::from([track]), 0))
+            }
+            Message::PlayFolderNode(node) => {
+                let (Some(server_url), Some(tok)) = (self.server.clone(), self.token.clone())
+                else {
+                    return Task::none();
+                };
+                let target = node.clone();
+                Task::perform(
+                    async move { (node, api::fetch_library(&server_url, &tok, &target).await) },
+                    |(node, res)| Message::FolderPlayLoaded(node, res),
+                )
+            }
+            Message::PlayShuffled(tracks) => {
+                if tracks.is_empty() {
+                    return Task::none();
+                }
+                let mut shuffled = tracks.to_vec();
+                native::shuffle_tracks(&mut shuffled, now_seed());
+                self.update(Message::PlayTracks(Arc::from(shuffled), 0))
+            }
+            Message::FolderPlayLoaded(node, result) => match result {
+                Ok(mut page) => {
+                    if node.starts_with("album:") {
+                        api::sort_album_items(&mut page.items);
+                    }
+                    let tracks: Arc<[Track]> = page
+                        .items
+                        .into_iter()
+                        .filter_map(|item| match item {
+                            LibraryItem::Song { track } => Some(track.into_native()),
+                            LibraryItem::Folder { .. } => None,
+                        })
+                        .collect::<Vec<_>>()
+                        .into();
+                    self.update(Message::PlayTracks(tracks, 0))
+                }
+                Err(err) => {
+                    if err.is_signed_out() {
+                        self.signed_out = true;
+                    }
+                    self.status_error = Some(err.message().to_string());
+                    Task::none()
+                }
+            },
+            Message::TogglePlayPause => {
+                self.send_command(Command::Toggle);
+                self.sync_player_state();
+                Task::none()
+            }
+            Message::NextTrack => {
+                self.send_command(Command::Next);
+                self.sync_player_state();
+                Task::batch(self.refresh_current_track_meta())
+            }
+            Message::PreviousTrack => {
+                self.send_command(Command::Previous);
+                self.sync_player_state();
+                Task::batch(self.refresh_current_track_meta())
+            }
+            Message::SeekTo(seconds) => {
+                self.send_command(Command::SeekTo(seconds.max(0.0)));
+                self.sync_player_state();
+                Task::none()
+            }
+            Message::ToggleShuffle => {
+                self.send_command(Command::Shuffle(None));
+                self.sync_player_state();
+                self.persist_queue();
+                Task::none()
+            }
+            Message::CycleRepeat => {
+                self.send_command(Command::Repeat);
+                self.sync_player_state();
+                self.persist_queue();
+                Task::none()
+            }
+            Message::VolumeChanged(volume) => {
+                self.volume = volume.clamp(0.0, 1.0);
+                self.muted = false;
+                self.send_command(Command::Volume(self.volume));
+                self.config.volume = Some((self.volume * 100.0).round() as u8);
+                keyring::save(&self.config, &self.dir, self.in_keyring);
+                Task::none()
+            }
+            Message::ToggleMute => {
+                self.muted = !self.muted;
+                self.push_settings();
+                Task::none()
+            }
+            Message::WaveformLoaded(track_id, peaks) => {
+                if self.waveform_track_id.as_deref() == Some(track_id.as_str()) {
+                    self.waveform_peaks = peaks;
+                }
+                Task::none()
+            }
+            Message::LyricsLoaded(track_id, lyrics_state) => {
+                if self.lyrics_track_id.as_deref() == Some(track_id.as_str()) {
+                    self.lyrics = lyrics_state;
+                }
+                Task::none()
+            }
+            Message::LovedLoaded(track_id, loved) => {
+                if self.loved_track_id.as_deref() == Some(track_id.as_str()) {
+                    self.loved = loved.unwrap_or(false);
+                }
+                Task::none()
+            }
+            Message::ToggleLove => self.on_toggle_love(),
+            Message::LoveSaved(track_id, result) => self.on_love_saved(track_id, result),
+            Message::ToggleFullscreen => {
+                self.fullscreen = !self.fullscreen;
+                let mode = if self.fullscreen {
+                    window::Mode::Fullscreen
+                } else {
+                    window::Mode::Windowed
+                };
+                window::latest().then(move |id| {
+                    id.map_or_else(Task::none, move |wid| window::set_mode(wid, mode))
+                })
+            }
+            Message::ToggleTheaterLyrics => {
+                self.theater_show_lyrics = !self.theater_show_lyrics;
+                self.last_lyric_idx = None;
+                Task::none()
+            }
+            Message::ToggleLyricsPanel => {
+                self.lyrics_panel_open = !self.lyrics_panel_open;
+                self.last_lyric_idx = None;
+                Task::none()
+            }
+            Message::RefreshDevices => self.on_refresh_devices(),
+            Message::DevicesLoaded(result) => self.on_devices_loaded(result),
+            Message::DevicePollTick => self.on_device_poll_tick(),
+            Message::DeviceReportDone(result) => {
+                if let Err(err) = result
+                    && err.is_signed_out()
+                {
+                    self.signed_out = true;
+                    self.status_error = Some(err.message().to_string());
+                }
+                Task::none()
+            }
+            Message::RemoteCommandsReceived(commands) => {
+                let mut tasks = Vec::new();
+                for command in commands {
+                    tasks.push(self.apply_remote_command(command));
+                }
+                Task::batch(tasks)
+            }
+            Message::SendRemoteCommand(to, command) => {
+                let (Some(server_url), Some(tok)) = (self.server.clone(), self.token.clone())
+                else {
+                    return Task::none();
+                };
+                Task::perform(
+                    async move { api::send_device_command(&server_url, &tok, &to, command).await },
+                    Message::RemoteCommandDone,
+                )
+            }
+            Message::TransferToDevice(to) => self.on_transfer_to_device(to),
+            Message::PullFromDevice(from) => {
+                let command = serde_json::json!({
+                    "do": "send",
+                    "to": self.device_id.clone(),
+                });
+                self.update(Message::SendRemoteCommand(from, command))
+            }
+            Message::RemoteCommandDone(result) => self.on_remote_command_done(result),
+            Message::QueueJump(index) => {
+                self.send_command(Command::Jump(index));
+                self.sync_player_state();
+                self.persist_queue();
+                Task::batch(self.refresh_current_track_meta())
+            }
+            Message::QueueMove(from, to) => {
+                self.send_command(Command::Move(from, to));
+                self.sync_player_state();
+                self.persist_queue();
+                Task::none()
+            }
+            Message::QueueRemove(index) => {
+                self.send_command(Command::Remove(index));
+                self.sync_player_state();
+                self.persist_queue();
+                Task::none()
+            }
+            Message::ToggleLevelling(on) => {
+                self.levelling = on;
+                self.config.levelling = on;
+                keyring::save(&self.config, &self.dir, self.in_keyring);
+                self.push_settings();
+                Task::none()
+            }
+            Message::CrossfadePicked(choice) => {
+                self.crossfade = choice.0;
+                self.config.crossfade = choice.0.round().clamp(0.0, 12.0) as u8;
+                keyring::save(&self.config, &self.dir, self.in_keyring);
+                self.push_settings();
+                Task::none()
+            }
+            Message::ToggleEqualizer(on) => {
+                self.equalizer = Equalizer::new(on, &self.equalizer.bands);
+                self.save_eq_and_push();
+                Task::none()
+            }
+            Message::EqBandChanged(index, db) => {
+                if index < EQ_BAND_COUNT {
+                    let mut bands = self.equalizer.bands;
+                    bands[index] = db;
+                    self.equalizer = Equalizer::new(self.equalizer.on, &bands);
+                    self.save_eq_and_push();
+                }
+                Task::none()
+            }
+            Message::ResetEq => {
+                self.equalizer = Equalizer::new(self.equalizer.on, &[0.0; EQ_BAND_COUNT]);
+                self.save_eq_and_push();
+                Task::none()
+            }
+            Message::ToggleVisualizer(on) => {
+                self.visualizer.on = on;
+                self.config.visualizer = on;
+                keyring::save(&self.config, &self.dir, self.in_keyring);
+                self.push_settings();
+                Task::none()
+            }
+            Message::VisualizerStylePicked(choice) => {
+                self.visualizer.style = choice.0;
+                self.push_settings();
+                Task::none()
+            }
+            Message::VisualizerBouncePicked(choice) => {
+                self.visualizer.bounce = choice.0;
+                self.push_settings();
+                Task::none()
+            }
+            Message::VisualizerBarsPicked(bars) => {
+                self.visualizer = Visualizer::new(
+                    self.visualizer.on,
+                    self.visualizer.style,
+                    self.visualizer.bounce,
+                    bars,
+                );
+                self.push_settings();
+                Task::none()
+            }
+            Message::ToggleTheme(dark) => {
+                self.dark = dark;
+                self.config.theme = Some(if dark { "dark" } else { "light" }.into());
+                keyring::save(&self.config, &self.dir, self.in_keyring);
+                Task::none()
+            }
+            Message::SleepPicked(choice) => {
+                let req = match choice {
+                    SleepChoice::Off => None,
+                    SleepChoice::AfterSong => Some(SleepRequest::AfterSong),
+                    SleepChoice::Minutes(m) => Some(SleepRequest::Seconds(f64::from(m) * 60.0)),
+                };
+                self.send_command(Command::Sleep(req));
+                self.sync_player_state();
+                Task::none()
+            }
+            Message::AccentPicked(hex) => {
+                self.config.icon_accent = (hex != DEFAULT_ACCENT).then_some(hex);
+                keyring::save(&self.config, &self.dir, self.in_keyring);
+                self.desktop.recolor(self.config.icon_accent);
+                self.brand_icon = brand_icon_handle(self.config.icon_accent);
+                let icon = crate::app_icon(self.config.icon_accent);
+                window::latest().then(move |id| match (id, icon.clone()) {
+                    (Some(wid), Some(ic)) => window::set_icon(wid, ic),
+                    _ => Task::none(),
+                })
+            }
+            Message::ToggleKeepRunning(on) => {
+                self.config.keep_running = on;
+                keyring::save(&self.config, &self.dir, self.in_keyring);
+                Task::none()
+            }
+            Message::ToggleAutostart(on) => self.on_toggle_autostart(on),
+            Message::AutostartApplied(result) => self.on_autostart_applied(result),
+            Message::ToggleScrobbling(on) => {
+                self.config.scrobbling = on;
+                keyring::save(&self.config, &self.dir, self.in_keyring);
+                self.desktop
+                    .set_scrobbler(self.config.scrobbling, self.config.players.clone());
+                self.scrobble_status = self.desktop.scrobbler_status();
+                Task::none()
+            }
+            Message::ToggleExternalPlayer(id, on) => {
+                self.config.players.insert(id, on);
+                keyring::save(&self.config, &self.dir, self.in_keyring);
+                self.desktop
+                    .set_scrobbler(self.config.scrobbling, self.config.players.clone());
+                self.scrobble_status = self.desktop.scrobbler_status();
+                Task::none()
+            }
+            Message::RetryScrobbleQueue => {
+                self.desktop.nudge_flush();
+                self.scrobble_status = self.desktop.scrobbler_status();
+                Task::none()
+            }
+            Message::ToggleDiscord(on) => {
+                self.config.discord = on;
+                keyring::save(&self.config, &self.dir, self.in_keyring);
+                self.desktop
+                    .set_discord(self.config.discord, self.config.discord_app_id.clone());
+                Task::none()
+            }
+            Message::DiscordAppIdChanged(value) => self.on_discord_app_id_changed(value),
+            Message::SocialPollTick => self.on_social_poll_tick(),
+            Message::TodayLoaded(today_stats) => {
+                if today_stats.is_some() {
+                    self.today = today_stats;
+                }
+                Task::none()
+            }
+            Message::FriendsLoaded(list) => {
+                self.friends = list;
+                Task::none()
+            }
+            Message::PlayFriend(friend) => self.on_play_friend(friend),
+            Message::Disconnect => self.on_disconnect(),
+        }
+    }
+}

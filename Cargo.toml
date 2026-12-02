@@ -27,9 +27,13 @@ softbuffer = { version = "0.4", default-features = false, features = ["x11", "wa
 winresource = "0.1"
 
 [workspace]
-members = ["core", "protocol", "window"]
+members = ["core", "native-ui", "protocol", "window"]
+exclude = ["vendor"]
 
 [profile.release]
 debug = false
 lto = "thin"
 strip = "symbols"
+
+[patch.crates-io]
+iced_tiny_skia = { path = "vendor/iced_tiny_skia" }

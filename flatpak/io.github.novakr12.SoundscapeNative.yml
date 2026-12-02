@@ -1,0 +1,46 @@
+id: io.github.novakr12.SoundscapeNative
+runtime: org.gnome.Platform
+runtime-version: '51'
+sdk: org.gnome.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+command: soundscape-native
+finish-args:
+  - --share=ipc
+  - --share=network
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --device=dri
+  - --socket=pulseaudio
+  - --own-name=org.mpris.MediaPlayer2.SoundscapeNative
+  - --own-name=io.github.novakr12.SoundscapeNative
+  - --talk-name=org.kde.StatusNotifierWatcher
+  - --filesystem=xdg-run/discord-ipc-0
+  - --filesystem=xdg-run/app/com.discordapp.Discord:create
+
+modules:
+  - name: soundscape-native
+    buildsystem: simple
+    build-options:
+      append-path: /usr/lib/sdk/rust-stable/bin
+      env:
+        CARGO_HOME: /run/build/soundscape-native/cargo
+        CARGO_NET_OFFLINE: 'true'
+    build-commands:
+      - cargo build -p soundscape-native --release --locked --offline
+      - install -Dm755 target/release/soundscape-native /app/bin/soundscape-native
+      - install -Dm644 flatpak/io.github.novakr12.SoundscapeNative.desktop /app/share/applications/io.github.novakr12.SoundscapeNative.desktop
+      - install -Dm644 flatpak/io.github.novakr12.SoundscapeNative.metainfo.xml /app/share/metainfo/io.github.novakr12.SoundscapeNative.metainfo.xml
+      - install -Dm644 icons/icon.svg /app/share/icons/hicolor/scalable/apps/io.github.novakr12.SoundscapeNative.svg
+      - install -Dm644 icons/128x128.png /app/share/icons/hicolor/128x128/apps/io.github.novakr12.SoundscapeNative.png
+      - install -Dm644 icons/128x128@2x.png /app/share/icons/hicolor/256x256/apps/io.github.novakr12.SoundscapeNative.png
+      - install -Dm644 icons/icon.png /app/share/icons/hicolor/512x512/apps/io.github.novakr12.SoundscapeNative.png
+    sources:
+      - type: dir
+        path: ..
+        skip:
+          - target
+          - flatpak/.flatpak-builder
+          - flatpak/build-dir
+          - flatpak/repo
+      - cargo-sources.json

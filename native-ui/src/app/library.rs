@@ -1,0 +1,566 @@
+use super::*;
+use iced::widget::column;
+
+impl App {
+    pub(super) fn on_library_loaded(
+        &mut self,
+        node: String,
+        result: Result<LibraryPage, ApiError>,
+    ) -> Task<Message> {
+        if self.current_node != node {
+            return Task::none();
+        }
+        self.page_loading = false;
+        let play_shuffle = std::mem::take(&mut self.play_shuffle_when_loaded);
+        match result {
+            Ok(mut page) => {
+                self.signed_out = false;
+                if node == "playlists" {
+                    self.sidebar_playlists = playlist_entries(&page);
+                }
+                if node.starts_with("album:") {
+                    api::sort_album_items(&mut page.items);
+                }
+                let tracks = if play_shuffle {
+                    page_songs(&page)
+                } else {
+                    Arc::from([])
+                };
+                self.page = Some(page);
+                if !tracks.is_empty() {
+                    return Task::batch([
+                        self.update(Message::PlayTracks(tracks, 0)),
+                        self.fetch_missing_page_covers(),
+                    ]);
+                }
+                return self.fetch_missing_page_covers();
+            }
+            Err(err) => {
+                if err.is_signed_out() {
+                    self.signed_out = true;
+                }
+                self.page_error = Some(err.message().to_string());
+            }
+        }
+        Task::none()
+    }
+
+    pub(super) fn on_sidebar_playlists_loaded(
+        &mut self,
+        result: Result<LibraryPage, ApiError>,
+    ) -> Task<Message> {
+        match result {
+            Ok(page) => {
+                self.signed_out = false;
+                self.sidebar_playlists = playlist_entries(&page);
+            }
+            Err(err) => {
+                if err.is_signed_out() {
+                    self.signed_out = true;
+                }
+            }
+        }
+        Task::none()
+    }
+
+    pub(super) fn on_cover_loaded(
+        &mut self,
+        key: String,
+        decoded: Option<(u32, u32, Vec<u8>)>,
+    ) -> Task<Message> {
+        if let Some((w, h, rgba)) = decoded
+            && !rgba.is_empty()
+        {
+            let tint = covers::extract_ambient_tint(&rgba);
+            self.covers
+                .insert(key, image::Handle::from_rgba(w, h, rgba), tint);
+        } else {
+            self.covers.mark_failed(&key);
+        }
+        self.pump_cover_queue()
+    }
+
+    pub(super) fn view_library(&self) -> Element<'_, Message> {
+        let theme = self.theme();
+        let muted = theme::muted_color(&theme);
+        let is_detail =
+            self.current_node.starts_with("album:") || self.current_node.starts_with("playlist:");
+        let is_album_grid = matches!(
+            self.current_node.as_str(),
+            "albums:added" | "albums:played" | "albums:album"
+        );
+
+        let title = self
+            .page
+            .as_ref()
+            .map_or("Library", |page| page.title.as_str());
+
+        let mut header = Row::new().spacing(10).align_y(Alignment::Center);
+        if is_detail {
+            let back_node = if self.current_node.starts_with("playlist:") {
+                "playlists"
+            } else {
+                "albums:added"
+            };
+            header = header.push(
+                button(text("← Back").size(13))
+                    .style(theme::ghost_button)
+                    .on_press(Message::LoadNode(back_node.into())),
+            );
+        }
+        header = header.push(text(title).size(22).width(Fill));
+        if is_album_grid
+            && !self.page_loading
+            && let Some(page) = &self.page
+            && !page.items.is_empty()
+        {
+            let count = page.items.len();
+            header = header.push(
+                text(format!(
+                    "{count} {}",
+                    if count == 1 { "album" } else { "albums" }
+                ))
+                .size(13)
+                .color(muted),
+            );
+        }
+
+        let mut body = Column::new().spacing(10);
+        if self.page_loading {
+            body = body.push(text("Loading library...").size(14).color(muted));
+        } else if let Some(error) = &self.page_error {
+            body = body.push(text(error).size(14).color(theme.palette().danger));
+            if self.signed_out {
+                body = body.push(
+                    button(text("Sign in again").size(13))
+                        .padding([8, 16])
+                        .on_press(Message::SignInAgain),
+                );
+            } else {
+                body = body.push(
+                    button(text("Retry").size(13))
+                        .style(theme::ghost_button)
+                        .padding([8, 14])
+                        .on_press(Message::LoadNode(self.current_node.clone())),
+                );
+            }
+        } else if let Some(page) = &self.page {
+            if !page.connected {
+                body = body.push(
+                    text("Connect Navidrome in Soundscape web settings to browse your library.")
+                        .size(14)
+                        .color(muted),
+                );
+            } else if page.items.is_empty() {
+                body = body.push(text("Nothing in this view.").size(14).color(muted));
+            } else {
+                let song_pool = page_songs(page);
+
+                if is_detail && !song_pool.is_empty() {
+                    let hero_cover = song_pool.iter().find_map(|t| t.cover.as_deref());
+                    let total_seconds: f64 = song_pool
+                        .iter()
+                        .filter_map(|t| t.duration.filter(|d| d.is_finite() && *d > 0.0))
+                        .sum();
+                    let shared_artist = song_pool.first().and_then(|first| {
+                        song_pool
+                            .iter()
+                            .all(|t| t.artist == first.artist)
+                            .then(|| first.artist.clone())
+                    });
+                    let summary = if total_seconds > 0.0 {
+                        format!(
+                            "{} {} · {}",
+                            song_pool.len(),
+                            if song_pool.len() == 1 {
+                                "song"
+                            } else {
+                                "songs"
+                            },
+                            format_total_duration(total_seconds)
+                        )
+                    } else {
+                        format!(
+                            "{} {}",
+                            song_pool.len(),
+                            if song_pool.len() == 1 {
+                                "song"
+                            } else {
+                                "songs"
+                            }
+                        )
+                    };
+                    let mut meta_col = column![text(title).size(24)].spacing(4).width(Fill);
+                    if let Some(artist) = shared_artist {
+                        meta_col = meta_col.push(text(artist).size(14).color(muted));
+                    }
+                    meta_col = meta_col.push(text(summary).size(13).color(muted));
+                    meta_col = meta_col.push(
+                        row![
+                            button(text("▶ Play").size(13))
+                                .style(theme::play_pill)
+                                .padding([8, 18])
+                                .on_press(Message::PlayTracks(Arc::clone(&song_pool), 0)),
+                            button(text("Shuffle").size(13))
+                                .style(theme::subtle_button)
+                                .padding([8, 14])
+                                .on_press(Message::PlayShuffled(Arc::clone(&song_pool))),
+                        ]
+                        .spacing(8)
+                        .padding([6, 0]),
+                    );
+
+                    body = body.push(
+                        container(
+                            row![self.cover_thumb(hero_cover, 128.0), meta_col]
+                                .spacing(18)
+                                .align_y(Alignment::Center),
+                        )
+                        .padding(16)
+                        .style(theme::card),
+                    );
+                } else if !song_pool.is_empty() {
+                    header = header.push(
+                        row![
+                            button(text("▶ Play").size(13))
+                                .style(theme::play_pill)
+                                .padding([7, 16])
+                                .on_press(Message::PlayTracks(Arc::clone(&song_pool), 0)),
+                            button(text("Shuffle").size(13))
+                                .style(theme::subtle_button)
+                                .padding([7, 12])
+                                .on_press(Message::PlayShuffled(Arc::clone(&song_pool))),
+                        ]
+                        .spacing(8),
+                    );
+                }
+
+                if is_album_grid
+                    && page
+                        .items
+                        .iter()
+                        .all(|item| matches!(item, LibraryItem::Folder { .. }))
+                {
+                    let cols = grid_columns(self.window_width);
+                    for chunk in page.items.chunks(cols) {
+                        let mut grid_row = Row::new().spacing(12);
+                        for item in chunk {
+                            if let LibraryItem::Folder {
+                                node,
+                                title,
+                                subtitle,
+                                cover,
+                                playable,
+                            } = item
+                            {
+                                let cover_btn = button(self.cover_thumb(cover.as_deref(), 148.0))
+                                    .style(theme::ghost_button)
+                                    .padding(0)
+                                    .on_press(Message::LoadNode(node.clone()));
+                                let mut card_col =
+                                    column![cover_btn, one_line(title.clone()).size(14)]
+                                        .spacing(6)
+                                        .align_x(Alignment::Start);
+                                if let Some(sub) = subtitle {
+                                    card_col =
+                                        card_col.push(one_line(sub.clone()).size(12).color(muted));
+                                }
+                                let mut btns = row![
+                                    button(text("Open").size(12))
+                                        .style(theme::subtle_button)
+                                        .padding([4, 9])
+                                        .on_press(Message::LoadNode(node.clone())),
+                                ]
+                                .spacing(6);
+                                if *playable {
+                                    btns = btns.push(
+                                        button(text("Play").size(12))
+                                            .style(theme::play_pill)
+                                            .padding([4, 11])
+                                            .on_press(Message::PlayFolderNode(node.clone())),
+                                    );
+                                }
+                                card_col = card_col.push(btns);
+                                grid_row = grid_row.push(
+                                    container(card_col)
+                                        .width(Fill)
+                                        .padding(10)
+                                        .style(theme::album_tile),
+                                );
+                            }
+                        }
+                        for _ in chunk.len()..cols {
+                            grid_row = grid_row.push(space::horizontal().width(Fill));
+                        }
+                        body = body.push(grid_row);
+                    }
+                } else {
+                    let mut song_idx = 0usize;
+                    for item in &page.items {
+                        match item {
+                            LibraryItem::Folder {
+                                node,
+                                title,
+                                subtitle,
+                                cover,
+                                playable,
+                            } => {
+                                let mut info = column![text(title).size(14)].spacing(2).width(Fill);
+                                if let Some(sub) = subtitle {
+                                    info = info.push(text(sub).size(12).color(muted));
+                                }
+                                let mut actions = row![
+                                    self.cover_thumb(cover.as_deref(), 44.0),
+                                    info,
+                                    button(text("Open").size(12))
+                                        .style(theme::subtle_button)
+                                        .padding([5, 10])
+                                        .on_press(Message::LoadNode(node.clone())),
+                                ]
+                                .spacing(12)
+                                .align_y(Alignment::Center);
+                                if *playable {
+                                    actions = actions.push(
+                                        button(text("Play").size(12))
+                                            .style(theme::play_pill)
+                                            .padding([5, 12])
+                                            .on_press(Message::PlayFolderNode(node.clone())),
+                                    );
+                                }
+                                body = body
+                                    .push(container(actions).padding([8, 12]).style(theme::card));
+                            }
+                            LibraryItem::Song { track } => {
+                                let native = track.clone().into_native();
+                                let number = is_detail.then_some(song_idx + 1);
+                                body = body.push(self.view_numbered_track_row(
+                                    &native,
+                                    number,
+                                    Some(song_idx),
+                                    &song_pool,
+                                ));
+                                song_idx += 1;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        let library_content = column![header, smooth_scroll(scrollable(body).height(Fill))]
+            .spacing(12)
+            .width(Fill)
+            .height(Fill);
+
+        let sources = [
+            ("Recent", "albums:added"),
+            ("Most played", "albums:played"),
+            ("All albums", "albums:album"),
+            ("Playlists", "playlists"),
+            ("Shuffle", SHUFFLE_NODE),
+        ];
+
+        if self.window_width >= 820.0 {
+            let mut sub_nav = Column::new().spacing(3);
+            sub_nav =
+                sub_nav.push(container(text("LIBRARY").size(11).color(muted)).padding([2, 8]));
+            for (label, node) in sources {
+                let active = self.current_node == node;
+                sub_nav = sub_nav.push(
+                    button(text(label).size(13))
+                        .width(Fill)
+                        .padding([6, 10])
+                        .style(theme::nav_button(active))
+                        .on_press(Message::LoadNode(node.into())),
+                );
+            }
+            if !self.sidebar_playlists.is_empty() {
+                sub_nav = sub_nav.push(space().height(10));
+                sub_nav = sub_nav
+                    .push(container(text("PLAYLISTS").size(11).color(muted)).padding([2, 8]));
+                for (node, name) in self.sidebar_playlists.iter().take(24) {
+                    let active = self.current_node == *node;
+                    sub_nav = sub_nav.push(
+                        button(one_line(name.clone()).size(13))
+                            .width(Fill)
+                            .padding([6, 10])
+                            .style(theme::nav_button(active))
+                            .on_press(Message::LoadNode(node.clone())),
+                    );
+                }
+            }
+
+            let sub_sidebar = smooth_scroll(scrollable(sub_nav).width(172).height(Fill));
+            let divider = container(space().width(1))
+                .height(Fill)
+                .style(theme::hairline);
+            row![sub_sidebar, divider, library_content]
+                .spacing(16)
+                .height(Fill)
+                .into()
+        } else {
+            let mut source_pills = Row::new().spacing(6).align_y(Alignment::Center);
+            for (label, node) in sources {
+                let active = self.current_node == node;
+                source_pills = source_pills.push(
+                    button(text(label).size(12))
+                        .padding([5, 10])
+                        .style(theme::nav_button(active))
+                        .on_press(Message::LoadNode(node.into())),
+                );
+            }
+            let sources_bar = scrollable(source_pills).direction(
+                scrollable::Direction::Horizontal(scrollable::Scrollbar::default()),
+            );
+            column![sources_bar, library_content]
+                .spacing(10)
+                .height(Fill)
+                .into()
+        }
+    }
+
+    pub(super) fn view_track_row(
+        &self,
+        track: &Track,
+        index: Option<usize>,
+        pool: &Arc<[Track]>,
+    ) -> Element<'_, Message> {
+        self.view_numbered_track_row(track, None, index, pool)
+    }
+
+    pub(super) fn view_numbered_track_row(
+        &self,
+        track: &Track,
+        number: Option<usize>,
+        index: Option<usize>,
+        pool: &Arc<[Track]>,
+    ) -> Element<'_, Message> {
+        let theme = self.theme();
+        let muted = theme::muted_color(&theme);
+        let playing_this = self
+            .snapshot
+            .as_ref()
+            .is_some_and(|s| s.track.track_id == track.track_id);
+        let duration = track.duration.map(format_time).unwrap_or_default();
+        let play_idx = index.unwrap_or(0);
+        let play_pool: Arc<[Track]> = if index.is_some() {
+            Arc::clone(pool)
+        } else {
+            Arc::from([track.clone()])
+        };
+        let mut subline = row![
+            button(one_line(track.artist.clone()).size(12))
+                .style(theme::link_button)
+                .padding(0)
+                .on_press(Message::OpenArtist {
+                    name: track.artist.clone(),
+                    cover: track.cover.clone(),
+                }),
+        ]
+        .align_y(Alignment::Center);
+        if let Some(album) = &track.album
+            && !album.is_empty()
+            && number.is_none()
+        {
+            subline = subline.push(text(" · ").size(12).color(muted)).push(
+                button(one_line(album.clone()).size(12))
+                    .style(theme::link_button)
+                    .padding(0)
+                    .on_press(Message::OpenAlbum {
+                        artist: track.artist.clone(),
+                        title: album.clone(),
+                        cover: track.cover.clone(),
+                    }),
+            );
+        }
+
+        let mut track_row = Row::new().spacing(10).align_y(Alignment::Center);
+        if let Some(num) = number {
+            track_row = track_row.push(
+                text(format!("{num}"))
+                    .size(13)
+                    .color(if playing_this {
+                        theme.palette().primary
+                    } else {
+                        muted
+                    })
+                    .width(24),
+            );
+        }
+        let title_label = one_line(track.title.clone())
+            .size(14)
+            .color(if playing_this {
+                theme.palette().primary
+            } else {
+                theme.palette().text
+            });
+        let title_btn = button(if playing_this {
+            title_label.font(theme::BOLD_FONT)
+        } else {
+            title_label
+        })
+        .style(theme::link_button)
+        .padding(0)
+        .on_press(Message::OpenSong(track.clone()));
+
+        track_row = track_row
+            .push(self.cover_thumb(track.cover.as_deref(), 42.0))
+            .push(column![title_btn, subline].spacing(2).width(Fill))
+            .push(text(duration).size(12).color(muted))
+            .push(
+                button(icons::icon(
+                    Icon::Play,
+                    13.0,
+                    if playing_this {
+                        theme::accent_fg(theme.palette().primary)
+                    } else {
+                        theme.palette().text
+                    },
+                ))
+                .style(if playing_this {
+                    theme::play_pill
+                } else {
+                    theme::subtle_button
+                })
+                .padding([6, 10])
+                .on_press(Message::PlayTracks(play_pool, play_idx)),
+            )
+            .push(
+                button(icons::icon(Icon::PlayNext, 16.0, muted))
+                    .style(theme::icon_button)
+                    .padding([6, 7])
+                    .on_press(Message::EnqueueTrack(track.clone(), true)),
+            )
+            .push(
+                button(icons::icon(Icon::QueueAdd, 16.0, muted))
+                    .style(theme::icon_button)
+                    .padding([6, 7])
+                    .on_press(Message::EnqueueTrack(track.clone(), false)),
+            );
+
+        container(track_row)
+            .padding([9, 10])
+            .style(theme::song_row(playing_this))
+            .into()
+    }
+}
+
+pub(super) fn page_songs(page: &LibraryPage) -> Arc<[Track]> {
+    page.items
+        .iter()
+        .filter_map(|item| match item {
+            LibraryItem::Song { track } => Some(track.clone().into_native()),
+            LibraryItem::Folder { .. } => None,
+        })
+        .collect()
+}
+
+pub(super) fn playlist_entries(page: &LibraryPage) -> Vec<(String, String)> {
+    page.items
+        .iter()
+        .filter_map(|item| match item {
+            LibraryItem::Folder { node, title, .. } => Some((node.clone(), title.clone())),
+            LibraryItem::Song { .. } => None,
+        })
+        .collect()
+}

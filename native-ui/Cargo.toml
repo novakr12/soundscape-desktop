@@ -1,0 +1,60 @@
+[package]
+name = "soundscape-native"
+version = "0.16.3"
+edition = "2024"
+publish = false
+
+[dependencies]
+iced = { version = "0.14", default-features = false, features = [
+  "wgpu-bare",
+  "tiny-skia",
+  "tokio",
+  "thread-pool",
+  "canvas",
+  "image-without-codecs",
+  "crisp",
+  "fira-sans",
+  "linux-theme-detection",
+  "x11",
+  "wayland",
+  "advanced",
+] }
+soundscape-core = { path = "../core" }
+soundscape-protocol = { path = "../protocol" }
+tokio = { version = "1", features = ["rt-multi-thread", "time", "sync"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+url = "2"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif"] }
+
+[target.'cfg(not(target_os = "windows"))'.dependencies]
+wgpu = { version = "27", default-features = false, features = ["vulkan"] }
+
+[target.'cfg(target_os = "windows")'.dependencies.wgpu]
+version = "27"
+default-features = false
+features = ["dx12"]
+
+[target.'cfg(target_os = "linux")'.dependencies]
+zbus = { version = "5", default-features = false, features = ["tokio"] }
+ksni = { version = "0.3", default-features = false, features = ["tokio"] }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+tray-icon = { version = "0.27", default-features = false }
+muda = { version = "0.22", default-features = false }
+windows-sys = { version = "0.61", features = [
+  "Win32_System_Threading",
+  "Win32_UI_WindowsAndMessaging",
+] }
+windows = { version = "0.62", features = [
+  "Foundation",
+  "Media",
+  "Media_Control",
+  "Storage_Streams",
+  "Win32_Foundation",
+  "Win32_System_Com",
+  "Win32_System_LibraryLoader",
+  "Win32_System_WinRT",
+  "Win32_UI_WindowsAndMessaging",
+] }

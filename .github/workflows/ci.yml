@@ -30,6 +30,8 @@ jobs:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --all --check
+      - name: Vendored iced_tiny_skia patch is in use
+        run: cargo tree -p soundscape-native -i iced_tiny_skia --locked --depth 0 | grep -q vendor/iced_tiny_skia
       - run: cargo clippy --workspace --all-targets --locked --release -- -D warnings
       - run: dbus-run-session -- cargo test --workspace --locked --release
       - run: cargo build --workspace --release --locked
@@ -42,7 +44,9 @@ jobs:
       - uses: actions/checkout@v5
       - run: sudo apt-get update && sudo apt-get install -y appstream desktop-file-utils
       - run: desktop-file-validate flatpak/io.github.novakr12.SoundscapeDesktop.desktop
+      - run: desktop-file-validate flatpak/io.github.novakr12.SoundscapeNative.desktop
       - run: appstreamcli validate --no-net --explain flatpak/io.github.novakr12.SoundscapeDesktop.metainfo.xml
+      - run: appstreamcli validate --no-net --explain flatpak/io.github.novakr12.SoundscapeNative.metainfo.xml
 
   flatpak:
     name: Flatpak

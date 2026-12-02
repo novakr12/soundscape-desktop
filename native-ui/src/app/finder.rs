@@ -1,0 +1,765 @@
+use super::*;
+use iced::widget::column;
+
+impl App {
+    pub(super) fn on_finder_input_changed(&mut self, value: String) -> Task<Message> {
+        self.finder_query = value.clone();
+        self.finder_open = true;
+        self.finder_active = 0;
+        let trimmed = value.trim().to_string();
+        if trimmed.chars().count() < 2 {
+            self.finder_loading = false;
+            self.finder_error = None;
+            self.finder_results = FinderResponse::default();
+            self.finder_library.clear();
+            return Task::none();
+        }
+        self.finder_loading = true;
+        self.finder_error = None;
+        let delayed = trimmed.clone();
+        Task::perform(
+            async move {
+                tokio::time::sleep(std::time::Duration::from_millis(140)).await;
+                delayed
+            },
+            Message::FinderSearchRun,
+        )
+    }
+
+    pub(super) fn on_finder_search_run(&mut self, query: String) -> Task<Message> {
+        if self.finder_query.trim() != query {
+            return Task::none();
+        }
+        let (Some(server_url), Some(tok)) = (self.server.clone(), self.token.clone()) else {
+            return Task::none();
+        };
+        self.finder_loading = true;
+        let sent = query.clone();
+        Task::perform(
+            async move {
+                let (finder_res, library_res) = tokio::join!(
+                    api::fetch_finder(&server_url, &tok, &sent),
+                    api::search_library(&server_url, &tok, &sent),
+                );
+                let finder = finder_res?;
+                let lib = library_res.unwrap_or(LibraryPage {
+                    connected: false,
+                    title: sent,
+                    items: Vec::new(),
+                });
+                Ok((finder, lib))
+            },
+            move |res| Message::FinderLoaded(query.clone(), res),
+        )
+    }
+
+    pub(super) fn on_finder_loaded(
+        &mut self,
+        query: String,
+        result: Result<(FinderResponse, LibraryPage), ApiError>,
+    ) -> Task<Message> {
+        if self.finder_query.trim() != query {
+            return Task::none();
+        }
+        self.finder_loading = false;
+        match result {
+            Ok((finder, lib)) => {
+                self.signed_out = false;
+                self.finder_error = None;
+                self.finder_active = 0;
+                self.finder_results = finder;
+                self.finder_library = lib
+                    .items
+                    .into_iter()
+                    .filter_map(|item| match item {
+                        LibraryItem::Song { track } => Some(track.into_native()),
+                        LibraryItem::Folder { .. } => None,
+                    })
+                    .collect();
+                return self.fetch_missing_finder_covers();
+            }
+            Err(err) => {
+                if err.is_signed_out() {
+                    self.signed_out = true;
+                }
+                self.finder_error = Some(err.message().to_string());
+            }
+        }
+        Task::none()
+    }
+
+    pub(super) fn reset_finder(&mut self) {
+        self.finder_open = false;
+        self.finder_query.clear();
+        self.finder_loading = false;
+        self.finder_error = None;
+        self.finder_results = FinderResponse::default();
+        self.finder_library.clear();
+        self.finder_active = 0;
+    }
+
+    pub(super) fn current_finder_items(&self) -> Vec<FinderEntry> {
+        build_finder_items(
+            &self.finder_query,
+            &self.finder_results,
+            &self.finder_library,
+            &self.sidebar_playlists,
+        )
+    }
+
+    pub(super) fn activate_finder_entry(
+        &mut self,
+        index: usize,
+        action: FinderAction,
+    ) -> Task<Message> {
+        let items = self.current_finder_items();
+        let Some(entry) = items.get(index).cloned() else {
+            return Task::none();
+        };
+        match entry.kind {
+            FinderEntryKind::Page {
+                target: Screen::Library(node),
+                ..
+            } => self.update(Message::LoadNode(node)),
+            FinderEntryKind::Page { target, .. } => {
+                self.reset_finder();
+                self.navigate_to(target, true)
+            }
+            FinderEntryKind::Artist { name, cover } => {
+                self.reset_finder();
+                self.update(Message::OpenArtist { name, cover })
+            }
+            FinderEntryKind::Album {
+                artist,
+                title,
+                cover,
+            } => {
+                self.reset_finder();
+                self.update(Message::OpenAlbum {
+                    artist,
+                    title,
+                    cover,
+                })
+            }
+            FinderEntryKind::Song(track) => {
+                self.reset_finder();
+                match action {
+                    FinderAction::Play => self.update(Message::PlayTracks(Arc::from([track]), 0)),
+                    FinderAction::PlayNext => self.update(Message::EnqueueTrack(track, true)),
+                    FinderAction::QueueAdd => self.update(Message::EnqueueTrack(track, false)),
+                    FinderAction::Open => self.update(Message::OpenSong(track)),
+                }
+            }
+        }
+    }
+
+    pub(super) fn view_finder_modal(&self) -> Element<'_, Message> {
+        let theme = self.theme();
+        let muted = theme::muted_color(&theme);
+        let accent = self.accent_color();
+        let fg = theme.palette().text;
+        let dialog_width = (self.window_width - 32.0).clamp(320.0, 608.0);
+        let results_max_h = (self.window_height - 210.0).clamp(180.0, 400.0);
+        let top_pad = (self.window_height * 0.10).clamp(32.0, 88.0);
+
+        let head = row![
+            icons::icon(Icon::Search, 15.0, muted),
+            text_input("Find songs, artists, albums, or pages…", &self.finder_query)
+                .id(Self::finder_input_id())
+                .on_input(Message::FinderInputChanged)
+                .style(theme::finder_input)
+                .size(15)
+                .padding([6, 4])
+                .width(Fill),
+            button(icons::icon(Icon::Close, 15.0, muted))
+                .style(theme::icon_button)
+                .padding([5, 6])
+                .on_press(Message::CloseFinder),
+        ]
+        .spacing(10)
+        .align_y(Alignment::Center);
+
+        let head_box = container(head).padding([10, 14]).width(Fill);
+        let head_rule = container(space().height(1))
+            .width(Fill)
+            .style(theme::hairline);
+
+        let items = self.current_finder_items();
+        let active_idx = if items.is_empty() {
+            0
+        } else {
+            self.finder_active.min(items.len() - 1)
+        };
+
+        let mut list = Column::new().spacing(2);
+        if self.finder_loading {
+            list = list.push(container(text("Searching…").size(13).color(muted)).padding([10, 12]));
+        }
+        if let Some(error) = &self.finder_error {
+            let mut err_row = row![
+                text(error)
+                    .size(13)
+                    .color(theme.palette().danger)
+                    .width(Fill)
+            ]
+            .spacing(10)
+            .align_y(Alignment::Center);
+            if self.signed_out {
+                err_row = err_row.push(
+                    button(text("Sign in again").size(12))
+                        .padding([6, 12])
+                        .on_press(Message::SignInAgain),
+                );
+            }
+            list = list.push(container(err_row).padding([10, 12]));
+        }
+
+        if items.is_empty() && !self.finder_loading && self.finder_error.is_none() {
+            list = list.push(
+                container(
+                    text("No matching songs, artists, albums, or pages.")
+                        .size(13)
+                        .color(muted),
+                )
+                .padding([16, 12]),
+            );
+        } else {
+            for (index, item) in items.iter().enumerate() {
+                let is_active = index == active_idx;
+                let leading: Element<'_, Message> = match &item.kind {
+                    FinderEntryKind::Page { icon, .. } => container(icons::icon(
+                        *icon,
+                        16.0,
+                        if is_active { accent } else { muted },
+                    ))
+                    .width(40)
+                    .height(40)
+                    .center_x(40)
+                    .center_y(40)
+                    .style(theme::finder_page_badge)
+                    .into(),
+                    _ => self.cover_thumb(item.cover.as_deref(), 40.0),
+                };
+
+                let mut text_col = column![
+                    one_line(item.title.clone())
+                        .size(14)
+                        .font(theme::BOLD_FONT)
+                        .color(fg),
+                ]
+                .spacing(2)
+                .width(Fill);
+                if !item.detail.is_empty() {
+                    text_col = text_col.push(one_line(item.detail.clone()).size(12).color(muted));
+                }
+
+                let main_row = row![
+                    leading,
+                    text_col,
+                    text(item.kind_label)
+                        .size(11)
+                        .color(if is_active { accent } else { muted }),
+                ]
+                .spacing(12)
+                .align_y(Alignment::Center);
+
+                let main_btn = button(main_row)
+                    .width(Fill)
+                    .padding([7, 8])
+                    .style(theme::finder_row_button(is_active))
+                    .on_press(Message::FinderRowAction {
+                        index,
+                        action: FinderAction::Open,
+                    });
+
+                let row_elem: Element<'_, Message> =
+                    if matches!(item.kind, FinderEntryKind::Song(_)) {
+                        row![
+                            main_btn,
+                            button(icons::icon(Icon::Play, 13.0, fg))
+                                .style(theme::icon_button)
+                                .padding([6, 7])
+                                .on_press(Message::FinderRowAction {
+                                    index,
+                                    action: FinderAction::Play,
+                                }),
+                            button(icons::icon(Icon::PlayNext, 15.0, muted))
+                                .style(theme::icon_button)
+                                .padding([6, 7])
+                                .on_press(Message::FinderRowAction {
+                                    index,
+                                    action: FinderAction::PlayNext,
+                                }),
+                            button(icons::icon(Icon::QueueAdd, 15.0, muted))
+                                .style(theme::icon_button)
+                                .padding([6, 7])
+                                .on_press(Message::FinderRowAction {
+                                    index,
+                                    action: FinderAction::QueueAdd,
+                                }),
+                        ]
+                        .spacing(2)
+                        .align_y(Alignment::Center)
+                        .into()
+                    } else {
+                        main_btn.into()
+                    };
+
+                list = list.push(row_elem);
+            }
+        }
+
+        let results = container(smooth_scroll(
+            scrollable(list)
+                .id(Self::finder_scroll_id())
+                .direction(scrollable::Direction::Vertical(
+                    scrollable::Scrollbar::default().spacing(6),
+                ))
+                .height(iced::Length::Shrink),
+        ))
+        .width(Fill)
+        .max_height(results_max_h)
+        .padding([6, 6]);
+
+        let help_rule = container(space().height(1))
+            .width(Fill)
+            .style(theme::hairline);
+        let help = container(
+            text("↑↓ navigate · Enter open · Shift+Enter play · Alt+Enter next · Esc close")
+                .size(11)
+                .color(muted),
+        )
+        .padding([8, 14])
+        .width(Fill);
+
+        let dialog = opaque(
+            container(column![head_box, head_rule, results, help_rule, help].width(Fill))
+                .width(dialog_width)
+                .style(theme::finder_dialog),
+        );
+
+        let backdrop = button(space().width(Fill).height(Fill))
+            .width(Fill)
+            .height(Fill)
+            .padding(0)
+            .style(theme::finder_backdrop)
+            .on_press(Message::CloseFinder);
+
+        let dialog_layer = container(dialog)
+            .width(Fill)
+            .height(Fill)
+            .center_x(Fill)
+            .padding(Padding {
+                top: top_pad,
+                right: 16.0,
+                bottom: 24.0,
+                left: 16.0,
+            });
+
+        stack![backdrop, dialog_layer]
+            .width(Fill)
+            .height(Fill)
+            .into()
+    }
+}
+
+const FINDER_PAGES: [(&str, &str, &str, Icon); 9] = [
+    ("Recent", "library albums added", "albums:added", Icon::Home),
+    (
+        "Most played",
+        "library albums top",
+        "albums:played",
+        Icon::Home,
+    ),
+    (
+        "All albums",
+        "library albums browse",
+        "albums:album",
+        Icon::Home,
+    ),
+    ("Playlists", "library", "playlists", Icon::Queue),
+    ("Shuffle", "library random", SHUFFLE_NODE, Icon::Shuffle),
+    (
+        "Now Playing",
+        "theater lyrics player",
+        "@theater",
+        Icon::Expand,
+    ),
+    ("Queue", "up next songs", "@queue", Icon::Queue),
+    (
+        "Devices",
+        "connect transfer remote",
+        "@devices",
+        Icon::Devices,
+    ),
+    (
+        "Settings",
+        "preferences equalizer visualizer theme",
+        "@settings",
+        Icon::Search,
+    ),
+];
+
+pub(super) fn page_screen_for_key(key: &str) -> Screen {
+    match key {
+        "@theater" => Screen::Theater,
+        "@queue" => Screen::Queue,
+        "@devices" => Screen::Devices,
+        "@settings" => Screen::Settings,
+        node => Screen::Library(node.to_string()),
+    }
+}
+
+pub fn fuzzy_score(query: &str, text: &str) -> Option<f32> {
+    let wanted: Vec<char> = query
+        .to_lowercase()
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .collect();
+    let target: Vec<char> = text.to_lowercase().chars().collect();
+    if wanted.is_empty() {
+        return Some(0.0);
+    }
+    let mut score = 0.0_f32;
+    let mut from = 0_usize;
+    let mut streak = 0_usize;
+    let mut first: Option<usize> = None;
+
+    for ch in &wanted {
+        let rel = target[from..].iter().position(|c| c == ch)?;
+        let found = from + rel;
+        if first.is_none() {
+            first = Some(found);
+        }
+        streak = if found == from && from > 0 {
+            streak + 1
+        } else {
+            0
+        };
+        let starts_word = found == 0
+            || matches!(
+                target[found - 1],
+                ' ' | '-' | '–' | '—' | '·' | '/' | '&' | ',' | '.' | '(' | ')'
+            );
+        score += 1.0 + (streak as f32) * 2.0 + if starts_word { 3.0 } else { 0.0 };
+        from = found + 1;
+    }
+
+    let first_idx = first.unwrap_or(0) as f32;
+    let extra_len = target.len().saturating_sub(wanted.len()) as f32;
+    Some(score - first_idx * 0.25 - extra_len * 0.02)
+}
+
+pub fn build_finder_items(
+    query: &str,
+    results: &FinderResponse,
+    library: &[Track],
+    playlists: &[(String, String)],
+) -> Vec<FinderEntry> {
+    const PAGES_SHOWN: usize = 4;
+    const KEYWORD_FROM: usize = 3;
+
+    let wanted = query.trim();
+    if wanted.is_empty() {
+        return FINDER_PAGES
+            .into_iter()
+            .map(|(label, _, target_key, icon)| FinderEntry {
+                title: label.to_string(),
+                detail: String::new(),
+                kind_label: "Page",
+                cover: None,
+                kind: FinderEntryKind::Page {
+                    target: page_screen_for_key(target_key),
+                    icon,
+                },
+            })
+            .collect();
+    }
+
+    let wanted_lower = wanted.to_lowercase();
+    let mut scored_pages: Vec<(f32, FinderEntry)> = Vec::new();
+    let mut matched_keys: HashSet<String> = HashSet::new();
+
+    for (label, _, target_key, icon) in FINDER_PAGES {
+        if let Some(score) = fuzzy_score(wanted, label) {
+            matched_keys.insert(target_key.to_string());
+            scored_pages.push((
+                score,
+                FinderEntry {
+                    title: label.to_string(),
+                    detail: String::new(),
+                    kind_label: "Page",
+                    cover: None,
+                    kind: FinderEntryKind::Page {
+                        target: page_screen_for_key(target_key),
+                        icon,
+                    },
+                },
+            ));
+        }
+    }
+
+    for (node, name) in playlists {
+        if let Some(score) = fuzzy_score(wanted, name) {
+            matched_keys.insert(node.clone());
+            scored_pages.push((
+                score,
+                FinderEntry {
+                    title: name.clone(),
+                    detail: "Playlist".into(),
+                    kind_label: "Page",
+                    cover: None,
+                    kind: FinderEntryKind::Page {
+                        target: Screen::Library(node.clone()),
+                        icon: Icon::Queue,
+                    },
+                },
+            ));
+        }
+    }
+
+    scored_pages.sort_by(|(a, _), (b, _)| b.total_cmp(a));
+    let mut page_items: Vec<FinderEntry> = scored_pages.into_iter().map(|(_, e)| e).collect();
+
+    if wanted.chars().count() >= KEYWORD_FROM {
+        for (label, keywords, target_key, icon) in FINDER_PAGES {
+            if !matched_keys.contains(target_key) && keywords.to_lowercase().contains(&wanted_lower)
+            {
+                matched_keys.insert(target_key.to_string());
+                page_items.push(FinderEntry {
+                    title: label.to_string(),
+                    detail: String::new(),
+                    kind_label: "Page",
+                    cover: None,
+                    kind: FinderEntryKind::Page {
+                        target: page_screen_for_key(target_key),
+                        icon,
+                    },
+                });
+            }
+        }
+    }
+    page_items.truncate(PAGES_SHOWN);
+    let any_page_starts = page_items
+        .iter()
+        .any(|p| p.title.to_lowercase().starts_with(&wanted_lower));
+
+    let mut music_items = Vec::new();
+    let mut seen_song_ids: HashSet<String> = HashSet::new();
+    let mut seen_song_meta: HashSet<(String, String)> = HashSet::new();
+
+    for song in &results.songs {
+        let track = song.to_native();
+        seen_song_ids.insert(track.track_id.to_lowercase());
+        seen_song_meta.insert((track.artist.to_lowercase(), track.title.to_lowercase()));
+        music_items.push(FinderEntry {
+            title: track.title.clone(),
+            detail: track.artist.clone(),
+            kind_label: "Song",
+            cover: track.cover.clone(),
+            kind: FinderEntryKind::Song(track),
+        });
+    }
+
+    for artist in &results.artists {
+        let detail = if artist.plays > 0 {
+            format!("{} plays · {} listeners", artist.plays, artist.listeners)
+        } else {
+            String::new()
+        };
+        music_items.push(FinderEntry {
+            title: artist.name.clone(),
+            detail,
+            kind_label: "Artist",
+            cover: artist.cover.clone(),
+            kind: FinderEntryKind::Artist {
+                name: artist.name.clone(),
+                cover: artist.cover.clone(),
+            },
+        });
+    }
+
+    for album in &results.albums {
+        let detail = if album.plays > 0 {
+            format!("{} · {} plays", album.artist, album.plays)
+        } else {
+            album.artist.clone()
+        };
+        music_items.push(FinderEntry {
+            title: album.title.clone(),
+            detail,
+            kind_label: "Album",
+            cover: album.cover.clone(),
+            kind: FinderEntryKind::Album {
+                artist: album.artist.clone(),
+                title: album.title.clone(),
+                cover: album.cover.clone(),
+            },
+        });
+    }
+
+    let secondary_lib: Vec<Track> = results
+        .library
+        .iter()
+        .map(api::FinderLibrarySong::to_native)
+        .collect();
+    for track in merge_finder_tracks(library, &secondary_lib) {
+        let id_key = track
+            .song_id
+            .as_deref()
+            .unwrap_or(&track.track_id)
+            .to_lowercase();
+        let meta_key = (track.artist.to_lowercase(), track.title.to_lowercase());
+        if seen_song_ids.contains(&id_key) || seen_song_meta.contains(&meta_key) {
+            continue;
+        }
+        seen_song_ids.insert(id_key);
+        seen_song_meta.insert(meta_key);
+        let detail = match &track.album {
+            Some(album) if !album.is_empty() => format!("{} · {}", track.artist, album),
+            _ => track.artist.clone(),
+        };
+        music_items.push(FinderEntry {
+            title: track.title.clone(),
+            detail,
+            kind_label: "Library",
+            cover: track.cover.clone(),
+            kind: FinderEntryKind::Song(track),
+        });
+    }
+
+    if any_page_starts {
+        page_items.extend(music_items);
+        page_items
+    } else {
+        music_items.extend(page_items);
+        music_items
+    }
+}
+
+pub fn merge_finder_tracks(primary: &[Track], secondary: &[Track]) -> Vec<Track> {
+    let mut merged = Vec::with_capacity(primary.len() + secondary.len());
+    let mut seen_ids: HashSet<String> = HashSet::new();
+    let mut seen_keys: HashSet<(String, String)> = HashSet::new();
+    for track in primary.iter().chain(secondary.iter()) {
+        let id_key = track
+            .song_id
+            .as_deref()
+            .unwrap_or(&track.track_id)
+            .to_lowercase();
+        let meta_key = (track.artist.to_lowercase(), track.title.to_lowercase());
+        if seen_ids.contains(&id_key) || seen_keys.contains(&meta_key) {
+            continue;
+        }
+        seen_ids.insert(id_key);
+        seen_keys.insert(meta_key);
+        merged.push(track.clone());
+    }
+    merged
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn merges_finder_tracks_without_dropping_library_matches() {
+        let lib = vec![
+            Track {
+                track_id: "1".into(),
+                song_id: Some("s1".into()),
+                title: "Image".into(),
+                artist: "Magdalena Bay".into(),
+                album: Some("Imaginal Disk".into()),
+                cover: None,
+                gain: None,
+                duration: None,
+            },
+            Track {
+                track_id: "2".into(),
+                song_id: Some("s2".into()),
+                title: "Tunnel Vision".into(),
+                artist: "Magdalena Bay".into(),
+                album: Some("Imaginal Disk".into()),
+                cover: None,
+                gain: None,
+                duration: None,
+            },
+        ];
+        let secondary = vec![
+            Track {
+                track_id: "dup".into(),
+                song_id: Some("s1".into()),
+                title: "Image".into(),
+                artist: "Magdalena Bay".into(),
+                album: None,
+                cover: None,
+                gain: None,
+                duration: None,
+            },
+            Track {
+                track_id: "3".into(),
+                song_id: Some("s3".into()),
+                title: "EXO".into(),
+                artist: "Magdalena Bay".into(),
+                album: None,
+                cover: None,
+                gain: None,
+                duration: None,
+            },
+        ];
+        let merged = merge_finder_tracks(&lib, &secondary);
+        assert_eq!(merged.len(), 3);
+        assert_eq!(merged[0].title, "Image");
+        assert_eq!(merged[1].title, "Tunnel Vision");
+        assert_eq!(merged[2].title, "EXO");
+    }
+
+    #[test]
+    fn builds_web_style_finder_items_with_fuzzy_pages_and_full_library() {
+        let playlists = vec![("playlist:1".into(), "Late Night Drive".into())];
+        let empty = build_finder_items("", &FinderResponse::default(), &[], &playlists);
+        assert_eq!(empty.len(), FINDER_PAGES.len());
+        assert_eq!(empty[0].kind_label, "Page");
+
+        assert!(fuzzy_score("npl", "Now Playing").is_some());
+
+        let mut resp = FinderResponse::default();
+        resp.songs.push(api::FinderSong {
+            track_id: "t1".into(),
+            title: "Settings Song".into(),
+            artist: "Various".into(),
+            cover: None,
+            plays: 4,
+        });
+        resp.artists.push(api::FinderArtist {
+            artist_id: "a1".into(),
+            name: "Magdalena Bay".into(),
+            cover: None,
+            plays: 20,
+            listeners: 2,
+        });
+        let lib = vec![Track {
+            track_id: "lib1".into(),
+            song_id: Some("s-lib".into()),
+            title: "Death & Romance".into(),
+            artist: "Magdalena Bay".into(),
+            album: Some("Imaginal Disk".into()),
+            cover: None,
+            gain: None,
+            duration: None,
+        }];
+
+        let page_first = build_finder_items("set", &resp, &lib, &playlists);
+        assert_eq!(page_first[0].title, "Settings");
+        assert_eq!(page_first[0].kind_label, "Page");
+
+        let music_first = build_finder_items("mag", &resp, &lib, &playlists);
+        assert_eq!(music_first[0].kind_label, "Song");
+        assert!(
+            music_first
+                .iter()
+                .any(|e| e.title == "Death & Romance" && e.kind_label == "Library")
+        );
+    }
+}

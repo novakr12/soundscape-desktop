@@ -260,7 +260,11 @@ struct Cached {
 const COVER_RETRY_AFTER: Duration = Duration::from_secs(60);
 const MAX_FRAME: usize = 1 << 20;
 
-async fn look_up(app: &AppHandle, playing: &Playing, known: &mut HashMap<Song, Cached>) -> Looked {
+async fn look_up(
+    credentials: Option<(url::Url, String)>,
+    playing: &Playing,
+    known: &mut HashMap<Song, Cached>,
+) -> Looked {
     let now = std::time::Instant::now();
     let mut previous_album = None;
     if let Some(cached) = known.get(&playing.song) {
@@ -270,7 +274,6 @@ async fn look_up(app: &AppHandle, playing: &Playing, known: &mut HashMap<Song, C
             Some(_) => previous_album = cached.looked.album.clone(),
         }
     }
-    let credentials = crate::server::credentials(app);
     let server_host = credentials
         .as_ref()
         .and_then(|(server, _)| server.host_str().map(str::to_string));
@@ -398,12 +401,26 @@ fn wanted(app: &AppHandle) -> Option<String> {
 }
 
 pub async fn run(app: AppHandle) {
+    run_with(
+        || wanted(&app),
+        || crate::server::credentials(&app),
+        || current(&app),
+    )
+    .await;
+}
+
+pub async fn run_with<W, C, P>(wanted_fn: W, credentials_fn: C, current_fn: P)
+where
+    W: Fn() -> Option<String> + Send + Sync,
+    C: Fn() -> Option<(url::Url, String)> + Send + Sync,
+    P: Fn() -> Option<Playing> + Send + Sync,
+{
     let mut stream: Option<(String, Stream)> = None;
     let mut shown: Option<Option<Shown>> = None;
     let mut looked: HashMap<Song, Cached> = HashMap::new();
     let mut nonce = 0u64;
     loop {
-        let Some(app_id) = wanted(&app) else {
+        let Some(app_id) = wanted_fn() else {
             stream = None;
             shown = None;
             if !looked.is_empty() {
@@ -428,10 +445,10 @@ pub async fn run(app: AppHandle) {
                 }
             }
         }
-        let next = match current(&app) {
+        let next = match current_fn() {
             Some(playing) => {
                 let (start_ms, end_ms) = timing(now_ms(), playing.position, playing.length);
-                let found = look_up(&app, &playing, &mut looked).await;
+                let found = look_up(credentials_fn(), &playing, &mut looked).await;
                 Some(Shown {
                     album: album_label(playing.song.album.as_deref(), found.album.as_deref()),
                     image: found.image,

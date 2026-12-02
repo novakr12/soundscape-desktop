@@ -7,6 +7,7 @@ use crate::submit::Failure;
 use crate::AppState;
 #[cfg(any(target_os = "linux", test))]
 use serde::Deserialize;
+use soundscape_protocol::Locked;
 #[cfg(target_os = "linux")]
 use std::collections::HashMap;
 #[cfg(target_os = "linux")]
@@ -137,7 +138,7 @@ impl Search {
                 .ok()
                 .and_then(Result::ok)
                 .unwrap_or_default();
-        let mut known = self.found.lock().expect("search lock");
+        let mut known = self.found.locked();
         if known.len() + found.len() > MAX_FOUND {
             known.clear();
         }
@@ -161,7 +162,7 @@ impl Search {
     }
 
     fn open_hit(&self, id: &str) {
-        let hit = self.found.lock().expect("search lock").get(id).cloned();
+        let hit = self.found.locked().get(id).cloned();
         if let Some(hit) = hit {
             self.open(&hit.url);
         }
@@ -209,7 +210,7 @@ impl Gnome {
     }
 
     fn get_result_metas(&self, ids: Vec<String>) -> Vec<HashMap<String, OwnedValue>> {
-        let known = self.0.found.lock().expect("search lock");
+        let known = self.0.found.locked();
         ids.iter()
             .filter_map(|id| known.get(id))
             .map(|hit| {

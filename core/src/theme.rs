@@ -2,6 +2,7 @@
 use crate::host::async_runtime;
 #[cfg(target_os = "linux")]
 use futures_util::StreamExt;
+use soundscape_protocol::Locked;
 use std::sync::{Mutex, OnceLock};
 use tokio::sync::watch;
 #[cfg(target_os = "linux")]
@@ -48,7 +49,7 @@ fn resolve_dark(env: Option<bool>, preference: Option<bool>, portal: Option<bool
 }
 
 fn state_lock() -> std::sync::MutexGuard<'static, ThemeState> {
-    STATE.lock().expect("theme lock")
+    STATE.locked()
 }
 
 #[cfg(target_os = "linux")]

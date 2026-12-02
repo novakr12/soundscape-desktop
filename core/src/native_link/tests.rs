@@ -1,0 +1,450 @@
+use super::*;
+
+fn track(id: &str) -> Track {
+    Track {
+        track_id: id.into(),
+        song_id: Some(format!("nd-{id}")),
+        title: format!("Song {id}"),
+        artist: "Band".into(),
+        album: Some("Album".into()),
+        cover: Some("/api/navidrome/cover/al-1".into()),
+        gain: None,
+        duration: Some(200.0),
+    }
+}
+
+#[test]
+fn asks_for_more_songs_only_near_the_end_with_autoplay_on() {
+    let snapshot = |left: usize, repeat: &str| Snapshot {
+        track: track("now"),
+        playing: true,
+        loading: false,
+        time: 10.0,
+        duration: Some(200.0),
+        volume: 0.8,
+        repeat: repeat.into(),
+        shuffle: false,
+        sleep: None,
+        up_next: (0..left).map(|at| track(&format!("next{at}"))).collect(),
+    };
+    assert!(needs_more(&snapshot(0, "off"), true));
+    assert!(needs_more(&snapshot(2, "off"), true));
+    assert!(!needs_more(&snapshot(3, "off"), true));
+    assert!(!needs_more(&snapshot(0, "off"), false));
+    assert!(!needs_more(&snapshot(0, "all"), true));
+    let mut played = VecDeque::new();
+    remember_played(&mut played, "earlier");
+    remember_played(&mut played, "now");
+    remember_played(&mut played, "now");
+    let body = radio_body(&snapshot(2, "off"), &played);
+    assert_eq!(body["trackId"], "now");
+    assert_eq!(body["continuing"], true);
+    assert_eq!(body["exclude"], json!(["nd-now", "nd-next0", "nd-next1"]));
+    assert_eq!(
+        body["skipTracks"],
+        json!(["earlier", "now", "now", "next0", "next1"])
+    );
+}
+
+#[test]
+fn asks_the_server_about_a_song_by_its_id() {
+    assert_eq!(
+        track_path("massive-attack-teardrop"),
+        "/api/listen/massive-attack-teardrop"
+    );
+    assert_eq!(track_path("a b/c?"), "/api/listen/a%20b%2Fc%3F");
+}
+
+#[test]
+fn reads_what_the_page_asks_for() {
+    assert_eq!(
+        asked(r#"soundscape-native {"do":"hello"}"#),
+        Some(Asked::Hello)
+    );
+    assert_eq!(
+        asked(r#"soundscape-native {"do":"seek","time":42.5}"#),
+        Some(Asked::Seek { time: 42.5 })
+    );
+    let take = asked(
+        r#"soundscape-native {"do":"take","tracks":[{"trackId":"a","title":"A","artist":"B","albumHref":"/album/x","duration":180}],"position":0,"time":3,"playing":true}"#,
+    );
+    let Some(Asked::Take {
+        tracks,
+        position,
+        time,
+        playing,
+    }) = take
+    else {
+        panic!("take");
+    };
+    assert_eq!((tracks.len(), position, time, playing), (1, 0, 3.0, true));
+    assert_eq!(tracks[0].duration, Some(180.0));
+    assert_eq!(
+        asked(r#"soundscape-native {"do":"enqueue","track":{"trackId":"a","title":"A","artist":"B"},"next":true}"#)
+            .map(|asked| matches!(asked, Asked::Enqueue { next: true, .. })),
+        Some(true)
+    );
+    assert_eq!(asked(r#"soundscape-native {"do":"dance"}"#), None);
+    assert_eq!(
+        asked(r#"soundscape-native {"do":"hello","settings":{"volume":0.5}}"#),
+        Some(Asked::Hello)
+    );
+    assert_eq!(
+        asked(r#"soundscape-native {"do":"seek","time":3,"settings":null}"#),
+        Some(Asked::Seek { time: 3.0 })
+    );
+    assert_eq!(asked(r#"something else {"do":"play"}"#), None);
+}
+
+#[test]
+fn reports_like_the_phone_does() {
+    let now = Snapshot {
+        track: track("a"),
+        playing: true,
+        loading: false,
+        time: 12.0,
+        duration: Some(200.0),
+        volume: 0.6,
+        repeat: "all".into(),
+        shuffle: true,
+        sleep: Some(SleepSnapshot::Remaining(120.0)),
+        up_next: vec![track("b")],
+    };
+    let report: Value =
+        serde_json::from_str(&report_json("abcdefgh12", "Desktop app", Some(&now), 0.8)).unwrap();
+    assert_eq!(report["kind"], "desktop");
+    assert_eq!(report["state"]["playing"], true);
+    assert_eq!(report["state"]["loading"], false);
+    assert_eq!(report["state"]["track"]["trackId"], "a");
+    assert_eq!(report["state"]["track"]["songId"], "nd-a");
+    assert_eq!(report["state"]["upNext"][0]["title"], "Song b");
+    assert_eq!(report["state"]["repeat"], "all");
+    assert_eq!(report["state"]["shuffle"], true);
+    assert_eq!(report["state"]["sleep"]["kind"], "time");
+    assert_eq!(report["state"]["sleep"]["left"], 120.0);
+    let buffering = Snapshot {
+        loading: true,
+        ..now.clone()
+    };
+    let loading_report: Value = serde_json::from_str(&report_json(
+        "abcdefgh12",
+        "Desktop app",
+        Some(&buffering),
+        0.8,
+    ))
+    .unwrap();
+    assert_eq!(loading_report["state"]["playing"], true);
+    assert_eq!(loading_report["state"]["loading"], true);
+    let idle: Value =
+        serde_json::from_str(&report_json("abcdefgh12", "Desktop app", None, 0.5)).unwrap();
+    assert_eq!(idle["state"]["track"], Value::Null);
+    assert_eq!(idle["state"]["playing"], false);
+    assert_eq!(idle["state"]["loading"], false);
+    assert_eq!(idle["state"]["volume"], 0.5);
+    assert_eq!(idle["state"]["sleep"], Value::Null);
+    assert!(report_script("{}").contains("soundscapeNativeReport"));
+}
+
+#[test]
+fn follows_the_page_player_settings() {
+    let page: PageSettings =
+        serde_json::from_str(r#"{"volume":0.35,"muted":false,"levelling":false,"crossfade":6}"#)
+            .unwrap();
+    let now = Settings::DEFAULT.with(page);
+    assert_eq!(now.volume, 0.35);
+    assert!(now.volume_known);
+    assert!(!now.levelling);
+    assert_eq!(now.crossfade, 6.0);
+    let odd: PageSettings = serde_json::from_str(r#"{"volume":null,"crossfade":5}"#).unwrap();
+    let kept = now.with(odd);
+    assert_eq!(kept.volume, 0.35);
+    assert_eq!(kept.crossfade, 0.0);
+    assert!(kept.levelling);
+    let lowered = kept.with_volume(0.1);
+    let stale: PageSettings = serde_json::from_str(
+        r##"{"volume":1.0,"muted":true,"levelling":false,"crossfade":4,"visualizer":false,"accent":"#8B5CF6"}"##,
+    )
+    .unwrap();
+    let reopened = lowered.with(stale);
+    assert_eq!(reopened.volume, 0.1);
+    assert!(!reopened.muted);
+    assert!(reopened.volume_known);
+    assert!(!reopened.levelling);
+    assert_eq!(reopened.crossfade, 4.0);
+    assert!(!reopened.visualizer.on);
+    assert_eq!(reopened.accent, 0x8b5cf6);
+    assert_eq!(volume_from_percent(volume_percent(0.1)), 0.1);
+    assert_eq!(volume_percent(1.5), 100);
+    assert_eq!(volume_from_percent(150), 1.0);
+    assert_eq!(
+        carried(r#"soundscape-native {"do":"hello","settings":{"volume":0.5,"muted":true,"levelling":true,"crossfade":0}}"#)
+            .map(|page| (page.volume, page.muted)),
+        Some((Some(0.5), true))
+    );
+    assert_eq!(carried(r#"soundscape-native {"do":"hello"}"#), None);
+    assert_eq!(now.accent, DEFAULT_ACCENT);
+    let accent = |json: &str| {
+        Settings::DEFAULT
+            .with(serde_json::from_str(json).unwrap())
+            .accent
+    };
+    assert_eq!(accent(r##"{"accent":"#8B5CF6"}"##), 0x8b5cf6);
+    assert_eq!(accent(r#"{"accent":"purple"}"#), DEFAULT_ACCENT);
+    assert_eq!(accent(r##"{"accent":"#12345"}"##), DEFAULT_ACCENT);
+    assert_eq!(accent(r#"{"accent":null}"#), DEFAULT_ACCENT);
+    assert_eq!(icon_accent(true, 0x8b5cf6), Some(0x8b5cf6));
+    assert_eq!(icon_accent(false, 0x8b5cf6), None);
+    assert_eq!(icon_accent(true, DEFAULT_ACCENT), None);
+    let page: PageSettings = serde_json::from_str(r#"{"accent_icon":true}"#).unwrap();
+    assert!(page.accent_icon);
+    assert_eq!(theme_choice(Some(true)).as_deref(), Some("dark"));
+    assert_eq!(theme_choice(Some(false)).as_deref(), Some("light"));
+    assert_eq!(theme_choice(None), None);
+    let theme_of = |json: &str| serde_json::from_str::<PageSettings>(json).unwrap().theme;
+    assert_eq!(theme_of(r#"{"theme":"dark"}"#), Some(true));
+    assert_eq!(theme_of(r#"{"theme":" light "}"#), Some(false));
+    assert_eq!(theme_of(r#"{"theme":"system"}"#), None);
+    assert_eq!(theme_of(r#"{"theme":"sepia"}"#), None);
+    assert_eq!(theme_of(r#"{"theme":null}"#), None);
+    let with_eq: PageSettings = serde_json::from_str(
+        r#"{"equalizer":{"enabled":true,"bands":[5,4.5,3.5,2,0.5,0,-1,-2,3,15]}}"#,
+    )
+    .unwrap();
+    let updated = now.with(with_eq);
+    assert!(updated.equalizer.on);
+    assert_eq!(
+        updated.equalizer.bands,
+        [5.0, 4.5, 3.5, 2.0, 0.5, 0.0, -1.0, -2.0, 3.0, 12.0]
+    );
+    let without_eq: PageSettings = serde_json::from_str(r#"{"levelling":false}"#).unwrap();
+    assert_eq!(updated.with(without_eq).equalizer, updated.equalizer);
+}
+
+#[test]
+fn reads_the_server_event_stream() {
+    let mut reader = EventReader::default();
+    assert!(reader.feed("event: comm").is_empty());
+    let found = reader.feed("and\ndata: {\"to\":\"abcdefgh12\"}\n\nevent: device\ndata: {}\n\n");
+    assert_eq!(found.len(), 2);
+    assert!(command_for_me(&found[0].0, &found[0].1, "abcdefgh12"));
+    assert!(!command_for_me(&found[0].0, &found[0].1, "someone-else"));
+    assert!(!command_for_me(&found[1].0, &found[1].1, "abcdefgh12"));
+    let mut split = EventReader::default();
+    let raw = "event: command\ndata: {\"title\":\"🎵 café\"}\n\n".as_bytes();
+    let cut = raw.iter().position(|&b| b == 0xF0).unwrap() + 2;
+    assert!(split.feed_bytes(&raw[..cut]).is_empty());
+    let decoded = split.feed_bytes(&raw[cut..]);
+    assert_eq!(
+        decoded,
+        vec![("command".into(), r#"{"title":"🎵 café"}"#.into())]
+    );
+}
+
+#[test]
+fn tells_the_server_when_something_changes() {
+    let now = Snapshot {
+        track: track("a"),
+        playing: true,
+        loading: false,
+        time: 12.0,
+        duration: Some(200.0),
+        volume: 0.6,
+        repeat: "off".into(),
+        shuffle: false,
+        sleep: None,
+        up_next: Vec::new(),
+    };
+    let later = Snapshot {
+        time: 15.0,
+        ..now.clone()
+    };
+    assert_eq!(change_key(Some(&now)), change_key(Some(&later)));
+    let loading = Snapshot {
+        loading: true,
+        ..now.clone()
+    };
+    assert_ne!(change_key(Some(&now)), change_key(Some(&loading)));
+    let sleeping = Snapshot {
+        sleep: Some(SleepSnapshot::AfterSong),
+        ..now.clone()
+    };
+    assert_ne!(change_key(Some(&now)), change_key(Some(&sleeping)));
+    let paused = Snapshot {
+        playing: false,
+        ..now.clone()
+    };
+    assert_ne!(change_key(Some(&now)), change_key(Some(&paused)));
+    let shuffled = Snapshot {
+        shuffle: true,
+        ..now.clone()
+    };
+    assert_ne!(change_key(Some(&now)), change_key(Some(&shuffled)));
+    let other_album = Snapshot {
+        track: Track {
+            album: Some("Other Album".into()),
+            ..now.track.clone()
+        },
+        ..now.clone()
+    };
+    assert_ne!(change_key(Some(&now)), change_key(Some(&other_album)));
+    let other_cover = Snapshot {
+        track: Track {
+            cover: Some("/api/cover/a".into()),
+            ..now.track.clone()
+        },
+        ..now.clone()
+    };
+    assert_ne!(change_key(Some(&now)), change_key(Some(&other_cover)));
+    let missing_cover = Snapshot {
+        track: Track {
+            cover: None,
+            ..now.track.clone()
+        },
+        ..now.clone()
+    };
+    assert_ne!(change_key(Some(&now)), change_key(Some(&missing_cover)));
+    assert_ne!(change_key(Some(&now)), change_key(None));
+}
+
+#[test]
+fn filters_safe_track_info_covers() {
+    assert_eq!(
+        safe_cover_value(Some("  https://cdn.example/cover.jpg ".into())).as_deref(),
+        Some("https://cdn.example/cover.jpg")
+    );
+    assert_eq!(
+        safe_cover_value(Some("/api/navidrome/cover/al-1".into())).as_deref(),
+        Some("/api/navidrome/cover/al-1")
+    );
+    assert_eq!(safe_cover_value(Some("//evil.example/a.jpg".into())), None);
+    assert_eq!(safe_cover_value(Some("javascript:alert(1)".into())), None);
+    assert_eq!(safe_cover_value(Some("   ".into())), None);
+}
+
+#[test]
+fn reads_sleep_commands_from_the_page() {
+    assert_eq!(
+        asked(r#"soundscape-native {"do":"sleep","kind":"off"}"#),
+        Some(Asked::Sleep {
+            kind: "off".into(),
+            seconds: None
+        })
+    );
+    assert_eq!(
+        asked(r#"soundscape-native {"do":"sleep","kind":"song"}"#),
+        Some(Asked::Sleep {
+            kind: "song".into(),
+            seconds: None
+        })
+    );
+    assert_eq!(
+        asked(r#"soundscape-native {"do":"sleep","kind":"time","seconds":900}"#),
+        Some(Asked::Sleep {
+            kind: "time".into(),
+            seconds: Some(900.0)
+        })
+    );
+}
+
+#[test]
+fn saves_and_loads_the_last_queue_privately_per_server() {
+    let dir = std::env::temp_dir().join(format!(
+        "soundscape-desktop-queue-test-{}",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&dir);
+    let server = Url::parse("https://music.example.com/").unwrap();
+    let other = Url::parse("https://other.example.com/").unwrap();
+    let saved = SavedQueue {
+        server: server.as_str().into(),
+        tracks: vec![track("a"), track("b")],
+        position: 1,
+        time: 37.5,
+        repeat: "all".into(),
+        shuffle: true,
+        unshuffled: Some(vec![("a".into(), Some("nd-a".into()))]),
+    };
+    save_saved_queue(&dir, &saved).unwrap();
+    #[cfg(unix)]
+    {
+        let mode = fs::metadata(queue_path(&dir)).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+    }
+    assert_eq!(load_saved_queue(&dir, &server), Some(saved));
+    assert_eq!(load_saved_queue(&dir, &other), None);
+    clear_saved_queue(&dir);
+    assert_eq!(load_saved_queue(&dir, &server), None);
+    fs::write(queue_path(&dir), "not json").unwrap();
+    assert_eq!(load_saved_queue(&dir, &server), None);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn makes_ids_the_server_accepts() {
+    let id = new_device_id(123_456_789_012_345_678_901_234_567_890);
+    assert_eq!(id.len(), 20);
+    assert!(is_device_id(&id));
+    assert!(!is_device_id("short"));
+    assert!(!is_device_id("has spaces in it"));
+    assert_ne!(new_device_id(1), new_device_id(2));
+}
+
+#[test]
+fn gives_the_page_a_way_to_reach_the_player() {
+    let script = page_script("abcdefgh12", "Desktop app on \"box\"");
+    assert!(script.contains(r#"window.soundscapeDeviceId = "abcdefgh12";"#));
+    assert!(script.contains(r#"Desktop app on \"box\""#));
+    assert!(script.contains("soundscape-native "));
+    assert!(script.contains("window.soundscapeDeviceHeld = true;"));
+    assert!(script.contains("window.soundscapeNativeQueueSave = true;"));
+    assert!(script.contains("window.soundscapeNativeFullscreen = true;"));
+    assert!(script.contains("window.soundscapeNativeEq = true;"));
+    assert!(script.contains("equalizer"));
+    assert!(script.contains("soundscape:player-options"));
+    assert!(script.contains("soundscape-volume"));
+    assert!(script.contains("soundscape-set-volume"));
+    let sync = volume_script(0.1);
+    assert!(sync.contains("soundscape-volume"));
+    assert!(sync.contains("soundscape-set-volume"));
+    assert!(sync.contains("0.1"));
+    let saved = queue_saved_script(&json!({ "id": "1", "ok": true, "saved": 4 }));
+    assert!(saved.contains("soundscape-queue-saved"));
+    assert!(saved.contains("\"saved\":4"));
+}
+
+#[test]
+fn reads_queue_management_and_save_commands_from_the_page() {
+    assert_eq!(
+        asked(r#"soundscape-native {"do":"remove","ahead":2}"#),
+        Some(Asked::Remove { ahead: 2 })
+    );
+    assert_eq!(
+        asked(r#"soundscape-native {"do":"move","from":3,"to":1}"#),
+        Some(Asked::Move { from: 3, to: 1 })
+    );
+    assert_eq!(
+        asked(r#"soundscape-native {"do":"savequeue","id":"req-1","name":"Late Night"}"#),
+        Some(Asked::SaveQueue {
+            id: "req-1".into(),
+            name: "Late Night".into(),
+        })
+    );
+    assert_eq!(
+        asked(r#"soundscape-native {"do":"fullscreen"}"#),
+        Some(Asked::Fullscreen { on: None })
+    );
+    assert_eq!(
+        asked(r#"soundscape-native {"do":"fullscreen","on":false}"#),
+        Some(Asked::Fullscreen { on: Some(false) })
+    );
+}
+
+#[test]
+fn keeps_a_long_queue_around_the_song() {
+    let tracks: Vec<Track> = (0..800).map(|index| track(&index.to_string())).collect();
+    let (part, at) = queue_window(tracks, 700).unwrap();
+    assert_eq!(part.len(), 500);
+    assert_eq!(part[at].track_id, "700");
+    assert_eq!(queue_window(Vec::new(), 0), None);
+    assert_eq!(queue_window(vec![track("a")], 1), None);
+}

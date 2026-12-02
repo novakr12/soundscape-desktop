@@ -45,18 +45,28 @@ fn quote(path: &str) -> String {
 }
 
 #[cfg(target_os = "linux")]
-pub fn desktop_entry(executable: &str) -> String {
+pub fn desktop_entry_for(executable: &str, icon_id: &str) -> String {
     format!(
-        "[Desktop Entry]\nType=Application\nName=Soundscape\nComment=Send what you play to Soundscape\nExec={} {BACKGROUND_FLAG}\nIcon={APP_ID}\nTerminal=false\nNoDisplay=true\nX-GNOME-Autostart-enabled=true\n",
+        "[Desktop Entry]\nType=Application\nName=Soundscape\nComment=Send what you play to Soundscape\nExec={} {BACKGROUND_FLAG}\nIcon={icon_id}\nTerminal=false\nNoDisplay=true\nX-GNOME-Autostart-enabled=true\n",
         quote(executable)
     )
 }
 
 #[cfg(target_os = "linux")]
-pub fn entry_path(config_home: &Path) -> PathBuf {
+pub fn desktop_entry(executable: &str) -> String {
+    desktop_entry_for(executable, APP_ID)
+}
+
+#[cfg(target_os = "linux")]
+pub fn entry_path_for(config_home: &Path, app_id: &str) -> PathBuf {
     config_home
         .join("autostart")
-        .join(format!("{APP_ID}.desktop"))
+        .join(format!("{app_id}.desktop"))
+}
+
+#[cfg(target_os = "linux")]
+pub fn entry_path(config_home: &Path) -> PathBuf {
+    entry_path_for(config_home, APP_ID)
 }
 
 #[cfg(target_os = "linux")]
@@ -68,19 +78,29 @@ fn config_home() -> Option<PathBuf> {
 }
 
 #[cfg(target_os = "linux")]
-pub fn set_file(config_home: &Path, executable: &str, on: bool) -> std::io::Result<()> {
-    let path = entry_path(config_home);
+pub fn set_file_for(
+    config_home: &Path,
+    app_id: &str,
+    executable: &str,
+    on: bool,
+) -> std::io::Result<()> {
+    let path = entry_path_for(config_home, app_id);
     if on {
         if let Some(dir) = path.parent() {
             fs::create_dir_all(dir)?;
         }
-        fs::write(path, desktop_entry(executable))
+        fs::write(path, desktop_entry_for(executable, app_id))
     } else {
         match fs::remove_file(path) {
             Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
             _ => Ok(()),
         }
     }
+}
+
+#[cfg(target_os = "linux")]
+pub fn set_file(config_home: &Path, executable: &str, on: bool) -> std::io::Result<()> {
+    set_file_for(config_home, APP_ID, executable, on)
 }
 
 #[cfg(target_os = "linux")]
@@ -95,7 +115,7 @@ async fn next<S: Stream + Unpin>(stream: &mut S) -> Option<S::Item> {
 }
 
 #[cfg(target_os = "linux")]
-async fn ask_portal(on: bool) -> Result<bool, String> {
+async fn ask_portal_for(command_name: &str, on: bool) -> Result<bool, String> {
     static REQUEST_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let connection = crate::bus::session()
         .await
@@ -130,7 +150,7 @@ async fn ask_portal(on: bool) -> Result<bool, String> {
     options.insert("autostart", Value::from(on));
     options.insert(
         "commandline",
-        Value::from(vec!["soundscape-desktop", BACKGROUND_FLAG]),
+        Value::from(vec![command_name, BACKGROUND_FLAG]),
     );
     let reply = connection
         .call_method(
@@ -180,14 +200,20 @@ async fn ask_portal(on: bool) -> Result<bool, String> {
 }
 
 #[cfg(target_os = "linux")]
-pub async fn set(on: bool) -> Result<bool, String> {
+pub async fn set_for(app_id: &str, command_name: &str, on: bool) -> Result<bool, String> {
     if in_flatpak() {
-        return ask_portal(on).await;
+        return ask_portal_for(command_name, on).await;
     }
     let home = config_home().ok_or("Couldn't find your settings folder.")?;
     let executable = std::env::current_exe().map_err(|error| error.to_string())?;
-    set_file(&home, &executable.to_string_lossy(), on).map_err(|error| error.to_string())?;
+    set_file_for(&home, app_id, &executable.to_string_lossy(), on)
+        .map_err(|error| error.to_string())?;
     Ok(true)
+}
+
+#[cfg(target_os = "linux")]
+pub async fn set(on: bool) -> Result<bool, String> {
+    set_for(APP_ID, "soundscape-desktop", on).await
 }
 
 pub fn run_value(executable: &str) -> String {
@@ -205,7 +231,7 @@ fn wide(text: &str) -> Vec<u16> {
 }
 
 #[cfg(target_os = "windows")]
-pub async fn set(on: bool) -> Result<bool, String> {
+pub async fn set_for(_app_id: &str, value_name: &str, on: bool) -> Result<bool, String> {
     use windows_sys::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SUCCESS};
     use windows_sys::Win32::System::Registry::{
         RegCloseKey, RegCreateKeyExW, RegDeleteValueW, RegOpenKeyExW, RegSetValueExW, HKEY,
@@ -213,7 +239,7 @@ pub async fn set(on: bool) -> Result<bool, String> {
     };
 
     let subkey = wide(RUN_SUBKEY);
-    let value_name = wide(RUN_VALUE_NAME);
+    let value_name = wide(value_name);
     if on {
         let executable = std::env::current_exe().map_err(|error| error.to_string())?;
         let command = run_value(&executable.to_string_lossy());
@@ -282,6 +308,16 @@ pub async fn set(on: bool) -> Result<bool, String> {
             Err(format!("RegDeleteValueW failed ({deleted})"))
         }
     }
+}
+
+#[cfg(target_os = "windows")]
+pub async fn set(on: bool) -> Result<bool, String> {
+    set_for(APP_ID, RUN_VALUE_NAME, on).await
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "windows")))]
+pub async fn set_for(_app_id: &str, _name: &str, _on: bool) -> Result<bool, String> {
+    Err("Starting at login isn't supported on this system.".into())
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "windows")))]

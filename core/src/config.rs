@@ -18,6 +18,10 @@ fn is_false(value: &bool) -> bool {
     !value
 }
 
+fn is_zero_u8(value: &u8) -> bool {
+    *value == 0
+}
+
 #[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
 pub struct SavedEqualizer {
     #[serde(default)]
@@ -94,6 +98,10 @@ pub struct Config {
     pub faster_scripts: bool,
     #[serde(default = "yes", skip_serializing_if = "is_true")]
     pub visualizer: bool,
+    #[serde(default = "yes", skip_serializing_if = "is_true")]
+    pub levelling: bool,
+    #[serde(default, skip_serializing_if = "is_zero_u8")]
+    pub crossfade: u8,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub icon_accent: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -162,6 +170,8 @@ impl Default for Config {
             autoplay: false,
             faster_scripts: false,
             visualizer: true,
+            levelling: true,
+            crossfade: 0,
             icon_accent: None,
             volume: None,
             equalizer: None,
@@ -261,6 +271,7 @@ mod tests {
         assert!(config.scrobbling && config.keep_running && !config.told_about_background);
         assert!(config.notifications && !config.autostart && config.last_notification.is_none());
         assert!(config.players.is_empty());
+        assert!(config.levelling && config.crossfade == 0);
         assert!(config.volume.is_none());
         assert!(config.equalizer.is_none());
         let _ = fs::remove_dir_all(&dir);
@@ -273,6 +284,8 @@ mod tests {
             server: Some("https://music.example.com".into()),
             user: Some("listener".into()),
             token: Some("secret".into()),
+            levelling: false,
+            crossfade: 6,
             volume: Some(15),
             equalizer: Some(SavedEqualizer {
                 on: true,

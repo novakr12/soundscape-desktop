@@ -1,0 +1,142 @@
+use super::*;
+
+pub fn insert_at(at: usize, length: usize, next: bool) -> usize {
+    if next {
+        (at + 1).min(length)
+    } else {
+        length
+    }
+}
+
+pub fn shuffle_tracks(tracks: &mut [Track], seed: u64) {
+    let mut state = seed | 1;
+    for i in (1..tracks.len()).rev() {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        let j = (state % (i as u64 + 1)) as usize;
+        tracks.swap(i, j);
+    }
+}
+
+pub fn restore_order(original: &[(String, Option<String>)], upcoming: Vec<Track>) -> Vec<Track> {
+    let mut left: Vec<Option<Track>> = upcoming.into_iter().map(Some).collect();
+    let mut out = Vec::with_capacity(left.len());
+    for (track_id, song_id) in original {
+        let found = left.iter_mut().find(|slot| {
+            slot.as_ref()
+                .is_some_and(|track| track.track_id == *track_id && track.song_id == *song_id)
+        });
+        if let Some(track) = found.and_then(Option::take) {
+            out.push(track);
+        }
+    }
+    out.extend(left.into_iter().flatten());
+    out
+}
+
+pub(super) fn seed() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(1, |since| since.as_nanos() as u64)
+}
+
+pub fn shifted(coming: Option<usize>, inserted: usize) -> Option<usize> {
+    coming.map(|index| if index >= inserted { index + 1 } else { index })
+}
+
+pub fn remove_upcoming(
+    tracks: &mut Vec<Track>,
+    at: usize,
+    ahead: usize,
+    coming: Option<usize>,
+    unshuffled: &mut Option<Vec<(String, Option<String>)>>,
+) -> Option<(Option<usize>, bool)> {
+    if ahead == 0 || at + ahead >= tracks.len() {
+        return None;
+    }
+    let target = at + ahead;
+    let removed = tracks.remove(target);
+    if let Some(original) = unshuffled.as_mut() {
+        if let Some(found) = original
+            .iter()
+            .position(|(id, song_id)| *id == removed.track_id && *song_id == removed.song_id)
+        {
+            original.remove(found);
+        }
+    }
+    Some(match coming {
+        Some(c) if c == target => (None, true),
+        Some(c) if c > target => (Some(c - 1), false),
+        other => (other, false),
+    })
+}
+
+pub fn move_upcoming(
+    tracks: &mut Vec<Track>,
+    at: usize,
+    from: usize,
+    to: usize,
+    coming: Option<usize>,
+    repeat: &str,
+) -> Option<(Option<usize>, bool)> {
+    if from == 0 || to == 0 || from == to || at + from >= tracks.len() || at + to >= tracks.len() {
+        return None;
+    }
+    let src = at + from;
+    let dst = at + to;
+    let item = tracks.remove(src);
+    tracks.insert(dst, item);
+    let shifted_coming = coming.map(|c| {
+        if c == src {
+            dst
+        } else if src < dst && src < c && c <= dst {
+            c - 1
+        } else if dst < src && dst <= c && c < src {
+            c + 1
+        } else {
+            c
+        }
+    });
+    if coming.is_some() && next_index(at, tracks.len(), repeat) != shifted_coming {
+        Some((None, true))
+    } else {
+        Some((shifted_coming, false))
+    }
+}
+
+pub(super) struct Queue {
+    pub(super) tracks: Vec<Track>,
+    pub(super) at: usize,
+    pub(super) repeat: String,
+    pub(super) crossfade: f64,
+    pub(super) coming: Option<usize>,
+    pub(super) unshuffled: Option<Vec<(String, Option<String>)>>,
+    pub(super) sleep_after_song: bool,
+}
+
+impl Queue {
+    pub(super) fn shuffle_from(&self) -> usize {
+        self.coming.unwrap_or(self.at).max(self.at) + 1
+    }
+
+    pub(super) fn set_shuffle(&mut self, on: bool) {
+        let from = self.shuffle_from().min(self.tracks.len());
+        match (on, self.unshuffled.take()) {
+            (true, None) => {
+                self.unshuffled = Some(
+                    self.tracks[from..]
+                        .iter()
+                        .map(|track| (track.track_id.clone(), track.song_id.clone()))
+                        .collect(),
+                );
+                shuffle_tracks(&mut self.tracks[from..], seed());
+            }
+            (false, Some(original)) => {
+                let upcoming = self.tracks.split_off(from);
+                self.tracks.extend(restore_order(&original, upcoming));
+            }
+            (_, kept) => self.unshuffled = kept,
+        }
+    }
+}

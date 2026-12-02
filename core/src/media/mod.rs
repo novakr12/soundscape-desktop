@@ -1,0 +1,184 @@
+#[cfg(target_os = "linux")]
+mod mpris_server;
+mod page;
+#[cfg(test)]
+mod tests;
+#[cfg(target_os = "windows")]
+mod windows_smtc;
+
+#[cfg(target_os = "linux")]
+pub use self::mpris_server::*;
+pub use self::page::*;
+
+use crate::host::{AppHandle, Manager};
+use crate::MAIN;
+use serde::Deserialize;
+use soundscape_protocol::Locked;
+#[cfg(target_os = "linux")]
+use std::collections::HashMap;
+#[cfg(target_os = "linux")]
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use tokio::sync::Notify;
+#[cfg(target_os = "linux")]
+use zbus::object_server::SignalEmitter;
+#[cfg(target_os = "linux")]
+use zbus::zvariant::{ObjectPath, OwnedValue, Value};
+#[cfg(target_os = "linux")]
+use zbus::{interface, Connection};
+
+pub const BUS_NAME: &str = "org.mpris.MediaPlayer2.SoundscapeDesktop";
+#[cfg(target_os = "linux")]
+const PATH: &str = "/org/mpris/MediaPlayer2";
+#[cfg(target_os = "linux")]
+const TRACK: &str = "/io/github/novakr12/SoundscapeDesktop/Preview";
+const EVERY: Duration = Duration::from_millis(1000);
+const IDLE: Duration = Duration::from_secs(4);
+
+static POKED: Notify = Notify::const_new();
+
+pub fn poke() {
+    POKED.notify_one();
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+pub struct UpNext {
+    pub title: String,
+    pub artist: String,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+pub struct Preview {
+    pub title: String,
+    pub artist: String,
+    pub album: Option<String>,
+    pub cover: Option<String>,
+    pub playing: bool,
+    #[serde(default)]
+    pub loading: bool,
+    pub position: f64,
+    pub length: Option<f64>,
+    #[serde(default, rename = "hasNext")]
+    pub has_next: bool,
+    #[serde(default, rename = "hasPrevious")]
+    pub has_previous: bool,
+    #[serde(default)]
+    pub shuffle: Option<bool>,
+    #[serde(default)]
+    pub repeat: Option<String>,
+    #[serde(default)]
+    pub volume: Option<f64>,
+    #[serde(default, rename = "upNext")]
+    pub up_next: Option<UpNext>,
+}
+
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+impl Preview {
+    fn same_song(&self, other: &Preview) -> bool {
+        self.title == other.title
+            && self.artist == other.artist
+            && self.album == other.album
+            && self.cover == other.cover
+            && self.length.map(|l| l.round()) == other.length.map(|l| l.round())
+    }
+}
+
+pub fn ticks_100ns(seconds: f64) -> i64 {
+    if !seconds.is_finite() {
+        return 0;
+    }
+    (seconds.max(0.0) * 10_000_000.0).round() as i64
+}
+
+pub fn loop_status(repeat: Option<&str>) -> &'static str {
+    match repeat {
+        Some("all") => "Playlist",
+        Some("one") => "Track",
+        _ => "None",
+    }
+}
+
+pub fn repeat_from_loop(status: &str) -> Option<&'static str> {
+    match status {
+        "None" => Some("off"),
+        "Playlist" => Some("all"),
+        "Track" => Some("one"),
+        _ => None,
+    }
+}
+
+pub fn control(app: &AppHandle, action: &str) {
+    control_at(app, action, 0.0);
+}
+
+pub fn control_at(app: &AppHandle, action: &str, seconds: f64) {
+    if crate::native_link::control(app, action, seconds) {
+        return;
+    }
+    if let (Some(window), Some(js)) = (app.get_webview_window(MAIN), script(action, seconds)) {
+        let _ = window.eval(js);
+    }
+}
+
+#[cfg(target_os = "windows")]
+pub fn shutdown() {
+    windows_smtc::shutdown();
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "windows")))]
+pub fn shutdown() {}
+
+#[cfg(target_os = "windows")]
+pub async fn run(app: AppHandle) {
+    windows_smtc::start(app.clone());
+    let mut wait = IDLE;
+    let mut last_cover: Option<(String, Option<windows_smtc::Thumbnail>)> = None;
+    loop {
+        tokio::select! {
+            _ = tokio::time::sleep(wait) => {}
+            _ = POKED.notified() => {}
+        }
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        let preview = read(&app).await;
+        wait = next_wait(preview.as_ref());
+        app.state::<crate::AppState>().set_preview(preview.clone());
+        let thumb = match preview.as_ref().and_then(|p| p.cover.clone()) {
+            Some(url) => match &last_cover {
+                Some((prev_url, prev_thumb)) if *prev_url == url => prev_thumb.clone(),
+                _ => {
+                    let thumb = match crate::mini::picture(&app, &url).await {
+                        Some(bytes) => tokio::task::spawn_blocking(move || {
+                            windows_smtc::make_thumbnail(&bytes)
+                        })
+                        .await
+                        .ok()
+                        .flatten(),
+                        None => None,
+                    };
+                    last_cover = Some((url, thumb.clone()));
+                    thumb
+                }
+            },
+            None => {
+                last_cover = None;
+                None
+            }
+        };
+        windows_smtc::publish(preview, thumb);
+    }
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "windows")))]
+pub async fn run(app: AppHandle) {
+    let mut wait = IDLE;
+    loop {
+        tokio::select! {
+            _ = tokio::time::sleep(wait) => {}
+            _ = POKED.notified() => {}
+        }
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        let preview = read(&app).await;
+        wait = next_wait(preview.as_ref());
+        app.state::<crate::AppState>().set_preview(preview);
+    }
+}

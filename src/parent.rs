@@ -3,6 +3,7 @@ use soundscape_core::host::{
 };
 use soundscape_core::mini::MINI;
 use soundscape_core::{AppState, MAIN, SETUP};
+use soundscape_protocol::Locked;
 use soundscape_protocol::{self as ipc, FromWindow, Start, ToWindow, WINDOW_NAME, given_server};
 use std::collections::HashMap;
 use std::io::BufReader;
@@ -90,7 +91,7 @@ impl WindowHost {
     }
 
     fn tell(&self, message: &ToWindow) -> bool {
-        let mut inner = self.inner.lock().expect("window lock");
+        let mut inner = self.inner.locked();
         match inner.window.as_mut() {
             Some(window) => ipc::send(&mut window.input, message),
             None => false,
@@ -98,7 +99,7 @@ impl WindowHost {
     }
 
     fn running_window(&self) -> bool {
-        self.inner.lock().expect("window lock").window.is_some()
+        self.inner.locked().window.is_some()
     }
 
     fn server_text(&self) -> Option<String> {
@@ -114,11 +115,9 @@ impl WindowHost {
     }
 
     fn open(&self, url: Option<Url>) {
-        let _opening = self.open_lock.lock().expect("open lock");
+        let _opening = self.open_lock.locked();
         if self.running_window() {
-            let next = url
-                .clone()
-                .or_else(|| self.inner.lock().expect("window lock").next_url.take());
+            let next = url.clone().or_else(|| self.inner.locked().next_url.take());
             if let Some(target) = &next {
                 self.tell(&ToWindow::Server {
                     url: self.server_text(),
@@ -134,7 +133,7 @@ impl WindowHost {
                 return;
             }
             if let Some(target) = next {
-                self.inner.lock().expect("window lock").next_url = Some(target);
+                self.inner.locked().next_url = Some(target);
             }
         }
         let Some(app) = self.app().cloned() else {
@@ -142,7 +141,7 @@ impl WindowHost {
         };
         let config = app.state::<AppState>().config();
         let url = url
-            .or_else(|| self.inner.lock().expect("window lock").next_url.take())
+            .or_else(|| self.inner.locked().next_url.take())
             .or_else(given_server)
             .unwrap_or_else(|| soundscape_core::start_page(&app));
         let dark =
@@ -212,12 +211,12 @@ impl WindowHost {
             let _ = process.kill();
             return;
         }
-        *self.running.lock().expect("running lock") = Running {
+        *self.running.locked() = Running {
             cpu_rendering: config.cpu_rendering,
             faster_scripts: config.faster_scripts,
         };
         let generation = {
-            let mut inner = self.inner.lock().expect("window lock");
+            let mut inner = self.inner.locked();
             inner.generation += 1;
             inner.window = Some(Window {
                 input,
@@ -246,7 +245,7 @@ impl WindowHost {
 
     pub fn stop_window(&self) {
         let sent = {
-            let mut inner = self.inner.lock().expect("window lock");
+            let mut inner = self.inner.locked();
             inner.respawn = false;
             inner.done = false;
             match inner.window.as_mut() {
@@ -257,7 +256,7 @@ impl WindowHost {
         let began = Instant::now();
         while sent && began.elapsed() < STOP_WAIT {
             {
-                let mut inner = self.inner.lock().expect("window lock");
+                let mut inner = self.inner.locked();
                 let exited = inner
                     .window
                     .as_mut()
@@ -268,7 +267,7 @@ impl WindowHost {
             }
             std::thread::sleep(Duration::from_millis(20));
         }
-        if let Some(window) = self.inner.lock().expect("window lock").window.as_mut() {
+        if let Some(window) = self.inner.locked().window.as_mut() {
             let _ = window.process.kill();
         }
     }
@@ -288,7 +287,7 @@ fn listen(
         }
     }
     let (respawn, waiting, process) = {
-        let mut guard = inner.lock().expect("window lock");
+        let mut guard = inner.locked();
         let ours = guard
             .window
             .as_ref()
@@ -322,7 +321,7 @@ fn heard(
 ) {
     match message {
         FromWindow::Answer { id, text } => {
-            let reply = inner.lock().expect("window lock").waiting.remove(&id);
+            let reply = inner.locked().waiting.remove(&id);
             if let Some(reply) = reply {
                 reply(text);
             }
@@ -333,10 +332,10 @@ fn heard(
                 if soundscape_core::settings_page::is_settings_page(server.as_ref(), &parsed) {
                     soundscape_core::settings_page::wake();
                 }
-                inner.lock().expect("window lock").url = Some(parsed);
+                inner.locked().url = Some(parsed);
             }
         }
-        FromWindow::Hidden { hidden } => inner.lock().expect("window lock").hidden = hidden,
+        FromWindow::Hidden { hidden } => inner.locked().hidden = hidden,
         FromWindow::Page { message } => {
             soundscape_core::native_link::heard(app, &message);
         }
@@ -346,7 +345,7 @@ fn heard(
             }
         }
         FromWindow::Close => {
-            inner.lock().expect("window lock").hidden = true;
+            inner.locked().hidden = true;
             if !soundscape_core::window_closed(app) {
                 app.exit(0);
             }
@@ -369,9 +368,9 @@ fn heard(
                 config.maximized = maximized;
             });
         }
-        FromWindow::Done => inner.lock().expect("window lock").done = true,
+        FromWindow::Done => inner.locked().done = true,
         FromWindow::CpuRendering { on } => {
-            running.lock().expect("running lock").cpu_rendering = on;
+            running.locked().cpu_rendering = on;
             app.state::<AppState>()
                 .update(|config| config.cpu_rendering = on);
         }
@@ -398,7 +397,7 @@ impl Host for WindowHost {
             reply(None);
             return;
         }
-        let mut inner = self.inner.lock().expect("window lock");
+        let mut inner = self.inner.locked();
         if inner.window.is_none() {
             drop(inner);
             reply(None);
@@ -458,7 +457,7 @@ impl Host for WindowHost {
     fn is_visible(&self, label: &str) -> bool {
         match label {
             MAIN => {
-                let inner = self.inner.lock().expect("window lock");
+                let inner = self.inner.locked();
                 inner.window.is_some() && !inner.hidden
             }
             MINI => crate::mini_window::is_open(),
@@ -470,7 +469,7 @@ impl Host for WindowHost {
         if label != MAIN {
             return None;
         }
-        self.inner.lock().expect("window lock").url.clone()
+        self.inner.locked().url.clone()
     }
 
     fn navigate(&self, label: &str, url: Url) {
@@ -488,7 +487,7 @@ impl Host for WindowHost {
                 url: url.to_string(),
             });
         } else {
-            self.inner.lock().expect("window lock").next_url = Some(url);
+            self.inner.locked().next_url = Some(url);
         }
     }
 
@@ -536,11 +535,11 @@ impl Host for WindowHost {
     }
 
     fn running(&self) -> Running {
-        *self.running.lock().expect("running lock")
+        *self.running.locked()
     }
 
     fn restart(&self) {
-        let mut inner = self.inner.lock().expect("window lock");
+        let mut inner = self.inner.locked();
         let Some(window) = inner.window.as_mut() else {
             return;
         };

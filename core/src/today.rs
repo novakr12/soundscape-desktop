@@ -66,7 +66,7 @@ pub fn text(today: &Today) -> String {
     parts.join(" · ")
 }
 
-async fn fetch(server: &Url, token: &str) -> Result<Today, Failure> {
+pub async fn fetch(server: &Url, token: &str) -> Result<Today, Failure> {
     crate::server::get_json(server, token, "/api/today", &[]).await
 }
 

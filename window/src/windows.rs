@@ -1,4 +1,5 @@
 use crate::{font, host};
+use soundscape_protocol::Locked;
 use soundscape_protocol::{self as ipc, FromWindow, Start, ToWindow};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -226,7 +227,7 @@ fn classify_navigation(server: &Mutex<Option<Url>>, out: &host::Out, raw_url: &s
         );
         return false;
     }
-    let current = server.lock().expect("server lock").clone();
+    let current = server.locked().clone();
     match classify(current.as_ref(), &parsed) {
         Navigation::Allow => true,
         Navigation::Block => false,
@@ -291,8 +292,7 @@ impl Shell {
             if body.starts_with(soundscape_protocol::NATIVE_ASKED)
                 && let Ok(source) = Url::parse(&request.uri().to_string())
                 && ipc_server
-                    .lock()
-                    .expect("server lock")
+                    .locked()
                     .as_ref()
                     .is_some_and(|server| server.origin() == source.origin())
             {
@@ -320,7 +320,7 @@ impl Shell {
                 if soundscape_protocol::setup::asked(&parsed).is_some() {
                     host::tell(&new_out, &FromWindow::Follow { url: raw_url });
                 } else {
-                    let current = new_server.lock().expect("server lock").clone();
+                    let current = new_server.locked().clone();
                     match soundscape_protocol::server::classify(current.as_ref(), &parsed) {
                         soundscape_protocol::server::Navigation::Allow => {
                             let _ = new_proxy.send_event(Wake::Call(host::Call::Navigate(parsed)));
@@ -472,7 +472,7 @@ impl Shell {
                 name: "settings".into(),
             }),
             "home" => {
-                let server = self.server.lock().expect("server lock").clone();
+                let server = self.server.locked().clone();
                 if let (Some(server), Some(webview)) = (server, &self.webview) {
                     let _ = webview.load_url(server.as_str());
                 }
@@ -526,7 +526,7 @@ impl Shell {
                 }
             }
             host::Call::Server(server) => {
-                *self.server.lock().expect("server lock") = server.clone();
+                *self.server.locked() = server.clone();
                 *self.link.server.borrow_mut() = server;
             }
             host::Call::Native(script) => self.set_native(script),

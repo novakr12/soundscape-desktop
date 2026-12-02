@@ -75,16 +75,12 @@ impl Drop for SendingGuard {
     }
 }
 
-pub async fn send_waiting(app: &AppHandle) -> Result<usize, Failure> {
-    let state = app.state::<AppState>();
-    let queue = Queue::new(&state.dir);
-    let config = state.config();
-    let (Some(server), Some(token)) = (
-        config.server.as_deref().and_then(|s| Url::parse(s).ok()),
-        config.token,
-    ) else {
-        return Ok(0);
-    };
+pub async fn flush_queue(
+    dir: &std::path::Path,
+    server: &Url,
+    token: &str,
+) -> Result<usize, Failure> {
+    let queue = Queue::new(dir);
     if SENDING.swap(true, Ordering::AcqRel) {
         return Ok(0);
     }
@@ -95,7 +91,7 @@ pub async fn send_waiting(app: &AppHandle) -> Result<usize, Failure> {
         if batch.is_empty() {
             return Ok(sent);
         }
-        match submit::listens(&server, &token, &batch).await {
+        match submit::listens(server, token, &batch).await {
             Ok(()) => {
                 sent += batch.len();
                 let _ = queue.drop_first(batch.len());
@@ -103,12 +99,27 @@ pub async fn send_waiting(app: &AppHandle) -> Result<usize, Failure> {
             Err(Failure::Refused(_)) => {
                 let _ = queue.drop_first(batch.len());
             }
-            Err(Failure::SignedOut) => {
-                state.set_signed_out(true);
-                return Err(Failure::SignedOut);
-            }
+            Err(Failure::SignedOut) => return Err(Failure::SignedOut),
             Err(Failure::Offline) => return Err(Failure::Offline),
         }
+    }
+}
+
+pub async fn send_waiting(app: &AppHandle) -> Result<usize, Failure> {
+    let state = app.state::<AppState>();
+    let config = state.config();
+    let (Some(server), Some(token)) = (
+        config.server.as_deref().and_then(|s| Url::parse(s).ok()),
+        config.token,
+    ) else {
+        return Ok(0);
+    };
+    match flush_queue(&state.dir, &server, &token).await {
+        Err(Failure::SignedOut) => {
+            state.set_signed_out(true);
+            Err(Failure::SignedOut)
+        }
+        other => other,
     }
 }
 

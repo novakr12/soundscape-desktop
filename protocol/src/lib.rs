@@ -2,6 +2,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::io::{BufRead, Write};
 use std::path::PathBuf;
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use url::Url;
 
 pub const WINDOW_NAME: &str = "soundscape-window";
@@ -14,6 +15,16 @@ pub const NATIVE_ASKED: &str = "soundscape-native ";
 pub const KEEP_WINDOW_SECONDS: i64 = 60;
 pub const KEEP_WINDOW_ALWAYS: i64 = -1;
 pub const KEEP_WINDOW_CHOICES: [i64; 5] = [0, 60, 300, 900, KEEP_WINDOW_ALWAYS];
+
+pub trait Locked<T> {
+    fn locked(&self) -> MutexGuard<'_, T>;
+}
+
+impl<T> Locked<T> for Mutex<T> {
+    fn locked(&self) -> MutexGuard<'_, T> {
+        self.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
 
 pub fn allowed_keep_window(seconds: i64) -> i64 {
     if KEEP_WINDOW_CHOICES.contains(&seconds) {
@@ -399,6 +410,20 @@ pub fn tint(rgba: &mut [u8], accent: u32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn locked_recovers_a_poisoned_mutex() {
+        let shared = std::sync::Arc::new(Mutex::new(1));
+        let poisoner = shared.clone();
+        let _ = std::thread::spawn(move || {
+            let _guard = poisoner.lock().unwrap();
+            panic!("poison");
+        })
+        .join();
+        assert!(shared.is_poisoned());
+        *shared.locked() += 1;
+        assert_eq!(*shared.locked(), 2);
+    }
 
     #[test]
     fn rounds_messages_across_a_line_pipe() {

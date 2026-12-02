@@ -1,5 +1,6 @@
 use crate::config::Config;
 use crate::{friends, media, mini, music, native, scrobble, scrobbler, today};
+use soundscape_protocol::Locked;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -47,7 +48,7 @@ impl AppState {
     }
 
     pub fn config(&self) -> Config {
-        self.config.lock().expect("config lock").clone()
+        self.config.locked().clone()
     }
 
     pub fn use_keyring(&self, on: bool) {
@@ -55,7 +56,7 @@ impl AppState {
     }
 
     pub fn update(&self, change: impl FnOnce(&mut Config)) -> Config {
-        let mut config = self.config.lock().expect("config lock");
+        let mut config = self.config.locked();
         let before = config.token.clone();
         change(&mut config);
         let in_keyring = self.in_keyring.load(Ordering::Relaxed);
@@ -67,11 +68,11 @@ impl AppState {
             let keyring_lock = self.keyring_lock.clone();
             crate::host::async_runtime::spawn(async move {
                 let _guard = keyring_lock.lock().await;
-                let latest = shared_config.lock().expect("config lock").token.clone();
+                let latest = shared_config.locked().token.clone();
                 if let Err(error) = crate::keyring::write(latest).await {
                     eprintln!("Keeping the login in the settings file: {error}");
                     flag.store(false, Ordering::Relaxed);
-                    let current = shared_config.lock().expect("config lock");
+                    let current = shared_config.locked();
                     crate::keyring::save(&current, &dir, false);
                 }
             });
@@ -94,15 +95,15 @@ impl AppState {
     }
 
     pub fn status(&self) -> scrobbler::Status {
-        self.status.lock().expect("status lock").clone()
+        self.status.locked().clone()
     }
 
     pub fn friends(&self) -> Vec<friends::Friend> {
-        self.friends.lock().expect("friends lock").clone()
+        self.friends.locked().clone()
     }
 
     pub fn set_friends(&self, friends: Vec<friends::Friend>) -> bool {
-        let mut current = self.friends.lock().expect("friends lock");
+        let mut current = self.friends.locked();
         if *current == friends {
             return false;
         }
@@ -111,11 +112,11 @@ impl AppState {
     }
 
     pub fn playlists(&self) -> Vec<music::Playlist> {
-        self.playlists.lock().expect("playlists lock").clone()
+        self.playlists.locked().clone()
     }
 
     pub fn set_playlists(&self, playlists: Vec<music::Playlist>) -> bool {
-        let mut current = self.playlists.lock().expect("playlists lock");
+        let mut current = self.playlists.locked();
         if *current == playlists {
             return false;
         }
@@ -124,58 +125,57 @@ impl AppState {
     }
 
     pub fn loved_for(&self, track: &scrobble::Track) -> Option<bool> {
-        match &*self.loved.lock().expect("loved lock") {
+        match &*self.loved.locked() {
             Some((known, loved)) if known.same_song(track) => Some(*loved),
             _ => None,
         }
     }
 
     pub fn set_loved(&self, track: &scrobble::Track, loved: bool) {
-        *self.loved.lock().expect("loved lock") = Some((track.clone(), loved));
+        *self.loved.locked() = Some((track.clone(), loved));
     }
 
     pub fn request_skip(&self, track: scrobble::Track) {
-        *self.skip_request.lock().expect("skip lock") = Some(track);
+        *self.skip_request.locked() = Some(track);
     }
 
     pub fn take_skip_request(&self) -> Option<scrobble::Track> {
-        self.skip_request.lock().expect("skip lock").take()
+        self.skip_request.locked().take()
     }
 
     pub fn set_skipped(&self, track: Option<scrobble::Track>) {
-        *self.skipped.lock().expect("skip lock") = track;
+        *self.skipped.locked() = track;
     }
 
     pub fn was_skipped(&self, track: &scrobble::Track) -> bool {
         self.skipped
-            .lock()
-            .expect("skip lock")
+            .locked()
             .as_ref()
             .is_some_and(|skipped| skipped.same_song(track))
     }
 
     pub fn mini(&self) -> Option<mini::Source> {
-        self.mini.lock().expect("mini lock").clone()
+        self.mini.locked().clone()
     }
 
     pub fn set_mini(&self, source: Option<mini::Source>) {
-        *self.mini.lock().expect("mini lock") = source;
+        *self.mini.locked() = source;
     }
 
     pub fn preview(&self) -> Option<media::Preview> {
-        self.preview.lock().expect("preview lock").clone()
+        self.preview.locked().clone()
     }
 
     pub fn set_preview(&self, preview: Option<media::Preview>) {
-        *self.preview.lock().expect("preview lock") = preview;
+        *self.preview.locked() = preview;
     }
 
     pub fn update_available(&self) -> Option<String> {
-        self.update.lock().expect("update lock").clone()
+        self.update.locked().clone()
     }
 
     pub fn set_update(&self, version: Option<String>) -> bool {
-        let mut current = self.update.lock().expect("update lock");
+        let mut current = self.update.locked();
         if *current == version {
             return false;
         }
@@ -184,11 +184,11 @@ impl AppState {
     }
 
     pub fn today(&self) -> Option<today::Today> {
-        *self.today.lock().expect("today lock")
+        *self.today.locked()
     }
 
     pub fn set_today(&self, today: Option<today::Today>) -> bool {
-        let mut current = self.today.lock().expect("today lock");
+        let mut current = self.today.locked();
         if *current == today {
             return false;
         }
@@ -197,7 +197,7 @@ impl AppState {
     }
 
     pub fn set_status(&self, status: scrobbler::Status) -> bool {
-        let mut current = self.status.lock().expect("status lock");
+        let mut current = self.status.locked();
         if *current == status {
             return false;
         }

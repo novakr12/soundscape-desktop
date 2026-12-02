@@ -1,4 +1,5 @@
 use crate::submit::Listen;
+use soundscape_protocol::Locked;
 use std::collections::HashMap;
 use std::fs;
 use std::io::Write;
@@ -15,7 +16,7 @@ static CACHED_LEN: Mutex<Option<HashMap<PathBuf, usize>>> = Mutex::new(None);
 static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
 fn set_cached_len(path: &Path, len: usize) {
-    let mut cache = CACHED_LEN.lock().expect("queue len lock");
+    let mut cache = CACHED_LEN.locked();
     cache
         .get_or_insert_with(HashMap::new)
         .insert(path.to_path_buf(), len);
@@ -43,14 +44,14 @@ impl Queue {
     }
 
     pub fn all(&self) -> Vec<Listen> {
-        let _guard = LOCK.lock().expect("queue lock");
+        let _guard = LOCK.locked();
         self.read_all()
     }
 
     pub fn len(&self) -> usize {
-        let _guard = LOCK.lock().expect("queue lock");
+        let _guard = LOCK.locked();
         {
-            let cache = CACHED_LEN.lock().expect("queue len lock");
+            let cache = CACHED_LEN.locked();
             if let Some(len) = cache.as_ref().and_then(|map| map.get(&self.path).copied()) {
                 return len;
             }
@@ -104,7 +105,7 @@ impl Queue {
     }
 
     pub fn push(&self, listen: Listen) -> std::io::Result<()> {
-        let _guard = LOCK.lock().expect("queue lock");
+        let _guard = LOCK.locked();
         let mut listens = self.read_all();
         listens.push(listen);
         let extra = listens.len().saturating_sub(MAX_WAITING);
@@ -112,12 +113,12 @@ impl Queue {
     }
 
     pub fn first(&self, count: usize) -> Vec<Listen> {
-        let _guard = LOCK.lock().expect("queue lock");
+        let _guard = LOCK.locked();
         self.read_all().into_iter().take(count).collect()
     }
 
     pub fn drop_first(&self, count: usize) -> std::io::Result<()> {
-        let _guard = LOCK.lock().expect("queue lock");
+        let _guard = LOCK.locked();
         let listens = self.read_all();
         self.write_locked(&listens[count.min(listens.len())..])
     }

@@ -1,0 +1,607 @@
+use super::*;
+
+fn track(title: &str, album: Option<&str>) -> Track {
+    Track {
+        track_id: format!("band-{}", title.to_lowercase()),
+        song_id: Some(format!("nd-{title}")),
+        title: title.into(),
+        artist: "Band".into(),
+        album: album.map(str::to_string),
+        cover: Some("/api/navidrome/cover/al-1".into()),
+        gain: None,
+        duration: Some(60.0),
+    }
+}
+
+#[test]
+fn levels_like_the_web_player() {
+    let gain = Gain {
+        track: Some(-6.0),
+        album: Some(-3.0),
+        track_peak: None,
+        album_peak: None,
+    };
+    assert_eq!(gain_level(None, false), 1.0);
+    assert_eq!(gain_level(Some(&gain), false), 0.501);
+    assert_eq!(gain_level(Some(&gain), true), 0.708);
+    let loud = Gain {
+        track: Some(-1.0),
+        track_peak: Some(1.25),
+        ..Gain::default()
+    };
+    assert_eq!(gain_level(Some(&loud), false), 0.8);
+    let quiet = Gain {
+        track: Some(4.0),
+        ..Gain::default()
+    };
+    assert_eq!(gain_level(Some(&quiet), false), 1.0);
+}
+
+#[test]
+fn scales_volume_like_the_web_player() {
+    assert_eq!(volume_gain(0.0), 0.0);
+    assert_eq!(volume_gain(1.0), 1.0);
+    assert!((volume_gain(0.05) - 1.25e-4).abs() < 1e-12);
+    assert!((volume_gain(0.5) - 0.125).abs() < 1e-12);
+    assert!((volume_gain(0.8) - 0.512).abs() < 1e-12);
+    assert_eq!(volume_gain(-0.2), 0.0);
+    assert_eq!(volume_gain(1.5), 1.0);
+    assert_eq!(volume_gain(f64::NAN), 0.0);
+    assert_eq!(volume_gain(f64::INFINITY), 0.0);
+}
+
+#[test]
+fn knows_when_an_album_is_playing() {
+    let tracks = vec![
+        track("One", Some("X")),
+        track("Two", Some("X")),
+        track("Three", Some("Y")),
+    ];
+    assert!(playing_an_album(&tracks, 0));
+    assert!(playing_an_album(&tracks, 1));
+    assert!(!playing_an_album(&tracks, 2));
+}
+
+#[test]
+fn moves_through_the_queue_like_the_web_player() {
+    assert_eq!(next_index(0, 3, "off"), Some(1));
+    assert_eq!(next_index(2, 3, "off"), None);
+    assert_eq!(next_index(2, 3, "all"), Some(0));
+    assert_eq!(next_index(1, 3, "one"), Some(1));
+    assert_eq!(next_index(0, 1, "all"), None);
+    assert_eq!(next_repeat("off"), "all");
+    assert_eq!(next_repeat("all"), "one");
+    assert_eq!(next_repeat("one"), "off");
+}
+
+#[test]
+fn counts_a_play_like_the_web_player() {
+    assert!(!counts_as_play(100.0, 25.0));
+    assert!(counts_as_play(60.0, 120.0));
+    assert!(!counts_as_play(59.0, 120.0));
+    assert!(counts_as_play(240.0, 1200.0));
+    assert_eq!(heard_step(None, 5.0), 0.0);
+    assert_eq!(heard_step(Some(5.0), 5.5), 0.5);
+    assert_eq!(heard_step(Some(5.0), 40.0), 0.0);
+    assert_eq!(heard_step(Some(5.0), 4.0), 0.0);
+}
+
+#[test]
+fn streams_through_the_relay_with_full_songs_first() {
+    let server = Url::parse("https://music.example/").unwrap();
+    let relay = Relay::start(server.clone(), "t".into()).unwrap();
+    let full = track("One", None);
+    let address = source_for(&relay, &full).unwrap();
+    assert_eq!(address.host_str(), Some("127.0.0.1"));
+    let parts: Vec<&str> = address.path().split('/').collect();
+    assert_eq!(parts.len(), 5);
+    assert_eq!((parts[1], parts[3], parts[4]), ("s", "full-song", "nd-One"));
+    assert_eq!(parts[2].len(), 32);
+    let preview = Track {
+        song_id: None,
+        track_id: "band-a b".into(),
+        ..full.clone()
+    };
+    assert!(source_for(&relay, &preview)
+        .unwrap()
+        .path()
+        .ends_with("/listen/band-a%20b"));
+    assert_eq!(
+        cover_for(&server, &full).as_deref(),
+        Some("https://music.example/api/navidrome/cover/al-1")
+    );
+}
+
+#[test]
+fn maps_media_controls_to_the_player() {
+    assert!(matches!(command_for("toggle", 0.0), Some(Command::Toggle)));
+    assert!(matches!(command_for("seek", 5.0), Some(Command::SeekBy(s)) if s == 5.0));
+    assert!(matches!(command_for("position", 30.0), Some(Command::SeekTo(s)) if s == 30.0));
+    assert!(matches!(
+        command_for("shuffle", 0.0),
+        Some(Command::Shuffle(None))
+    ));
+}
+
+#[test]
+fn fills_missing_album_and_cover_without_overwriting_existing_values() {
+    let mut tracks = named(&["a", "b", "a"]);
+    tracks[2].album = Some("Existing".into());
+    fill_track_info(&mut tracks, "a", Some("Resolved"), Some("/api/cover/a"));
+    assert_eq!(tracks[0].album.as_deref(), Some("Resolved"));
+    assert_eq!(tracks[0].cover.as_deref(), Some("/api/cover/a"));
+    assert_eq!(tracks[1].album, None);
+    assert_eq!(tracks[1].cover, None);
+    assert_eq!(tracks[2].album.as_deref(), Some("Existing"));
+    assert_eq!(tracks[2].cover.as_deref(), Some("/api/cover/a"));
+}
+
+fn named(ids: &[&str]) -> Vec<Track> {
+    ids.iter()
+        .map(|id| Track {
+            track_id: (*id).into(),
+            song_id: Some(format!("nd-{id}")),
+            title: (*id).into(),
+            artist: "Band".into(),
+            album: None,
+            cover: None,
+            gain: None,
+            duration: None,
+        })
+        .collect()
+}
+
+fn ids(tracks: &[Track]) -> Vec<&str> {
+    tracks.iter().map(|track| track.track_id.as_str()).collect()
+}
+
+#[test]
+fn shuffles_only_what_is_still_to_come_and_puts_it_back() {
+    let mut queue = Queue {
+        tracks: named(&["a", "b", "c", "d", "e", "f", "g", "h"]),
+        at: 1,
+        repeat: "off".into(),
+        crossfade: 0.0,
+        coming: None,
+        unshuffled: None,
+        sleep_after_song: false,
+    };
+    queue.set_shuffle(true);
+    assert_eq!(ids(&queue.tracks[..2]), ["a", "b"]);
+    let mut rest: Vec<&str> = ids(&queue.tracks[2..]);
+    assert_ne!(rest, ["c", "d", "e", "f", "g", "h"]);
+    rest.sort();
+    assert_eq!(rest, ["c", "d", "e", "f", "g", "h"]);
+    queue.at = 3;
+    let playing = queue.tracks[3].track_id.clone();
+    queue.set_shuffle(false);
+    assert!(queue.unshuffled.is_none());
+    assert_eq!(queue.tracks[3].track_id, playing);
+    let after = ids(&queue.tracks[4..]);
+    let mut sorted = after.clone();
+    sorted.sort();
+    assert_eq!(after, sorted);
+    assert_eq!(queue.tracks.len(), 8);
+}
+
+#[test]
+fn keeps_the_song_already_lined_up_next() {
+    let mut queue = Queue {
+        tracks: named(&["a", "b", "c", "d", "e"]),
+        at: 0,
+        repeat: "off".into(),
+        crossfade: 0.0,
+        coming: Some(1),
+        unshuffled: None,
+        sleep_after_song: false,
+    };
+    queue.set_shuffle(true);
+    assert_eq!(ids(&queue.tracks[..2]), ["a", "b"]);
+}
+
+#[test]
+fn puts_songs_back_in_order_with_new_ones_last() {
+    let original: Vec<(String, Option<String>)> = ["c", "d", "e"]
+        .into_iter()
+        .map(|id| (id.to_string(), Some(format!("nd-{id}"))))
+        .collect();
+    let upcoming = named(&["x", "e", "c"]);
+    assert_eq!(ids(&restore_order(&original, upcoming)), ["c", "e", "x"]);
+}
+
+#[test]
+fn adds_songs_where_the_page_asks() {
+    assert_eq!(insert_at(2, 5, true), 3);
+    assert_eq!(insert_at(2, 5, false), 5);
+    assert_eq!(insert_at(4, 5, true), 5);
+    assert_eq!(shifted(Some(3), 3), Some(4));
+    assert_eq!(shifted(Some(2), 3), Some(2));
+    assert_eq!(shifted(None, 0), None);
+}
+
+#[test]
+fn removes_and_reorders_upcoming_songs() {
+    let mut tracks = named(&["a", "b", "c", "d"]);
+    let mut unshuffled = Some(vec![
+        ("b".into(), Some("nd-b".into())),
+        ("c".into(), Some("nd-c".into())),
+        ("d".into(), Some("nd-d".into())),
+    ]);
+    assert_eq!(
+        remove_upcoming(&mut tracks, 0, 0, None, &mut unshuffled),
+        None
+    );
+    assert_eq!(
+        remove_upcoming(&mut tracks, 0, 4, None, &mut unshuffled),
+        None
+    );
+    assert_eq!(
+        remove_upcoming(&mut tracks, 0, 2, Some(3), &mut unshuffled),
+        Some((Some(2), false))
+    );
+    assert_eq!(ids(&tracks), ["a", "b", "d"]);
+    assert_eq!(
+        unshuffled,
+        Some(vec![
+            ("b".into(), Some("nd-b".into())),
+            ("d".into(), Some("nd-d".into())),
+        ])
+    );
+    assert_eq!(
+        remove_upcoming(&mut tracks, 0, 1, Some(1), &mut unshuffled),
+        Some((None, true))
+    );
+    assert_eq!(ids(&tracks), ["a", "d"]);
+
+    let mut list = named(&["a", "b", "c", "d"]);
+    assert_eq!(move_upcoming(&mut list, 0, 0, 1, None, "off"), None);
+    assert_eq!(move_upcoming(&mut list, 0, 2, 2, None, "off"), None);
+    assert_eq!(move_upcoming(&mut list, 0, 1, 4, None, "off"), None);
+    assert_eq!(
+        move_upcoming(&mut list, 0, 3, 2, Some(1), "off"),
+        Some((Some(1), false))
+    );
+    assert_eq!(ids(&list), ["a", "b", "d", "c"]);
+    assert_eq!(
+        move_upcoming(&mut list, 0, 2, 1, Some(1), "off"),
+        Some((None, true))
+    );
+    assert_eq!(ids(&list), ["a", "d", "b", "c"]);
+    assert_eq!(
+        move_upcoming(&mut list, 0, 1, 3, Some(1), "off"),
+        Some((None, true))
+    );
+    assert_eq!(ids(&list), ["a", "b", "c", "d"]);
+}
+
+#[test]
+fn crossfades_only_near_the_end_of_long_enough_songs() {
+    assert!(crossfade_due(6.0, 200.0, 195.0));
+    assert!(!crossfade_due(6.0, 200.0, 190.0));
+    assert!(!crossfade_due(0.0, 200.0, 199.0));
+    assert!(!crossfade_due(6.0, 15.0, 14.0));
+    assert!(crossfade_due(2.0, 6.0, 4.5));
+}
+
+#[test]
+fn switches_gaplessly_for_same_album_and_crossfades_across_albums() {
+    let same = vec![
+        track("One", Some("Record")),
+        track("Two", Some("Record")),
+        track("Three", Some("Other")),
+    ];
+    assert!(!should_crossfade(6.0, "off", &same, 0, 1, Some(200.0)));
+    assert!(should_crossfade(6.0, "off", &same, 1, 2, Some(200.0)));
+    assert!(!should_crossfade(0.0, "off", &same, 1, 2, Some(200.0)));
+    assert!(!should_crossfade(6.0, "one", &same, 1, 2, Some(200.0)));
+    assert!(!should_crossfade(6.0, "all", &same, 1, 1, Some(200.0)));
+    assert!(!should_crossfade(6.0, "off", &same, 1, 2, Some(15.0)));
+    assert!(!should_crossfade(6.0, "off", &same, 1, 2, None));
+}
+
+#[test]
+fn preloads_before_crossfade_and_uses_equal_power_curve() {
+    assert_eq!(preload_lead_seconds(0.0), 10.0);
+    assert_eq!(preload_lead_seconds(2.0), 10.0);
+    assert_eq!(preload_lead_seconds(6.0), 14.0);
+    assert_eq!(preload_lead_seconds(12.0), 20.0);
+    assert!(preload_due(6.0, 200.0, 187.0));
+    assert!(!preload_due(6.0, 200.0, 180.0));
+    assert!(!preload_due(6.0, 15.0, 10.0));
+    assert!(!preload_due(0.0, 200.0, 195.0));
+
+    assert!((crossfade_in_gain(0.0) - 0.0).abs() < 1e-12);
+    assert!((crossfade_in_gain(1.0) - 1.0).abs() < 1e-12);
+    assert!((crossfade_out_gain(0.0) - 1.0).abs() < 1e-12);
+    assert!((crossfade_out_gain(1.0) - 0.0).abs() < 1e-12);
+    for step in 0..=10 {
+        let t = step as f64 / 10.0;
+        let power = crossfade_in_gain(t).powi(2) + crossfade_out_gain(t).powi(2);
+        assert!(
+            (power - 1.0).abs() < 1e-12,
+            "equal-power sum drifted at t={t}: {power}"
+        );
+    }
+}
+
+#[test]
+fn shows_where_a_seek_is_going_until_it_gets_there() {
+    assert_eq!(
+        shown_position(Some((120.0, 0.1)), Some(30.0)),
+        (Some(120.0), true)
+    );
+    assert_eq!(
+        shown_position(Some((120.0, 0.3)), Some(120.4)),
+        (Some(120.4), false)
+    );
+    assert_eq!(
+        shown_position(Some((120.0, 5.0)), Some(30.0)),
+        (Some(30.0), false)
+    );
+    assert_eq!(
+        shown_position(Some((120.0, 0.2)), None),
+        (Some(120.0), true)
+    );
+    assert_eq!(
+        shown_position(Some((120.0, 9.0)), None),
+        (Some(120.0), true)
+    );
+    assert_eq!(
+        shown_position(Some((120.0, 9.0)), Some(0.0)),
+        (Some(120.0), true)
+    );
+    assert_eq!(
+        shown_position(Some((0.4, 0.2)), Some(0.0)),
+        (Some(0.0), false)
+    );
+    assert_eq!(shown_position(None, Some(42.0)), (Some(42.0), false));
+}
+
+#[test]
+fn shows_each_reading_when_it_is_heard() {
+    let ms = gst::ClockTime::from_mseconds;
+    let mut ahead = VecDeque::from([
+        (ms(90_000), vec![9.0]),
+        (ms(100), vec![1.0]),
+        (ms(145), vec![2.0]),
+        (ms(300), vec![3.0]),
+    ]);
+    assert_eq!(due_spectrum(&mut ahead, ms(50)), None);
+    assert_eq!(ahead.len(), 3, "a reading from before a seek has to go");
+    assert_eq!(due_spectrum(&mut ahead, ms(150)), Some(vec![2.0]));
+    assert_eq!(due_spectrum(&mut ahead, ms(200)), None);
+    assert_eq!(due_spectrum(&mut ahead, ms(300)), Some(vec![3.0]));
+}
+
+#[test]
+fn reads_and_normalizes_spectrum_messages_from_gstreamer() {
+    let _ = gst::init();
+    let silent = vec![-70.0f32; 128];
+    let shape = |mags: &[f32], previous: Option<&[f32]>| {
+        normalize_spectrum_db(mags, previous, 8, Bounce::Lively)
+    };
+    assert_eq!(shape(&silent, None), [SPECTRUM_REST; 8]);
+    for bars in SPECTRUM_BAR_CHOICES {
+        assert_eq!(
+            normalize_spectrum_db(&silent, None, bars, Bounce::Normal).len(),
+            bars
+        );
+    }
+
+    let mut bass_hit = vec![-70.0f32; 128];
+    bass_hit[0] = -6.0;
+    let bars = shape(&bass_hit, None);
+    assert!(bars[0] > 0.85, "bass bar was {}", bars[0]);
+    assert_eq!(bars[7], 0.15);
+    let mut loud = silent.clone();
+    loud[0] = -15.0;
+    for bounce in [
+        Bounce::Gentle,
+        Bounce::Normal,
+        Bounce::Lively,
+        Bounce::Extreme,
+    ] {
+        let level = normalize_spectrum_db(&loud, None, 8, bounce)[0];
+        assert!(level < 0.97, "loud bass filled the {bounce:?} bar: {level}");
+    }
+    let decayed = shape(&silent, Some(&bars));
+    assert!(decayed[0] < bars[0] && decayed[0] > 0.15);
+
+    let mut dense = vec![-44.0f32; 512];
+    let edges_512 = band_edges(8, 512);
+    assert_eq!(edges_512[0], 1);
+    for slot in &mut dense[edges_512[2]..edges_512[3]] {
+        *slot = -18.0;
+    }
+    for slot in &mut dense[edges_512[3]..edges_512[4]] {
+        *slot = -36.0;
+    }
+    for slot in &mut dense[edges_512[4]..edges_512[5]] {
+        *slot = -18.0;
+    }
+    let gentle_mix = normalize_spectrum_db(&dense, None, 8, Bounce::Gentle);
+    let extreme_mix = normalize_spectrum_db(&dense, None, 8, Bounce::Extreme);
+    assert!(extreme_mix[2] - extreme_mix[3] > gentle_mix[2] - gentle_mix[3]);
+
+    let mut hit = vec![-70.0f32; 512];
+    for slot in &mut hit[edges_512[4]..edges_512[5]] {
+        *slot = -26.0;
+    }
+    let rest_prev = [SPECTRUM_REST; 8];
+    let steady = normalize_spectrum_db(&hit, None, 8, Bounce::Extreme)[4];
+    let punched = normalize_spectrum_db(&hit, Some(&rest_prev), 8, Bounce::Extreme)[4];
+    assert!(steady > SPECTRUM_REST && steady < 1.0);
+    assert!(punched > steady);
+
+    let Ok(pipeline) = gst::parse::launch(
+        "audiotestsrc num-buffers=5 wave=sine freq=440 ! spectrum bands=512 threshold=-70 interval=10000000 post-messages=true ! fakesink",
+    ) else {
+        return;
+    };
+    let _ = pipeline.set_state(gst::State::Playing);
+    let mut received = None;
+    if let Some(bus) = pipeline.bus() {
+        for _ in 0..30 {
+            let Some(msg) = bus.timed_pop(gst::ClockTime::from_mseconds(50)) else {
+                break;
+            };
+            if let gst::MessageView::Element(element) = msg.view() {
+                if let Some((_, mags)) = element.structure().and_then(read_spectrum) {
+                    received = Some(mags);
+                    break;
+                }
+            }
+        }
+    }
+    let _ = pipeline.set_state(gst::State::Null);
+    let mags = received.expect("GStreamer spectrum element should emit magnitude list");
+    assert_eq!(mags.len(), 512);
+    let normalized = shape(&mags, None);
+    assert!(
+        normalized.iter().any(|&v| v > 0.4),
+        "440Hz sine wave should raise a spectrum bar: {normalized:?}"
+    );
+}
+
+#[test]
+fn describes_sleep_snapshots_and_saved_queues() {
+    let now = Instant::now();
+    assert_eq!(sleep_snapshot(None, now), None);
+    assert_eq!(
+        sleep_snapshot(Some(Sleep::AfterSong), now),
+        Some(SleepSnapshot::AfterSong)
+    );
+    let later = sleep_snapshot(Some(Sleep::At(now + Duration::from_secs(90))), now);
+    assert!(matches!(later, Some(SleepSnapshot::Remaining(secs)) if (secs - 90.0).abs() < 0.01));
+    assert!(matches!(
+        sleep_snapshot(Some(Sleep::At(now - Duration::from_secs(5))), now),
+        Some(SleepSnapshot::Remaining(secs)) if secs == 0.0
+    ));
+
+    let saved = SavedQueue {
+        server: "https://music.example.com/".into(),
+        tracks: vec![track("One", Some("Album"))],
+        position: 0,
+        time: 42.5,
+        repeat: "all".into(),
+        shuffle: true,
+        unshuffled: Some(vec![("band-one".into(), Some("nd-One".into()))]),
+    };
+    let encoded = serde_json::to_string(&saved).unwrap();
+    let decoded: SavedQueue = serde_json::from_str(&encoded).unwrap();
+    assert_eq!(decoded, saved);
+}
+
+#[test]
+fn clamps_and_saves_equalizer_bands() {
+    let eq = Equalizer::new(true, &[-20.0, 1.24, f64::NAN, -0.1, 15.0, 3.5]);
+    assert_eq!(
+        eq.bands,
+        [-12.0, 1.0, 0.0, 0.0, 12.0, 3.5, 0.0, 0.0, 0.0, 0.0]
+    );
+    assert_eq!(eq.effective_gains(), eq.bands);
+    let disabled = Equalizer { on: false, ..eq };
+    assert_eq!(disabled.effective_gains(), [0.0; EQ_BAND_COUNT]);
+    let roundtrip = Equalizer::from_saved(eq.to_saved());
+    assert_eq!(roundtrip, eq);
+}
+
+#[test]
+fn shapes_audio_through_10band_equalizer_and_spectrum_bin() {
+    let _ = gst::init();
+    let make_peak = |eq: Equalizer| -> Option<f32> {
+        let (Some(filter), _, _) = make_audio_filter(true, eq) else {
+            return None;
+        };
+        let pipeline = gst::Pipeline::default();
+        let src = gst::ElementFactory::make("audiotestsrc")
+            .property("num-buffers", 15i32)
+            .property_from_str("wave", "sine")
+            .property("freq", 440.0f64)
+            .build()
+            .ok()?;
+        let sink = gst::ElementFactory::make("fakesink").build().ok()?;
+        pipeline.add_many([&src, &filter, &sink]).ok()?;
+        gst::Element::link_many([&src, &filter, &sink]).ok()?;
+        let _ = pipeline.set_state(gst::State::Playing);
+        let mut last_peak = None;
+        if let Some(bus) = pipeline.bus() {
+            for _ in 0..40 {
+                let Some(msg) = bus.timed_pop(gst::ClockTime::from_mseconds(50)) else {
+                    break;
+                };
+                if let gst::MessageView::Element(element) = msg.view() {
+                    if let Some((_, mags)) = element.structure().and_then(read_spectrum) {
+                        last_peak = Some(mags.iter().copied().fold(f32::NEG_INFINITY, f32::max));
+                    }
+                } else if matches!(msg.view(), gst::MessageView::Eos(_)) {
+                    break;
+                }
+            }
+        }
+        let _ = pipeline.set_state(gst::State::Null);
+        last_peak
+    };
+
+    let mut boost = [0.0; EQ_BAND_COUNT];
+    boost[4] = 12.0;
+    let mut cut = [0.0; EQ_BAND_COUNT];
+    cut[4] = -12.0;
+
+    let Some(boosted_peak) = make_peak(Equalizer::new(true, &boost)) else {
+        return;
+    };
+    let cut_peak = make_peak(Equalizer::new(true, &cut))
+        .expect("equalizer + spectrum bin should emit spectrum under cut");
+    assert!(
+        boosted_peak > cut_peak + 10.0,
+        "expected +12 dB at 474 Hz ({boosted_peak} dB) to be >10 dB hotter than -12 dB ({cut_peak} dB)"
+    );
+}
+
+#[test]
+fn reports_loading_only_when_playing_and_not_ready() {
+    assert!(!playback_loading(
+        false,
+        false,
+        gst::State::Paused,
+        true,
+        true
+    ));
+    assert!(!playback_loading(true, true, gst::State::Null, true, true));
+    assert!(playback_loading(
+        true,
+        false,
+        gst::State::Paused,
+        false,
+        false
+    ));
+    assert!(playback_loading(
+        true,
+        false,
+        gst::State::Ready,
+        false,
+        false
+    ));
+    assert!(playback_loading(
+        true,
+        false,
+        gst::State::Playing,
+        true,
+        false
+    ));
+    assert!(playback_loading(
+        true,
+        false,
+        gst::State::Playing,
+        false,
+        true
+    ));
+    assert!(!playback_loading(
+        true,
+        false,
+        gst::State::Playing,
+        false,
+        false
+    ));
+}

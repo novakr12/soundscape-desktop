@@ -1,3 +1,4 @@
+use soundscape_protocol::Locked;
 use std::any::{Any, TypeId};
 use std::collections::HashMap;
 use std::fmt;
@@ -144,13 +145,13 @@ pub trait Manager {
     }
 
     fn try_state<T: Send + Sync + 'static>(&self) -> Option<State<'static, T>> {
-        let states = self.app_handle().inner.states.lock().expect("states lock");
+        let states = self.app_handle().inner.states.locked();
         let found: &'static (dyn Any + Send + Sync) = *states.get(&TypeId::of::<T>())?;
         found.downcast_ref::<T>().map(State)
     }
 
     fn manage<T: Send + Sync + 'static>(&self, value: T) -> bool {
-        let mut states = self.app_handle().inner.states.lock().expect("states lock");
+        let mut states = self.app_handle().inner.states.locked();
         if states.contains_key(&TypeId::of::<T>()) {
             return false;
         }

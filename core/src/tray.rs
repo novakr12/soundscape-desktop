@@ -8,6 +8,8 @@ use crate::{scrobbler, AppState};
 use ksni::menu::{CheckmarkItem, MenuItem, StandardItem, SubMenu};
 #[cfg(target_os = "linux")]
 use ksni::{Handle, Icon, ToolTip, TrayMethods};
+#[cfg(target_os = "windows")]
+use soundscape_protocol::Locked;
 #[cfg(any(target_os = "linux", target_os = "windows"))]
 use std::sync::OnceLock;
 
@@ -211,6 +213,10 @@ fn picture(bytes: &[u8], accent: Option<u32>) -> Option<Picture> {
 
 pub fn window_picture(accent: Option<u32>) -> Option<Picture> {
     picture(LARGE_ICON, accent)
+}
+
+pub fn small_picture(accent: Option<u32>) -> Option<Picture> {
+    picture(SMALL_ICON, accent)
 }
 
 #[cfg(target_os = "linux")]
@@ -623,7 +629,7 @@ mod windows_tray {
 
     fn apply_updates(tray: &tray_icon::TrayIcon, shared: &Mutex<TrayState>) {
         let (view, accent) = {
-            let mut state = shared.lock().expect("tray lock");
+            let mut state = shared.locked();
             let view = state.view_dirty.then(|| {
                 state.view_dirty = false;
                 state.view.clone()
@@ -685,7 +691,7 @@ mod windows_tray {
             .name("soundscape-tray".into())
             .spawn(move || {
                 let (first_view, first_accent) = {
-                    let state = shared.lock().expect("tray lock");
+                    let state = shared.locked();
                     (state.view.clone(), state.accent)
                 };
                 let mut builder = TrayIconBuilder::new()
@@ -727,7 +733,7 @@ mod windows_tray {
         };
         let fresh = view(app);
         {
-            let mut state = shared.lock().expect("tray lock");
+            let mut state = shared.locked();
             if state.view == fresh {
                 return;
             }
@@ -746,7 +752,7 @@ mod windows_tray {
             return;
         };
         {
-            let mut state = shared.lock().expect("tray lock");
+            let mut state = shared.locked();
             state.accent = accent;
             state.icon_dirty = true;
         }

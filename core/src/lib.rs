@@ -41,6 +41,7 @@ pub mod yearscape;
 
 use config::Config;
 use host::{async_runtime, AppHandle, Host, Manager};
+use soundscape_protocol::Locked;
 use std::path::PathBuf;
 use url::Url;
 
@@ -181,7 +182,7 @@ pub fn connect_app(app: &AppHandle) {
 pub fn sign_out(app: &AppHandle) {
     let state = app.state::<AppState>();
     let previous = state.config();
-    state.native.lock().expect("native lock").take();
+    state.native.locked().take();
     native_link::clear_saved(app);
     state.update(|config| {
         config.token = None;
@@ -202,11 +203,7 @@ pub fn sign_out(app: &AppHandle) {
 
 pub fn shutdown(app: &AppHandle) {
     native_link::save_now(app);
-    app.state::<AppState>()
-        .native
-        .lock()
-        .expect("native lock")
-        .take();
+    app.state::<AppState>().native.locked().take();
     media::shutdown();
     tray::shutdown();
 }

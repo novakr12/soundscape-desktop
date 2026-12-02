@@ -1,24 +1,30 @@
-use super::*;
+use crate::api::{self, LyricsState};
+use crate::app::{App, Message, Screen};
+use crate::desktop::ExternalScrobbleStatus;
+use iced::Task;
+use soundscape_core::host::async_runtime;
+use soundscape_core::{keyring, native_link, server};
+use url::Url;
 
 impl App {
     pub(super) fn on_connect_submitted(&mut self) -> Task<Message> {
-        if self.connecting {
+        if self.setup.connecting {
             return Task::none();
         }
-        let server = match server::normalize_address(&self.setup_server) {
+        let server = match server::normalize_address(&self.setup.server) {
             Ok(url) => url,
             Err(err) => {
-                self.setup_error = Some(err);
+                self.setup.error = Some(err);
                 return Task::none();
             }
         };
-        let token = self.setup_token.trim().to_string();
+        let token = self.setup.token.trim().to_string();
         if token.is_empty() {
-            self.setup_error = Some("Enter an API token from Connect in Soundscape.".into());
+            self.setup.error = Some("Enter an API token from Connect in Soundscape.".into());
             return Task::none();
         }
-        self.connecting = true;
-        self.setup_error = None;
+        self.setup.connecting = true;
+        self.setup.error = None;
         Task::perform(
             async move {
                 let user = api::validate_connection(&server, &token).await?;
@@ -32,7 +38,7 @@ impl App {
         &mut self,
         result: Result<(Url, String, String), String>,
     ) -> Task<Message> {
-        self.connecting = false;
+        self.setup.connecting = false;
         match result {
             Ok((server_url, token, user)) => {
                 self.config.server = Some(server_url.as_str().trim_end_matches('/').into());
@@ -47,15 +53,15 @@ impl App {
                 keyring::save(&self.config, &self.dir, self.in_keyring);
                 self.server = Some(server_url);
                 self.token = Some(token);
-                self.setup_token.clear();
-                self.setup_error = None;
+                self.setup.token.clear();
+                self.setup.error = None;
                 self.signed_out = false;
-                self.page_error = None;
-                self.finder_error = None;
+                self.nav.page_error = None;
+                self.finder.error = None;
                 self.status_error = None;
-                self.nav_back.clear();
-                self.nav_forward.clear();
-                self.screen = Screen::Library("albums:added".into());
+                self.nav.back.clear();
+                self.nav.forward.clear();
+                self.nav.screen = Screen::Library("albums:added".into());
                 return Task::batch([
                     self.update(Message::LoadNode("albums:added".into())),
                     self.fetch_sidebar_playlists(),
@@ -64,31 +70,31 @@ impl App {
                 ]);
             }
             Err(err) => {
-                self.setup_error = Some(err);
+                self.setup.error = Some(err);
             }
         }
         Task::none()
     }
 
     pub(super) fn on_sign_in_again(&mut self) -> Task<Message> {
-        if self.setup_server.trim().is_empty() {
+        if self.setup.server.trim().is_empty() {
             if let Some(server_url) = &self.server {
-                self.setup_server = server_url.as_str().trim_end_matches('/').to_string();
+                self.setup.server = server_url.as_str().trim_end_matches('/').to_string();
             } else if let Some(saved) = &self.config.server {
-                self.setup_server = saved.clone();
+                self.setup.server = saved.clone();
             }
         }
         self.token = None;
         self.player = None;
         self.snapshot = None;
-        self.page = None;
-        self.page_loading = false;
-        self.page_error = None;
+        self.nav.page = None;
+        self.nav.page_loading = false;
+        self.nav.page_error = None;
         self.cover_queue.clear();
         self.reset_finder();
         self.status_error = None;
         self.signed_out = false;
-        self.setup_error = Some(
+        self.setup.error = Some(
             "Your saved API token was rejected. Paste a fresh token from your server's Connect page."
                 .into(),
         );
@@ -96,30 +102,30 @@ impl App {
     }
 
     pub(super) fn on_open_connect_page(&mut self) -> Task<Message> {
-        match server::normalize_address(&self.setup_server)
+        match server::normalize_address(&self.setup.server)
             .ok()
             .and_then(|url| api::connect_page_url(&url))
         {
             Some(url) => {
                 if let Err(err) = soundscape_core::host::open_url(url.as_str()) {
-                    self.setup_error = Some(format!("Couldn't open browser: {err}"));
+                    self.setup.error = Some(format!("Couldn't open browser: {err}"));
                 }
             }
             None => {
-                self.setup_error = Some("Enter a valid Soundscape server address first.".into());
+                self.setup.error = Some("Enter a valid Soundscape server address first.".into());
             }
         }
         Task::none()
     }
 
     pub(super) fn on_disconnect(&mut self) -> Task<Message> {
-        if self.setup_server.trim().is_empty()
+        if self.setup.server.trim().is_empty()
             && let Some(saved) = &self.config.server
         {
-            self.setup_server = saved.clone();
+            self.setup.server = saved.clone();
         }
         if let (Some(server_url), Some(tok)) = (self.server.clone(), self.token.clone()) {
-            let id = self.device_id.clone();
+            let id = self.devices.id.clone();
             async_runtime::spawn(async move {
                 api::leave_device(&server_url, &tok, &id).await;
             });
@@ -127,37 +133,37 @@ impl App {
         self.player = None;
         self.snapshot = None;
         self.queue_tracks.clear();
-        self.last_lyric_frame = None;
-        self.page = None;
-        self.sidebar_playlists.clear();
-        self.nav_back.clear();
-        self.nav_forward.clear();
-        self.page_loading = false;
-        self.page_error = None;
+        self.lyrics.last_frame = None;
+        self.nav.page = None;
+        self.nav.sidebar_playlists.clear();
+        self.nav.back.clear();
+        self.nav.forward.clear();
+        self.nav.page_loading = false;
+        self.nav.page_error = None;
         self.cover_queue.clear();
         self.reset_finder();
         self.status_error = None;
-        self.setup_error = None;
+        self.setup.error = None;
         self.signed_out = false;
-        self.lyrics_track_id = None;
-        self.lyrics = LyricsState::Idle;
-        self.last_lyric_idx = None;
-        self.lyrics_scroll_current = 0.0;
-        self.lyrics_scroll_target = 0.0;
-        self.devices.clear();
-        self.devices_error = None;
-        self.today = None;
-        self.friends.clear();
+        self.lyrics.track_id = None;
+        self.lyrics.state = LyricsState::Idle;
+        self.lyrics.last_idx = None;
+        self.lyrics.scroll_current = 0.0;
+        self.lyrics.scroll_target = 0.0;
+        self.devices.list.clear();
+        self.devices.error = None;
+        self.social.today = None;
+        self.social.friends.clear();
         self.scrobble_status = ExternalScrobbleStatus::default();
         self.autostart_error = None;
         self.desktop
             .set_scrobbler(self.config.scrobbling, self.config.players.clone());
-        self.hidden_to_tray = false;
-        self.fullscreen = false;
-        self.theater_show_lyrics = true;
-        self.artist_detail = None;
-        self.album_detail = None;
-        self.song_detail = None;
+        self.window.hidden_to_tray = false;
+        self.window.fullscreen = false;
+        self.lyrics.theater_shown = true;
+        self.nav.artist_detail = None;
+        self.nav.album_detail = None;
+        self.nav.song_detail = None;
         self.cover_queue.clear();
         self.covers.pin(None);
         self.server = None;

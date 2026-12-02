@@ -1,5 +1,15 @@
-use super::*;
-use iced::widget::column;
+use crate::api::{self, ApiError, LibraryItem, LibraryPage};
+use crate::app::format::{format_time, format_total_duration, grid_columns};
+use crate::app::{App, Message, SHUFFLE_NODE};
+use crate::covers;
+use crate::icons::{self, Icon};
+use crate::one_line::one_line;
+use crate::smooth_scroll::smooth_scroll;
+use crate::theme;
+use iced::widget::{Column, Row, button, column, container, image, row, scrollable, space, text};
+use iced::{Alignment, Element, Fill, Task};
+use soundscape_core::native::Track;
+use std::sync::Arc;
 
 impl App {
     pub(super) fn on_library_loaded(
@@ -7,16 +17,16 @@ impl App {
         node: String,
         result: Result<LibraryPage, ApiError>,
     ) -> Task<Message> {
-        if self.current_node != node {
+        if self.nav.current_node != node {
             return Task::none();
         }
-        self.page_loading = false;
-        let play_shuffle = std::mem::take(&mut self.play_shuffle_when_loaded);
+        self.nav.page_loading = false;
+        let play_shuffle = std::mem::take(&mut self.nav.play_shuffle_when_loaded);
         match result {
             Ok(mut page) => {
                 self.signed_out = false;
                 if node == "playlists" {
-                    self.sidebar_playlists = playlist_entries(&page);
+                    self.nav.sidebar_playlists = playlist_entries(&page);
                 }
                 if node.starts_with("album:") {
                     api::sort_album_items(&mut page.items);
@@ -26,7 +36,7 @@ impl App {
                 } else {
                     Arc::from([])
                 };
-                self.page = Some(page);
+                self.nav.page = Some(page);
                 if !tracks.is_empty() {
                     return Task::batch([
                         self.update(Message::PlayTracks(tracks, 0)),
@@ -39,7 +49,7 @@ impl App {
                 if err.is_signed_out() {
                     self.signed_out = true;
                 }
-                self.page_error = Some(err.message().to_string());
+                self.nav.page_error = Some(err.message().to_string());
             }
         }
         Task::none()
@@ -52,7 +62,7 @@ impl App {
         match result {
             Ok(page) => {
                 self.signed_out = false;
-                self.sidebar_playlists = playlist_entries(&page);
+                self.nav.sidebar_playlists = playlist_entries(&page);
             }
             Err(err) => {
                 if err.is_signed_out() {
@@ -83,21 +93,22 @@ impl App {
     pub(super) fn view_library(&self) -> Element<'_, Message> {
         let theme = self.theme();
         let muted = theme::muted_color(&theme);
-        let is_detail =
-            self.current_node.starts_with("album:") || self.current_node.starts_with("playlist:");
+        let is_detail = self.nav.current_node.starts_with("album:")
+            || self.nav.current_node.starts_with("playlist:");
         let is_album_grid = matches!(
-            self.current_node.as_str(),
+            self.nav.current_node.as_str(),
             "albums:added" | "albums:played" | "albums:album"
         );
 
         let title = self
+            .nav
             .page
             .as_ref()
             .map_or("Library", |page| page.title.as_str());
 
         let mut header = Row::new().spacing(10).align_y(Alignment::Center);
         if is_detail {
-            let back_node = if self.current_node.starts_with("playlist:") {
+            let back_node = if self.nav.current_node.starts_with("playlist:") {
                 "playlists"
             } else {
                 "albums:added"
@@ -110,8 +121,8 @@ impl App {
         }
         header = header.push(text(title).size(22).width(Fill));
         if is_album_grid
-            && !self.page_loading
-            && let Some(page) = &self.page
+            && !self.nav.page_loading
+            && let Some(page) = &self.nav.page
             && !page.items.is_empty()
         {
             let count = page.items.len();
@@ -126,9 +137,9 @@ impl App {
         }
 
         let mut body = Column::new().spacing(10);
-        if self.page_loading {
+        if self.nav.page_loading {
             body = body.push(text("Loading library...").size(14).color(muted));
-        } else if let Some(error) = &self.page_error {
+        } else if let Some(error) = &self.nav.page_error {
             body = body.push(text(error).size(14).color(theme.palette().danger));
             if self.signed_out {
                 body = body.push(
@@ -141,10 +152,10 @@ impl App {
                     button(text("Retry").size(13))
                         .style(theme::ghost_button)
                         .padding([8, 14])
-                        .on_press(Message::LoadNode(self.current_node.clone())),
+                        .on_press(Message::LoadNode(self.nav.current_node.clone())),
                 );
             }
-        } else if let Some(page) = &self.page {
+        } else if let Some(page) = &self.nav.page {
             if !page.connected {
                 body = body.push(
                     text("Connect Navidrome in Soundscape web settings to browse your library.")
@@ -241,7 +252,7 @@ impl App {
                         .iter()
                         .all(|item| matches!(item, LibraryItem::Folder { .. }))
                 {
-                    let cols = grid_columns(self.window_width);
+                    let cols = grid_columns(self.window.width);
                     for chunk in page.items.chunks(cols) {
                         let mut grid_row = Row::new().spacing(12);
                         for item in chunk {
@@ -360,12 +371,12 @@ impl App {
             ("Shuffle", SHUFFLE_NODE),
         ];
 
-        if self.window_width >= 820.0 {
+        if self.window.width >= 820.0 {
             let mut sub_nav = Column::new().spacing(3);
             sub_nav =
                 sub_nav.push(container(text("LIBRARY").size(11).color(muted)).padding([2, 8]));
             for (label, node) in sources {
-                let active = self.current_node == node;
+                let active = self.nav.current_node == node;
                 sub_nav = sub_nav.push(
                     button(text(label).size(13))
                         .width(Fill)
@@ -374,12 +385,12 @@ impl App {
                         .on_press(Message::LoadNode(node.into())),
                 );
             }
-            if !self.sidebar_playlists.is_empty() {
+            if !self.nav.sidebar_playlists.is_empty() {
                 sub_nav = sub_nav.push(space().height(10));
                 sub_nav = sub_nav
                     .push(container(text("PLAYLISTS").size(11).color(muted)).padding([2, 8]));
-                for (node, name) in self.sidebar_playlists.iter().take(24) {
-                    let active = self.current_node == *node;
+                for (node, name) in self.nav.sidebar_playlists.iter().take(24) {
+                    let active = self.nav.current_node == *node;
                     sub_nav = sub_nav.push(
                         button(one_line(name.clone()).size(13))
                             .width(Fill)
@@ -401,7 +412,7 @@ impl App {
         } else {
             let mut source_pills = Row::new().spacing(6).align_y(Alignment::Center);
             for (label, node) in sources {
-                let active = self.current_node == node;
+                let active = self.nav.current_node == node;
                 source_pills = source_pills.push(
                     button(text(label).size(12))
                         .padding([5, 10])

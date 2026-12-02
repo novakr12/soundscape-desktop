@@ -1,4 +1,15 @@
-use super::*;
+use crate::api::{self, LibraryItem};
+use crate::app::chrome::brand_logo;
+use crate::app::format::{now_seed, pop_back, pop_forward, push_history};
+use crate::app::{App, Message, SHUFFLE_NODE, Screen, SleepChoice};
+use crate::theme::DEFAULT_ACCENT;
+use iced::widget::operation;
+use iced::{Task, window};
+use soundscape_core::keyring;
+use soundscape_core::native::{
+    self, Command, EQ_BAND_COUNT, Equalizer, SleepRequest, Track, Visualizer,
+};
+use std::sync::Arc;
 
 impl App {
     pub fn update(&mut self, message: Message) -> Task<Message> {
@@ -7,17 +18,17 @@ impl App {
             Message::Tick => self.on_tick(),
             Message::KeyEvent(event) => self.on_key(event),
             Message::ScaleFactorChanged(scale) => {
-                if (scale - self.scale_factor).abs() > f32::EPSILON {
-                    self.scale_factor = scale;
+                if (scale - self.window.scale_factor).abs() > f32::EPSILON {
+                    self.window.scale_factor = scale;
                     self.brand_logo = brand_logo(self.config.icon_accent, scale);
                 }
                 Task::none()
             }
             Message::WindowResized(width, height) => {
-                self.window_width = width;
-                self.window_height = height;
-                if !self.fullscreen && !self.hidden_to_tray {
-                    self.window_size_dirty = true;
+                self.window.width = width;
+                self.window.height = height;
+                if !self.window.fullscreen && !self.window.hidden_to_tray {
+                    self.window.size_dirty = true;
                 }
                 Task::none()
             }
@@ -25,8 +36,8 @@ impl App {
                 self.persist_queue();
                 self.flush_window_size();
                 if self.config.keep_running {
-                    self.hidden_to_tray = true;
-                    self.window = None;
+                    self.window.hidden_to_tray = true;
+                    self.window.id = None;
                     window::close(id)
                 } else {
                     self.quit_app()
@@ -34,30 +45,34 @@ impl App {
             }
             Message::SwitchScreen(screen) => self.navigate_to(screen, true),
             Message::NavBack => {
-                if let Some(target) =
-                    pop_back(&mut self.nav_back, &mut self.nav_forward, &mut self.screen)
-                {
+                if let Some(target) = pop_back(
+                    &mut self.nav.back,
+                    &mut self.nav.forward,
+                    &mut self.nav.screen,
+                ) {
                     return self.open_screen(target);
                 }
                 Task::none()
             }
             Message::NavForward => {
-                if let Some(target) =
-                    pop_forward(&mut self.nav_back, &mut self.nav_forward, &mut self.screen)
-                {
+                if let Some(target) = pop_forward(
+                    &mut self.nav.back,
+                    &mut self.nav.forward,
+                    &mut self.nav.screen,
+                ) {
                     return self.open_screen(target);
                 }
                 Task::none()
             }
             Message::NavHome => self.navigate_to(Screen::Library("albums:added".into()), true),
             Message::SetupServerChanged(value) => {
-                self.setup_server = value;
-                self.setup_error = None;
+                self.setup.server = value;
+                self.setup.error = None;
                 Task::none()
             }
             Message::SetupTokenChanged(value) => {
-                self.setup_token = value;
-                self.setup_error = None;
+                self.setup.token = value;
+                self.setup.error = None;
                 Task::none()
             }
             Message::ConnectSubmitted => self.on_connect_submitted(),
@@ -65,8 +80,8 @@ impl App {
             Message::SignInAgain => self.on_sign_in_again(),
             Message::OpenConnectPage => self.on_open_connect_page(),
             Message::OpenFinder => {
-                self.finder_open = true;
-                self.finder_active = 0;
+                self.finder.open = true;
+                self.finder.active = 0;
                 operation::focus(Self::finder_input_id())
             }
             Message::CloseFinder => {
@@ -74,7 +89,7 @@ impl App {
                 Task::none()
             }
             Message::ToggleFinder => {
-                if self.finder_open {
+                if self.finder.open {
                     self.reset_finder();
                     Task::none()
                 } else {
@@ -88,9 +103,9 @@ impl App {
             Message::OpenArtist { name, cover } => {
                 let target = Screen::Artist { name: name.clone() };
                 push_history(
-                    &mut self.nav_back,
-                    &mut self.nav_forward,
-                    &mut self.screen,
+                    &mut self.nav.back,
+                    &mut self.nav.forward,
+                    &mut self.nav.screen,
                     target,
                 );
                 self.reset_finder();
@@ -107,9 +122,9 @@ impl App {
                     title: title.clone(),
                 };
                 push_history(
-                    &mut self.nav_back,
-                    &mut self.nav_forward,
-                    &mut self.screen,
+                    &mut self.nav.back,
+                    &mut self.nav.forward,
+                    &mut self.nav.screen,
                     target,
                 );
                 self.reset_finder();
@@ -124,7 +139,7 @@ impl App {
             }
             Message::LoadNode(node) => {
                 self.reset_finder();
-                self.play_shuffle_when_loaded = node == SHUFFLE_NODE;
+                self.nav.play_shuffle_when_loaded = node == SHUFFLE_NODE;
                 self.navigate_to(Screen::Library(node), true)
             }
             Message::LibraryLoaded(node, result) => self.on_library_loaded(node, result),
@@ -216,41 +231,41 @@ impl App {
                 Task::none()
             }
             Message::VolumeChanged(volume) => {
-                self.volume = volume.clamp(0.0, 1.0);
-                self.muted = false;
-                self.send_command(Command::Volume(self.volume));
-                self.config.volume = Some((self.volume * 100.0).round() as u8);
+                self.playback.volume = volume.clamp(0.0, 1.0);
+                self.playback.muted = false;
+                self.send_command(Command::Volume(self.playback.volume));
+                self.config.volume = Some((self.playback.volume * 100.0).round() as u8);
                 keyring::save(&self.config, &self.dir, self.in_keyring);
                 Task::none()
             }
             Message::ToggleMute => {
-                self.muted = !self.muted;
+                self.playback.muted = !self.playback.muted;
                 self.push_settings();
                 Task::none()
             }
             Message::WaveformLoaded(track_id, peaks) => {
-                if self.waveform_track_id.as_deref() == Some(track_id.as_str()) {
-                    self.waveform_peaks = peaks;
+                if self.extras.waveform_track_id.as_deref() == Some(track_id.as_str()) {
+                    self.extras.waveform_peaks = peaks;
                 }
                 Task::none()
             }
             Message::LyricsLoaded(track_id, lyrics_state) => {
-                if self.lyrics_track_id.as_deref() == Some(track_id.as_str()) {
-                    self.lyrics = lyrics_state;
+                if self.lyrics.track_id.as_deref() == Some(track_id.as_str()) {
+                    self.lyrics.state = lyrics_state;
                 }
                 Task::none()
             }
             Message::LovedLoaded(track_id, loved) => {
-                if self.loved_track_id.as_deref() == Some(track_id.as_str()) {
-                    self.loved = loved.unwrap_or(false);
+                if self.extras.loved_track_id.as_deref() == Some(track_id.as_str()) {
+                    self.extras.loved = loved.unwrap_or(false);
                 }
                 Task::none()
             }
             Message::ToggleLove => self.on_toggle_love(),
             Message::LoveSaved(track_id, result) => self.on_love_saved(track_id, result),
             Message::ToggleFullscreen => {
-                self.fullscreen = !self.fullscreen;
-                let mode = if self.fullscreen {
+                self.window.fullscreen = !self.window.fullscreen;
+                let mode = if self.window.fullscreen {
                     window::Mode::Fullscreen
                 } else {
                     window::Mode::Windowed
@@ -260,13 +275,13 @@ impl App {
                 })
             }
             Message::ToggleTheaterLyrics => {
-                self.theater_show_lyrics = !self.theater_show_lyrics;
-                self.last_lyric_idx = None;
+                self.lyrics.theater_shown = !self.lyrics.theater_shown;
+                self.lyrics.last_idx = None;
                 Task::none()
             }
             Message::ToggleLyricsPanel => {
-                self.lyrics_panel_open = !self.lyrics_panel_open;
-                self.last_lyric_idx = None;
+                self.lyrics.panel_open = !self.lyrics.panel_open;
+                self.lyrics.last_idx = None;
                 Task::none()
             }
             Message::RefreshDevices => self.on_refresh_devices(),
@@ -302,7 +317,7 @@ impl App {
             Message::PullFromDevice(from) => {
                 let command = serde_json::json!({
                     "do": "send",
-                    "to": self.device_id.clone(),
+                    "to": self.devices.id.clone(),
                 });
                 self.update(Message::SendRemoteCommand(from, command))
             }
@@ -326,67 +341,68 @@ impl App {
                 Task::none()
             }
             Message::ToggleLevelling(on) => {
-                self.levelling = on;
+                self.playback.levelling = on;
                 self.config.levelling = on;
                 keyring::save(&self.config, &self.dir, self.in_keyring);
                 self.push_settings();
                 Task::none()
             }
             Message::CrossfadePicked(choice) => {
-                self.crossfade = choice.0;
+                self.playback.crossfade = choice.0;
                 self.config.crossfade = choice.0.round().clamp(0.0, 12.0) as u8;
                 keyring::save(&self.config, &self.dir, self.in_keyring);
                 self.push_settings();
                 Task::none()
             }
             Message::ToggleEqualizer(on) => {
-                self.equalizer = Equalizer::new(on, &self.equalizer.bands);
+                self.playback.equalizer = Equalizer::new(on, &self.playback.equalizer.bands);
                 self.save_eq_and_push();
                 Task::none()
             }
             Message::EqBandChanged(index, db) => {
                 if index < EQ_BAND_COUNT {
-                    let mut bands = self.equalizer.bands;
+                    let mut bands = self.playback.equalizer.bands;
                     bands[index] = db;
-                    self.equalizer = Equalizer::new(self.equalizer.on, &bands);
+                    self.playback.equalizer = Equalizer::new(self.playback.equalizer.on, &bands);
                     self.save_eq_and_push();
                 }
                 Task::none()
             }
             Message::ResetEq => {
-                self.equalizer = Equalizer::new(self.equalizer.on, &[0.0; EQ_BAND_COUNT]);
+                self.playback.equalizer =
+                    Equalizer::new(self.playback.equalizer.on, &[0.0; EQ_BAND_COUNT]);
                 self.save_eq_and_push();
                 Task::none()
             }
             Message::ToggleVisualizer(on) => {
-                self.visualizer.on = on;
+                self.playback.visualizer.on = on;
                 self.config.visualizer = on;
                 keyring::save(&self.config, &self.dir, self.in_keyring);
                 self.push_settings();
                 Task::none()
             }
             Message::VisualizerStylePicked(choice) => {
-                self.visualizer.style = choice.0;
+                self.playback.visualizer.style = choice.0;
                 self.push_settings();
                 Task::none()
             }
             Message::VisualizerBouncePicked(choice) => {
-                self.visualizer.bounce = choice.0;
+                self.playback.visualizer.bounce = choice.0;
                 self.push_settings();
                 Task::none()
             }
             Message::VisualizerBarsPicked(bars) => {
-                self.visualizer = Visualizer::new(
-                    self.visualizer.on,
-                    self.visualizer.style,
-                    self.visualizer.bounce,
+                self.playback.visualizer = Visualizer::new(
+                    self.playback.visualizer.on,
+                    self.playback.visualizer.style,
+                    self.playback.visualizer.bounce,
                     bars,
                 );
                 self.push_settings();
                 Task::none()
             }
             Message::ToggleTheme(dark) => {
-                self.dark = dark;
+                self.window.dark = dark;
                 self.config.theme = Some(if dark { "dark" } else { "light" }.into());
                 keyring::save(&self.config, &self.dir, self.in_keyring);
                 Task::none()
@@ -405,7 +421,7 @@ impl App {
                 self.config.icon_accent = (hex != DEFAULT_ACCENT).then_some(hex);
                 keyring::save(&self.config, &self.dir, self.in_keyring);
                 self.desktop.recolor(self.config.icon_accent);
-                self.brand_logo = brand_logo(self.config.icon_accent, self.scale_factor);
+                self.brand_logo = brand_logo(self.config.icon_accent, self.window.scale_factor);
                 let icon = crate::app_icon(self.config.icon_accent);
                 window::latest().then(move |id| match (id, icon.clone()) {
                     (Some(wid), Some(ic)) => window::set_icon(wid, ic),
@@ -451,12 +467,12 @@ impl App {
             Message::SocialPollTick => self.on_social_poll_tick(),
             Message::TodayLoaded(today_stats) => {
                 if today_stats.is_some() {
-                    self.today = today_stats;
+                    self.social.today = today_stats;
                 }
                 Task::none()
             }
             Message::FriendsLoaded(list) => {
-                self.friends = list;
+                self.social.friends = list;
                 Task::none()
             }
             Message::PlayFriend(friend) => self.on_play_friend(friend),

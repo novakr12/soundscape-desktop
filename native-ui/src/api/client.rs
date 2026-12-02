@@ -1,0 +1,291 @@
+use super::types::{
+    ApiError, DeviceState, DeviceTrack, DeviceUpNext, DevicesResponse, FinderResponse, LibraryPage,
+    LoveResponse, LyricsResponse, LyricsState, RemoteCommand, RemoteDevice, TakeCommandsResponse,
+    ValidateTokenResponse, WaveformResponse, failure_message, resolve_cover_url,
+};
+use image::imageops::FilterType;
+use soundscape_core::native::{Snapshot, Track};
+use soundscape_core::server;
+use soundscape_core::submit::Failure;
+use url::Url;
+
+const COVER_MAX_PX: u32 = 192;
+const IMAGE_TIMEOUT_SECS: u64 = 15;
+
+pub async fn validate_connection(server: &Url, token: &str) -> Result<String, String> {
+    let mut target = server
+        .join("/1/validate-token")
+        .map_err(|_| "Invalid server URL.".to_string())?;
+    target.query_pairs_mut().append_pair("token", token.trim());
+    let response = server::answer(server::client().get(target), token.trim())
+        .await
+        .map_err(|err| failure_message(&err).to_string())?;
+    let body = response
+        .json::<ValidateTokenResponse>()
+        .await
+        .map_err(|_| "That server did not answer like Soundscape.".to_string())?;
+    if body.valid == Some(true) {
+        Ok(body
+            .user
+            .filter(|u| !u.is_empty())
+            .unwrap_or_else(|| "Connected".into()))
+    } else {
+        Err("That API token was rejected by the server.".into())
+    }
+}
+
+pub async fn fetch_library(server: &Url, token: &str, node: &str) -> Result<LibraryPage, ApiError> {
+    server::get_json(server, token, "/api/app/library", &[("node", node)])
+        .await
+        .map_err(ApiError::from)
+}
+
+pub async fn fetch_album_by_name(
+    server: &Url,
+    token: &str,
+    artist: &str,
+    title: &str,
+) -> Result<LibraryPage, ApiError> {
+    server::get_json(
+        server,
+        token,
+        "/api/app/library",
+        &[("artist", artist), ("album", title)],
+    )
+    .await
+    .map_err(ApiError::from)
+}
+
+pub async fn search_library(
+    server: &Url,
+    token: &str,
+    query: &str,
+) -> Result<LibraryPage, ApiError> {
+    server::get_json(server, token, "/api/app/library", &[("search", query)])
+        .await
+        .map_err(ApiError::from)
+}
+
+pub async fn fetch_finder(
+    server: &Url,
+    token: &str,
+    query: &str,
+) -> Result<FinderResponse, ApiError> {
+    server::get_json(server, token, "/api/finder", &[("q", query)])
+        .await
+        .map_err(ApiError::from)
+}
+
+pub async fn fetch_waveform(
+    server: &Url,
+    token: &str,
+    track_id: &str,
+    song_id: Option<&str>,
+) -> Option<Vec<u8>> {
+    let mut query = vec![("trackId", track_id)];
+    if let Some(id) = song_id {
+        query.push(("songId", id));
+    }
+    let body: WaveformResponse = server::get_json(server, token, "/api/waveform", &query)
+        .await
+        .ok()?;
+    body.peaks.filter(|peaks| !peaks.is_empty())
+}
+
+pub async fn fetch_loved(server: &Url, token: &str, artist: &str, title: &str) -> Option<bool> {
+    let body: LoveResponse = server::get_json(
+        server,
+        token,
+        "/api/love",
+        &[("artist", artist), ("title", title)],
+    )
+    .await
+    .ok()?;
+    Some(body.loved)
+}
+
+pub async fn set_loved(
+    server: &Url,
+    token: &str,
+    artist: &str,
+    title: &str,
+    loved: bool,
+) -> Result<bool, ApiError> {
+    let target = server::address(server, "/api/love").map_err(ApiError::from)?;
+    let body = serde_json::json!({
+        "artist": artist,
+        "title": title,
+        "loved": loved,
+    });
+    let response = server::answer(server::client().post(target).json(&body), token)
+        .await
+        .map_err(ApiError::from)?;
+    let parsed: LoveResponse = response
+        .json()
+        .await
+        .map_err(|_| ApiError::Message("Unexpected response from /api/love.".to_string()))?;
+    Ok(parsed.loved)
+}
+
+pub async fn fetch_cover_rgba(
+    server: &Url,
+    token: &str,
+    cover: &str,
+) -> Option<(u32, u32, Vec<u8>)> {
+    let url = resolve_cover_url(server, cover)?;
+    let same_origin = url.origin() == server.origin();
+    let mut request = server::client()
+        .get(url)
+        .timeout(std::time::Duration::from_secs(IMAGE_TIMEOUT_SECS));
+    if same_origin {
+        request = request.header("authorization", format!("Token {token}"));
+    }
+    let response = request.send().await.ok()?;
+    if !response.status().is_success() {
+        return None;
+    }
+    let bytes = response.bytes().await.ok()?;
+    let decoded = image::load_from_memory(&bytes).ok()?;
+    let scaled = if decoded.width() > COVER_MAX_PX || decoded.height() > COVER_MAX_PX {
+        decoded.resize(COVER_MAX_PX, COVER_MAX_PX, FilterType::Triangle)
+    } else {
+        decoded
+    };
+    let rgba = scaled.to_rgba8();
+    Some((rgba.width(), rgba.height(), rgba.into_raw()))
+}
+
+pub async fn fetch_lyrics(server: &Url, token: &str, track: &Track) -> LyricsState {
+    let mut query: Vec<(&str, &str)> = vec![
+        ("trackId", track.track_id.as_str()),
+        ("artist", track.artist.as_str()),
+        ("title", track.title.as_str()),
+    ];
+    if let Some(song_id) = track.song_id.as_deref() {
+        query.push(("songId", song_id));
+    }
+    if let Some(album) = track.album.as_deref() {
+        query.push(("album", album));
+    }
+    match server::get_json::<LyricsResponse>(server, token, "/api/lyrics", &query).await {
+        Ok(LyricsResponse {
+            lyrics: Some(lyrics),
+        }) => LyricsState::Found(lyrics),
+        Ok(LyricsResponse { lyrics: None }) => LyricsState::Empty,
+        Err(Failure::SignedOut) => LyricsState::Unavailable,
+        Err(_) => LyricsState::Empty,
+    }
+}
+
+pub async fn fetch_devices(server: &Url, token: &str) -> Result<Vec<RemoteDevice>, ApiError> {
+    let body: DevicesResponse = server::get_json(server, token, "/api/devices", &[])
+        .await
+        .map_err(ApiError::from)?;
+    Ok(body.devices)
+}
+
+pub async fn report_device(
+    server: &Url,
+    token: &str,
+    id: &str,
+    name: &str,
+    snapshot: Option<&Snapshot>,
+    volume: f64,
+    muted: bool,
+) -> Result<(), ApiError> {
+    let target = server::address(server, "/api/devices").map_err(ApiError::from)?;
+    let clamped_name: String = name.trim().chars().take(60).collect();
+    let effective_volume = if muted { 0.0 } else { volume.clamp(0.0, 1.0) };
+    let state = if let Some(s) = snapshot {
+        DeviceState {
+            track: Some(DeviceTrack {
+                track_id: s.track.track_id.clone(),
+                title: s.track.title.clone(),
+                artist: s.track.artist.clone(),
+                album: s.track.album.clone(),
+                cover: s.track.cover.clone(),
+                song_id: s.track.song_id.clone(),
+            }),
+            playing: s.playing,
+            loading: s.loading,
+            time: s.time.max(0.0),
+            duration: s.duration.or(s.track.duration).filter(|d| *d > 0.0),
+            volume: effective_volume,
+            shuffle: Some(s.shuffle),
+            repeat: Some(s.repeat.clone()),
+            up_next: s
+                .up_next
+                .iter()
+                .take(10)
+                .map(|t| DeviceUpNext {
+                    track_id: t.track_id.clone(),
+                    title: t.title.clone(),
+                    artist: t.artist.clone(),
+                })
+                .collect(),
+        }
+    } else {
+        DeviceState {
+            track: None,
+            playing: false,
+            loading: false,
+            time: 0.0,
+            duration: None,
+            volume: effective_volume,
+            shuffle: None,
+            repeat: None,
+            up_next: Vec::new(),
+        }
+    };
+    let payload = serde_json::json!({
+        "id": id,
+        "name": clamped_name,
+        "kind": "desktop",
+        "state": state,
+    });
+    server::answer(server::client().post(target).json(&payload), token)
+        .await
+        .map_err(ApiError::from)?;
+    Ok(())
+}
+
+pub async fn take_device_commands(
+    server: &Url,
+    token: &str,
+    id: &str,
+) -> Result<Vec<RemoteCommand>, ApiError> {
+    let target = server::address(server, "/api/devices/take").map_err(ApiError::from)?;
+    let payload = serde_json::json!({ "id": id });
+    let response = server::answer(server::client().post(target).json(&payload), token)
+        .await
+        .map_err(ApiError::from)?;
+    let parsed: TakeCommandsResponse = response
+        .json()
+        .await
+        .map_err(|_| ApiError::Message("Unexpected response from /api/devices/take.".into()))?;
+    Ok(parsed.commands)
+}
+
+pub async fn send_device_command(
+    server: &Url,
+    token: &str,
+    to: &str,
+    command: serde_json::Value,
+) -> Result<(), ApiError> {
+    let target = server::address(server, "/api/devices/command").map_err(ApiError::from)?;
+    let payload = serde_json::json!({
+        "to": to,
+        "command": command,
+    });
+    server::answer(server::client().post(target).json(&payload), token)
+        .await
+        .map_err(ApiError::from)?;
+    Ok(())
+}
+
+pub async fn leave_device(server: &Url, token: &str, id: &str) {
+    if let Ok(target) = server::address(server, "/api/devices/leave") {
+        let payload = serde_json::json!({ "id": id });
+        let _ = server::answer(server::client().post(target).json(&payload), token).await;
+    }
+}

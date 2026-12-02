@@ -1,5 +1,14 @@
-use super::*;
-use iced::widget::column;
+use crate::app::format::{format_today_card, screen_title, scrobble_waiting_label};
+use crate::app::{App, Message, Screen};
+use crate::icons::{self, Icon};
+use crate::one_line::one_line;
+use crate::theme;
+use iced::widget::{Column, Row, button, column, container, image, row, space, text, text_input};
+use iced::{Alignment, Color, ContentFit, Element, Fill, Task};
+use soundscape_core::friends::{self, Friend};
+use soundscape_core::native::Track;
+use soundscape_core::today;
+use std::sync::Arc;
 
 impl App {
     pub(super) fn on_social_poll_tick(&mut self) -> Task<Message> {
@@ -44,13 +53,13 @@ impl App {
                 .size(14)
                 .color(theme::muted_color(&self.theme())),
             text("Server address").size(13),
-            text_input("https://soundscape.example", &self.setup_server)
+            text_input("https://soundscape.example", &self.setup.server)
                 .on_input(Message::SetupServerChanged)
                 .on_submit(Message::ConnectSubmitted)
                 .style(theme::search_input)
                 .padding(10),
             text("API token").size(13),
-            text_input("Paste token", &self.setup_token)
+            text_input("Paste token", &self.setup.token)
                 .secure(true)
                 .on_input(Message::SetupTokenChanged)
                 .on_submit(Message::ConnectSubmitted)
@@ -60,11 +69,11 @@ impl App {
         .spacing(10)
         .width(420);
 
-        if let Some(error) = &self.setup_error {
+        if let Some(error) = &self.setup.error {
             form = form.push(text(error).size(13).color(self.theme().palette().danger));
         }
 
-        let connect_btn = if self.connecting {
+        let connect_btn = if self.setup.connecting {
             button(text("Connecting...").size(14))
         } else {
             button(text("Connect").size(14)).on_press(Message::ConnectSubmitted)
@@ -93,8 +102,9 @@ impl App {
         let muted = theme::muted_color(&theme);
         let other_devices = self
             .devices
+            .list
             .iter()
-            .filter(|d| d.id != self.device_id)
+            .filter(|d| d.id != self.devices.id)
             .count();
 
         let mut brand_row = Row::new().spacing(10).align_y(Alignment::Center);
@@ -120,7 +130,7 @@ impl App {
             .spacing(1),
         );
 
-        let finder_active = self.finder_open;
+        let finder_active = self.finder.open;
         let find_btn = button(
             row![
                 icons::icon(
@@ -148,20 +158,24 @@ impl App {
         let nav = [
             (
                 "Music",
-                Screen::Library(self.current_node.clone()),
-                matches!(self.screen, Screen::Library(_)),
+                Screen::Library(self.nav.current_node.clone()),
+                matches!(self.nav.screen, Screen::Library(_)),
             ),
             (
                 "Now Playing",
                 Screen::Theater,
-                self.screen == Screen::Theater,
+                self.nav.screen == Screen::Theater,
             ),
-            ("Queue", Screen::Queue, self.screen == Screen::Queue),
-            ("Devices", Screen::Devices, self.screen == Screen::Devices),
+            ("Queue", Screen::Queue, self.nav.screen == Screen::Queue),
+            (
+                "Devices",
+                Screen::Devices,
+                self.nav.screen == Screen::Devices,
+            ),
             (
                 "Settings",
                 Screen::Settings,
-                self.screen == Screen::Settings,
+                self.nav.screen == Screen::Settings,
             ),
         ];
 
@@ -200,9 +214,9 @@ impl App {
             );
         }
 
-        if !self.friends.is_empty() {
+        if !self.social.friends.is_empty() {
             items = items.push(text("Friends listening").size(11).color(muted));
-            for friend in self.friends.iter().take(4) {
+            for friend in self.social.friends.iter().take(4) {
                 let song = format!("{} · {}", friend.title, friend.artist);
                 let content = column![
                     one_line(friend.user.clone()).size(12),
@@ -224,7 +238,7 @@ impl App {
             items = items.push(space().height(4));
         }
 
-        if let Some(today_stats) = &self.today {
+        if let Some(today_stats) = &self.social.today {
             let (summary, streak) = format_today_card(today_stats);
             let mut card_col = Column::new()
                 .spacing(2)
@@ -253,14 +267,17 @@ impl App {
         let muted = theme::muted_color(&theme);
         let disabled = Color { a: 0.35, ..muted };
         let active_fg = theme.palette().text;
-        let at_home = self.screen == Screen::Library("albums:added".into());
-        let title = screen_title(&self.screen, self.page.as_ref().map(|p| p.title.as_str()));
+        let at_home = self.nav.screen == Screen::Library("albums:added".into());
+        let title = screen_title(
+            &self.nav.screen,
+            self.nav.page.as_ref().map(|p| p.title.as_str()),
+        );
 
         let mut bar = row![
             button(icons::icon(
                 Icon::ArrowLeft,
                 15.0,
-                if self.nav_back.is_empty() {
+                if self.nav.back.is_empty() {
                     disabled
                 } else {
                     active_fg
@@ -268,11 +285,11 @@ impl App {
             ))
             .style(theme::subtle_button)
             .padding([6, 9])
-            .on_press_maybe((!self.nav_back.is_empty()).then_some(Message::NavBack)),
+            .on_press_maybe((!self.nav.back.is_empty()).then_some(Message::NavBack)),
             button(icons::icon(
                 Icon::ArrowRight,
                 15.0,
-                if self.nav_forward.is_empty() {
+                if self.nav.forward.is_empty() {
                     disabled
                 } else {
                     active_fg
@@ -280,7 +297,7 @@ impl App {
             ))
             .style(theme::subtle_button)
             .padding([6, 9])
-            .on_press_maybe((!self.nav_forward.is_empty()).then_some(Message::NavForward)),
+            .on_press_maybe((!self.nav.forward.is_empty()).then_some(Message::NavForward)),
             button(icons::icon(
                 Icon::Home,
                 15.0,
@@ -360,7 +377,7 @@ fn tinted_hex(hex: &str, accent: u32) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{LOGO_GREENS, LOGO_SVG, brand_logo, rasterize_svg, tinted_hex};
 
     #[test]
     fn tints_only_the_logo_greens_to_the_accent() {

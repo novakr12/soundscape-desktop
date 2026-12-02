@@ -1,4 +1,7 @@
-use super::*;
+use crate::app::{SHUFFLE_NODE, Screen};
+use soundscape_core::native::SleepSnapshot;
+use soundscape_core::today::Today;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 pub fn format_time(seconds: f64) -> String {
     if !seconds.is_finite() || seconds < 0.0 {
@@ -148,7 +151,14 @@ pub(super) fn now_seed() -> u64 {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{
+        format_sleep_badge, format_time, format_today_card, format_total_duration, grid_columns,
+        pop_back, pop_forward, push_history, screen_title, scrobble_waiting_label,
+    };
+    use crate::app::Screen;
+    use crate::app::lyrics::lyrics_scroll_offset;
+    use soundscape_core::native::SleepSnapshot;
+    use soundscape_core::today::Today;
 
     #[test]
     fn formats_track_durations() {

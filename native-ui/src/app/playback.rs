@@ -1,4 +1,14 @@
-use super::*;
+use crate::api::{self, ApiError, HandedTrack, LyricsState, RemoteCommand};
+use crate::app::lyrics::lyrics_scroll_offset;
+use crate::app::{App, Message, Screen};
+use crate::desktop::DesktopAction;
+use iced::{Task, window};
+use soundscape_core::host::async_runtime;
+use soundscape_core::media::Preview;
+use soundscape_core::native::{self, Command, Handover, Player, Track};
+use soundscape_core::submit::{self, Listen};
+use soundscape_core::{keyring, native_link, scrobble};
+use std::sync::Arc;
 
 impl App {
     pub(super) fn on_play_tracks(
@@ -15,19 +25,19 @@ impl App {
             position: pos,
             time: 0.0,
             playing: true,
-            volume: self.volume,
-            muted: self.muted,
-            levelling: self.levelling,
+            volume: self.playback.volume,
+            muted: self.playback.muted,
+            levelling: self.playback.levelling,
             repeat: self
                 .snapshot
                 .as_ref()
                 .map_or_else(|| "off".into(), |s| s.repeat.clone()),
-            crossfade: self.crossfade,
+            crossfade: self.playback.crossfade,
             shuffle: false,
             restored: false,
             unshuffled: None,
-            visualizer: self.visualizer,
-            equalizer: self.equalizer,
+            visualizer: self.playback.visualizer,
+            equalizer: self.playback.equalizer,
         };
         match self.start_player(handover) {
             Ok(()) => {
@@ -50,8 +60,8 @@ impl App {
         ) else {
             return Task::none();
         };
-        let next = !self.loved;
-        self.loved = next;
+        let next = !self.extras.loved;
+        self.extras.loved = next;
         let id = snapshot.track.track_id.clone();
         let artist = snapshot.track.artist;
         let title = snapshot.track.title;
@@ -66,9 +76,9 @@ impl App {
         track_id: String,
         result: Result<bool, ApiError>,
     ) -> Task<Message> {
-        if self.loved_track_id.as_deref() == Some(track_id.as_str()) {
+        if self.extras.loved_track_id.as_deref() == Some(track_id.as_str()) {
             match result {
-                Ok(loved) => self.loved = loved,
+                Ok(loved) => self.extras.loved = loved,
                 Err(err) => {
                     if err.is_signed_out() {
                         self.signed_out = true;
@@ -112,41 +122,41 @@ impl App {
 
         if self.lyrics_on_screen()
             && let Some(snapshot) = &self.snapshot
-            && let LyricsState::Found(lyrics) = &self.lyrics
+            && let LyricsState::Found(lyrics) = &self.lyrics.state
             && lyrics.synced
             && let Some(active) = api::active_lyric_index(&lyrics.lines, snapshot.time.max(0.0))
-            && self.last_lyric_idx != Some(active)
+            && self.lyrics.last_idx != Some(active)
         {
-            self.last_lyric_idx = Some(active);
-            self.lyrics_scroll_target = lyrics_scroll_offset(active, lyrics.lines.len());
+            self.lyrics.last_idx = Some(active);
+            self.lyrics.scroll_target = lyrics_scroll_offset(active, lyrics.lines.len());
         }
 
         let preview = self.current_preview();
         self.desktop.sync(
             preview,
-            self.loved,
+            self.extras.loved,
             self.server.as_ref(),
             self.token.as_deref(),
         );
         self.scrobble_status = self.desktop.scrobbler_status();
 
         if self.server.is_some() && self.token.is_some() && !self.signed_out {
-            self.device_sync_ticks = self.device_sync_ticks.wrapping_add(1);
+            self.devices.sync_ticks = self.devices.sync_ticks.wrapping_add(1);
             let threshold = if self.snapshot.as_ref().is_some_and(|s| s.playing)
-                || self.screen == Screen::Devices
+                || self.nav.screen == Screen::Devices
             {
                 20
             } else {
                 100
             };
-            if self.device_sync_ticks >= threshold {
-                self.device_sync_ticks = 0;
+            if self.devices.sync_ticks >= threshold {
+                self.devices.sync_ticks = 0;
                 tasks.push(self.update(Message::DevicePollTick));
             }
 
-            self.social_sync_ticks = self.social_sync_ticks.wrapping_add(1);
-            if self.social_sync_ticks >= 180 {
-                self.social_sync_ticks = 0;
+            self.social.sync_ticks = self.social.sync_ticks.wrapping_add(1);
+            if self.social.sync_ticks >= 180 {
+                self.social.sync_ticks = 0;
                 tasks.push(self.update(Message::SocialPollTick));
             }
         }
@@ -221,30 +231,30 @@ impl App {
 
     pub(super) fn push_settings(&self) {
         self.send_command(Command::Settings {
-            volume: self.volume,
-            muted: self.muted,
-            levelling: self.levelling,
-            crossfade: self.crossfade,
-            visualizer: self.visualizer,
-            equalizer: self.equalizer,
+            volume: self.playback.volume,
+            muted: self.playback.muted,
+            levelling: self.playback.levelling,
+            crossfade: self.playback.crossfade,
+            visualizer: self.playback.visualizer,
+            equalizer: self.playback.equalizer,
         });
     }
 
     pub(super) fn save_eq_and_push(&mut self) {
-        self.config.equalizer = Some(self.equalizer.to_saved());
+        self.config.equalizer = Some(self.playback.equalizer.to_saved());
         keyring::save(&self.config, &self.dir, self.in_keyring);
         self.push_settings();
     }
 
     pub(super) fn flush_window_size(&mut self) {
-        if !self.window_size_dirty || self.fullscreen || self.hidden_to_tray {
+        if !self.window.size_dirty || self.window.fullscreen || self.window.hidden_to_tray {
             return;
         }
-        let w = (self.window_width.round() as u32).clamp(760, 3840);
-        let h = (self.window_height.round() as u32).clamp(520, 2160);
+        let w = (self.window.width.round() as u32).clamp(760, 3840);
+        let h = (self.window.height.round() as u32).clamp(520, 2160);
         self.config.window_size = Some((w, h));
         keyring::save(&self.config, &self.dir, self.in_keyring);
-        self.window_size_dirty = false;
+        self.window.size_dirty = false;
     }
 
     pub(super) fn quit_app(&mut self) -> Task<Message> {
@@ -252,7 +262,7 @@ impl App {
         self.flush_window_size();
         self.desktop.shutdown();
         if let (Some(server_url), Some(tok)) = (self.server.clone(), self.token.clone()) {
-            let id = self.device_id.clone();
+            let id = self.devices.id.clone();
             return Task::perform(
                 async move { api::leave_device(&server_url, &tok, &id).await },
                 |_| Message::DevicePollTick,
@@ -313,11 +323,11 @@ impl App {
                 return self.update(Message::ToggleLove);
             }
             DesktopAction::ShowWindow => {
-                let Some(id) = self.window else {
+                let Some(id) = self.window.id else {
                     return self.open_window();
                 };
-                self.hidden_to_tray = false;
-                let mode = if self.fullscreen {
+                self.window.hidden_to_tray = false;
+                let mode = if self.window.fullscreen {
                     window::Mode::Fullscreen
                 } else {
                     window::Mode::Windowed
@@ -415,19 +425,19 @@ impl App {
                     position: pos,
                     time: time.max(0.0),
                     playing,
-                    volume: self.volume,
-                    muted: self.muted,
-                    levelling: self.levelling,
+                    volume: self.playback.volume,
+                    muted: self.playback.muted,
+                    levelling: self.playback.levelling,
                     repeat: self
                         .snapshot
                         .as_ref()
                         .map_or_else(|| "off".into(), |s| s.repeat.clone()),
-                    crossfade: self.crossfade,
+                    crossfade: self.playback.crossfade,
                     shuffle: false,
                     restored: false,
                     unshuffled: None,
-                    visualizer: self.visualizer,
-                    equalizer: self.equalizer,
+                    visualizer: self.playback.visualizer,
+                    equalizer: self.playback.equalizer,
                 };
                 match self.start_player(handover) {
                     Ok(()) => {
@@ -458,15 +468,15 @@ impl App {
             return tasks;
         };
         let track = snapshot.track;
-        self.waveform_track_id = Some(track.track_id.clone());
-        self.waveform_peaks = None;
-        self.loved_track_id = Some(track.track_id.clone());
-        self.loved = false;
-        self.lyrics_track_id = Some(track.track_id.clone());
-        self.lyrics = LyricsState::Loading;
-        self.last_lyric_idx = None;
-        self.lyrics_scroll_current = 0.0;
-        self.lyrics_scroll_target = 0.0;
+        self.extras.waveform_track_id = Some(track.track_id.clone());
+        self.extras.waveform_peaks = None;
+        self.extras.loved_track_id = Some(track.track_id.clone());
+        self.extras.loved = false;
+        self.lyrics.track_id = Some(track.track_id.clone());
+        self.lyrics.state = LyricsState::Loading;
+        self.lyrics.last_idx = None;
+        self.lyrics.scroll_current = 0.0;
+        self.lyrics.scroll_target = 0.0;
 
         let wf_id = track.track_id.clone();
         let wf_song = track.song_id.clone();

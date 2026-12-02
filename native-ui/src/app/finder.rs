@@ -1,21 +1,59 @@
-use super::*;
-use iced::widget::column;
+use crate::api::{self, ApiError, FinderResponse, LibraryItem, LibraryPage};
+use crate::app::{App, FinderAction, Message, SHUFFLE_NODE, Screen};
+use crate::icons::{self, Icon};
+use crate::one_line::one_line;
+use crate::smooth_scroll::smooth_scroll;
+use crate::theme;
+use iced::widget::{
+    Column, button, column, container, opaque, row, scrollable, space, stack, text, text_input,
+};
+use iced::{Alignment, Element, Fill, Padding, Task};
+use soundscape_core::native::Track;
+use std::collections::HashSet;
+use std::sync::Arc;
+
+#[derive(Debug, Clone)]
+pub enum FinderEntryKind {
+    Page {
+        target: Screen,
+        icon: Icon,
+    },
+    Song(Track),
+    Artist {
+        name: String,
+        cover: Option<String>,
+    },
+    Album {
+        artist: String,
+        title: String,
+        cover: Option<String>,
+    },
+}
+
+#[derive(Debug, Clone)]
+pub struct FinderEntry {
+    pub title: String,
+    pub detail: String,
+    pub kind_label: &'static str,
+    pub cover: Option<String>,
+    pub kind: FinderEntryKind,
+}
 
 impl App {
     pub(super) fn on_finder_input_changed(&mut self, value: String) -> Task<Message> {
-        self.finder_query = value.clone();
-        self.finder_open = true;
-        self.finder_active = 0;
+        self.finder.query = value.clone();
+        self.finder.open = true;
+        self.finder.active = 0;
         let trimmed = value.trim().to_string();
         if trimmed.chars().count() < 2 {
-            self.finder_loading = false;
-            self.finder_error = None;
-            self.finder_results = FinderResponse::default();
-            self.finder_library.clear();
+            self.finder.loading = false;
+            self.finder.error = None;
+            self.finder.results = FinderResponse::default();
+            self.finder.library.clear();
             return Task::none();
         }
-        self.finder_loading = true;
-        self.finder_error = None;
+        self.finder.loading = true;
+        self.finder.error = None;
         let delayed = trimmed.clone();
         Task::perform(
             async move {
@@ -27,13 +65,13 @@ impl App {
     }
 
     pub(super) fn on_finder_search_run(&mut self, query: String) -> Task<Message> {
-        if self.finder_query.trim() != query {
+        if self.finder.query.trim() != query {
             return Task::none();
         }
         let (Some(server_url), Some(tok)) = (self.server.clone(), self.token.clone()) else {
             return Task::none();
         };
-        self.finder_loading = true;
+        self.finder.loading = true;
         let sent = query.clone();
         Task::perform(
             async move {
@@ -58,17 +96,17 @@ impl App {
         query: String,
         result: Result<(FinderResponse, LibraryPage), ApiError>,
     ) -> Task<Message> {
-        if self.finder_query.trim() != query {
+        if self.finder.query.trim() != query {
             return Task::none();
         }
-        self.finder_loading = false;
+        self.finder.loading = false;
         match result {
             Ok((finder, lib)) => {
                 self.signed_out = false;
-                self.finder_error = None;
-                self.finder_active = 0;
-                self.finder_results = finder;
-                self.finder_library = lib
+                self.finder.error = None;
+                self.finder.active = 0;
+                self.finder.results = finder;
+                self.finder.library = lib
                     .items
                     .into_iter()
                     .filter_map(|item| match item {
@@ -82,28 +120,28 @@ impl App {
                 if err.is_signed_out() {
                     self.signed_out = true;
                 }
-                self.finder_error = Some(err.message().to_string());
+                self.finder.error = Some(err.message().to_string());
             }
         }
         Task::none()
     }
 
     pub(super) fn reset_finder(&mut self) {
-        self.finder_open = false;
-        self.finder_query.clear();
-        self.finder_loading = false;
-        self.finder_error = None;
-        self.finder_results = FinderResponse::default();
-        self.finder_library.clear();
-        self.finder_active = 0;
+        self.finder.open = false;
+        self.finder.query.clear();
+        self.finder.loading = false;
+        self.finder.error = None;
+        self.finder.results = FinderResponse::default();
+        self.finder.library.clear();
+        self.finder.active = 0;
     }
 
     pub(super) fn current_finder_items(&self) -> Vec<FinderEntry> {
         build_finder_items(
-            &self.finder_query,
-            &self.finder_results,
-            &self.finder_library,
-            &self.sidebar_playlists,
+            &self.finder.query,
+            &self.finder.results,
+            &self.finder.library,
+            &self.nav.sidebar_playlists,
         )
     }
 
@@ -158,13 +196,13 @@ impl App {
         let muted = theme::muted_color(&theme);
         let accent = self.accent_color();
         let fg = theme.palette().text;
-        let dialog_width = (self.window_width - 32.0).clamp(320.0, 608.0);
-        let results_max_h = (self.window_height - 210.0).clamp(180.0, 400.0);
-        let top_pad = (self.window_height * 0.10).clamp(32.0, 88.0);
+        let dialog_width = (self.window.width - 32.0).clamp(320.0, 608.0);
+        let results_max_h = (self.window.height - 210.0).clamp(180.0, 400.0);
+        let top_pad = (self.window.height * 0.10).clamp(32.0, 88.0);
 
         let head = row![
             icons::icon(Icon::Search, 15.0, muted),
-            text_input("Find songs, artists, albums, or pages…", &self.finder_query)
+            text_input("Find songs, artists, albums, or pages…", &self.finder.query)
                 .id(Self::finder_input_id())
                 .on_input(Message::FinderInputChanged)
                 .style(theme::finder_input)
@@ -188,14 +226,14 @@ impl App {
         let active_idx = if items.is_empty() {
             0
         } else {
-            self.finder_active.min(items.len() - 1)
+            self.finder.active.min(items.len() - 1)
         };
 
         let mut list = Column::new().spacing(2);
-        if self.finder_loading {
+        if self.finder.loading {
             list = list.push(container(text("Searching…").size(13).color(muted)).padding([10, 12]));
         }
-        if let Some(error) = &self.finder_error {
+        if let Some(error) = &self.finder.error {
             let mut err_row = row![
                 text(error)
                     .size(13)
@@ -214,7 +252,7 @@ impl App {
             list = list.push(container(err_row).padding([10, 12]));
         }
 
-        if items.is_empty() && !self.finder_loading && self.finder_error.is_none() {
+        if items.is_empty() && !self.finder.loading && self.finder.error.is_none() {
             list = list.push(
                 container(
                     text("No matching songs, artists, albums, or pages.")
@@ -660,7 +698,9 @@ pub fn merge_finder_tracks(primary: &[Track], secondary: &[Track]) -> Vec<Track>
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{FINDER_PAGES, build_finder_items, fuzzy_score, merge_finder_tracks};
+    use crate::api::{self, FinderResponse};
+    use soundscape_core::native::Track;
 
     #[test]
     fn merges_finder_tracks_without_dropping_library_matches() {

@@ -1,5 +1,12 @@
-use super::*;
-use iced::widget::column;
+use crate::app::format::{format_sleep_badge, format_time};
+use crate::app::{App, Message, Screen};
+use crate::canvas::{VisualizerCanvas, WaveformCanvas};
+use crate::icons::{self, Icon};
+use crate::one_line::one_line;
+use crate::theme;
+use iced::widget::{button, canvas, column, container, image, row, slider, space, text};
+use iced::{Alignment, Color, ContentFit, Element, Fill, Length::FillPortion};
+use soundscape_core::native::Player;
 
 impl App {
     pub(super) fn view_player_bar(&self) -> Element<'_, Message> {
@@ -10,8 +17,9 @@ impl App {
         let bg = theme.palette().background;
         let other_devices = self
             .devices
+            .list
             .iter()
-            .filter(|d| d.id != self.device_id)
+            .filter(|d| d.id != self.devices.id)
             .count();
 
         let (title, artist, cover, time, duration, playing, shuffle, repeat) =
@@ -48,12 +56,12 @@ impl App {
         .spacing(10)
         .align_y(Alignment::Center);
 
-        if self.visualizer.on {
+        if self.playback.visualizer.on {
             left = left.push(
                 canvas(VisualizerCanvas {
                     feed: self.player.as_ref().map(Player::spectrum_feed),
                     playing,
-                    style: self.visualizer.style,
+                    style: self.playback.visualizer.style,
                     accent,
                     compact: true,
                 })
@@ -130,13 +138,13 @@ impl App {
                 )
                 .push(
                     button(icons::icon(
-                        if self.loved {
+                        if self.extras.loved {
                             Icon::HeartFilled
                         } else {
                             Icon::Heart
                         },
                         16.0,
-                        if self.loved { accent } else { muted },
+                        if self.extras.loved { accent } else { muted },
                     ))
                     .style(theme::icon_button)
                     .padding([6, 6])
@@ -221,7 +229,7 @@ impl App {
         let seek_row = row![
             text(format_time(time)).size(11).color(muted),
             canvas(WaveformCanvas {
-                peaks: self.waveform_peaks.clone(),
+                peaks: self.extras.waveform_peaks.clone(),
                 progress,
                 duration,
                 accent,
@@ -243,19 +251,23 @@ impl App {
         let mut right = row![space::horizontal().width(Fill)]
             .spacing(4)
             .align_y(Alignment::Center);
-        let shown_volume = if self.muted { 0.0 } else { self.volume };
-        let queue_target = if self.screen == Screen::Queue {
-            Screen::Library(self.current_node.clone())
+        let shown_volume = if self.playback.muted {
+            0.0
+        } else {
+            self.playback.volume
+        };
+        let queue_target = if self.nav.screen == Screen::Queue {
+            Screen::Library(self.nav.current_node.clone())
         } else {
             Screen::Queue
         };
-        let theater_target = if self.screen == Screen::Theater {
-            Screen::Library(self.current_node.clone())
+        let theater_target = if self.nav.screen == Screen::Theater {
+            Screen::Library(self.nav.current_node.clone())
         } else {
             Screen::Theater
         };
-        let devices_target = if self.screen == Screen::Devices {
-            Screen::Library(self.current_node.clone())
+        let devices_target = if self.nav.screen == Screen::Devices {
+            Screen::Library(self.nav.current_node.clone())
         } else {
             Screen::Devices
         };
@@ -265,7 +277,7 @@ impl App {
                 button(icons::toggle_icon(
                     Icon::Queue,
                     17.0,
-                    self.screen == Screen::Queue,
+                    self.nav.screen == Screen::Queue,
                     accent,
                     muted,
                 ))
@@ -283,7 +295,7 @@ impl App {
                 ))
                 .style(theme::icon_button)
                 .padding([5, 7])
-                .on_press(if self.screen == Screen::Theater {
+                .on_press(if self.nav.screen == Screen::Theater {
                     Message::ToggleTheaterLyrics
                 } else {
                     Message::ToggleLyricsPanel
@@ -293,7 +305,7 @@ impl App {
                 button(icons::toggle_icon(
                     Icon::Expand,
                     17.0,
-                    self.screen == Screen::Theater,
+                    self.nav.screen == Screen::Theater,
                     accent,
                     muted,
                 ))
@@ -305,7 +317,7 @@ impl App {
                 button(icons::toggle_icon(
                     Icon::Devices,
                     17.0,
-                    self.screen == Screen::Devices || other_devices > 0,
+                    self.nav.screen == Screen::Devices || other_devices > 0,
                     accent,
                     muted,
                 ))
@@ -325,7 +337,7 @@ impl App {
         right = right
             .push(
                 button(icons::icon(
-                    icons::speaker_icon(self.muted, self.volume),
+                    icons::speaker_icon(self.playback.muted, self.playback.volume),
                     17.0,
                     muted,
                 ))

@@ -1,5 +1,15 @@
-use super::*;
-use iced::widget::column;
+use crate::app::format::scrobble_waiting_label;
+use crate::app::{App, Message, SLEEP_CHOICES, SleepChoice};
+use crate::smooth_scroll::smooth_scroll;
+use crate::theme::{self, DEFAULT_ACCENT};
+use iced::widget::{
+    Row, button, column, container, pick_list, row, scrollable, slider, text, text_input, toggler,
+};
+use iced::{Alignment, Element, Fill, Task};
+use soundscape_core::native::{
+    Bounce, EQ_BAND_COUNT, EQ_MAX_DB, EQ_MIN_DB, Style as VisualizerStyle,
+};
+use soundscape_core::{autostart, keyring};
 
 const EQ_LABELS: [&str; EQ_BAND_COUNT] = [
     "31", "62", "125", "250", "500", "1k", "2k", "4k", "8k", "16k",
@@ -166,7 +176,7 @@ impl App {
         let playback_card = container(
             column![
                 text("Playback").size(16),
-                toggler(self.levelling)
+                toggler(self.playback.levelling)
                     .label("ReplayGain volume levelling")
                     .on_toggle(Message::ToggleLevelling),
                 row![
@@ -180,7 +190,7 @@ impl App {
                     .width(Fill),
                     pick_list(
                         crossfade_options,
-                        Some(CrossfadeChoice(self.crossfade)),
+                        Some(CrossfadeChoice(self.playback.crossfade)),
                         Message::CrossfadePicked
                     ),
                 ]
@@ -193,7 +203,7 @@ impl App {
                 toggler(self.config.keep_running)
                     .label("Keep playing in system tray when window is closed")
                     .on_toggle(Message::ToggleKeepRunning),
-                toggler(self.dark)
+                toggler(self.window.dark)
                     .label("Dark theme")
                     .on_toggle(Message::ToggleTheme),
                 text("Accent color").size(14),
@@ -262,14 +272,14 @@ impl App {
         let visualizer_card = container(
             column![
                 text("Visualizer").size(16),
-                toggler(self.visualizer.on)
+                toggler(self.playback.visualizer.on)
                     .label("Show live audio visualizer")
                     .on_toggle(Message::ToggleVisualizer),
                 row![
                     text("Style").size(14).width(Fill),
                     pick_list(
                         style_options,
-                        Some(StyleChoice(self.visualizer.style)),
+                        Some(StyleChoice(self.playback.visualizer.style)),
                         Message::VisualizerStylePicked
                     ),
                 ]
@@ -278,7 +288,7 @@ impl App {
                     text("Bounciness").size(14).width(Fill),
                     pick_list(
                         bounce_options,
-                        Some(BounceChoice(self.visualizer.bounce)),
+                        Some(BounceChoice(self.playback.visualizer.bounce)),
                         Message::VisualizerBouncePicked
                     ),
                 ]
@@ -287,7 +297,7 @@ impl App {
                     text("Bars").size(14).width(Fill),
                     pick_list(
                         bar_options,
-                        Some(self.visualizer.bars),
+                        Some(self.playback.visualizer.bars),
                         Message::VisualizerBarsPicked
                     ),
                 ]
@@ -300,7 +310,7 @@ impl App {
 
         let mut eq_bands = Row::new().spacing(12).align_y(Alignment::Center);
         for (i, label) in EQ_LABELS.iter().enumerate() {
-            let db = self.equalizer.bands[i];
+            let db = self.playback.equalizer.bands[i];
             eq_bands = eq_bands.push(
                 column![
                     text(format!("{db:+.1}")).size(11).color(muted),
@@ -320,7 +330,7 @@ impl App {
             column![
                 row![
                     text("10-Band Equalizer").size(16).width(Fill),
-                    toggler(self.equalizer.on).on_toggle(Message::ToggleEqualizer),
+                    toggler(self.playback.equalizer.on).on_toggle(Message::ToggleEqualizer),
                     button(text("Reset").size(12))
                         .style(theme::subtle_button)
                         .padding([5, 10])
@@ -410,7 +420,9 @@ impl App {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{BounceChoice, CrossfadeChoice, EQ_LABELS, StyleChoice, saved_crossfade};
+    use crate::app::SleepChoice;
+    use soundscape_core::native::{Bounce, EQ_BAND_COUNT, Style as VisualizerStyle};
 
     #[test]
     fn defines_ten_eq_band_labels() {

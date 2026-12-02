@@ -1,11 +1,15 @@
-use super::*;
+use crate::api::{self, LibraryItem};
+use crate::app::{App, Message};
+use crate::covers;
+use iced::Task;
+use std::collections::HashSet;
 
 const MAX_IN_FLIGHT_COVERS: usize = 12;
 
 impl App {
     pub(super) fn fetch_missing_page_covers(&mut self) -> Task<Message> {
         let mut keys = Vec::new();
-        if let Some(page) = &self.page {
+        if let Some(page) = &self.nav.page {
             for item in &page.items {
                 let cover = match item {
                     LibraryItem::Folder { cover, .. } => cover.as_deref(),
@@ -21,27 +25,27 @@ impl App {
 
     pub(super) fn fetch_missing_finder_covers(&mut self) -> Task<Message> {
         let mut keys = Vec::new();
-        for a in &self.finder_results.artists {
+        for a in &self.finder.results.artists {
             if let Some(c) = &a.cover {
                 keys.push(c.clone());
             }
         }
-        for s in &self.finder_results.songs {
+        for s in &self.finder.results.songs {
             if let Some(c) = &s.cover {
                 keys.push(c.clone());
             }
         }
-        for s in &self.finder_results.library {
+        for s in &self.finder.results.library {
             if let Some(c) = &s.cover {
                 keys.push(c.clone());
             }
         }
-        for a in &self.finder_results.albums {
+        for a in &self.finder.results.albums {
             if let Some(c) = &a.cover {
                 keys.push(c.clone());
             }
         }
-        for t in &self.finder_library {
+        for t in &self.finder.library {
             if let Some(c) = &t.cover {
                 keys.push(c.clone());
             }
@@ -60,7 +64,7 @@ impl App {
 
     pub(super) fn fetch_missing_detail_covers(&mut self) -> Task<Message> {
         let mut keys = Vec::new();
-        if let Some(d) = &self.artist_detail {
+        if let Some(d) = &self.nav.artist_detail {
             if let Some(c) = &d.cover {
                 keys.push(c.clone());
             }
@@ -75,7 +79,7 @@ impl App {
                 }
             }
         }
-        if let Some(d) = &self.album_detail {
+        if let Some(d) = &self.nav.album_detail {
             if let Some(c) = &d.cover {
                 keys.push(c.clone());
             }
@@ -85,7 +89,7 @@ impl App {
                 }
             }
         }
-        if let Some(d) = &self.song_detail {
+        if let Some(d) = &self.nav.song_detail {
             if let Some(c) = &d.track.cover {
                 keys.push(c.clone());
             }

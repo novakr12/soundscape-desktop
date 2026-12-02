@@ -12,60 +12,48 @@ mod playback;
 mod player_bar;
 mod queue;
 mod settings;
+mod state;
 mod theater;
 mod update;
 
-use chrome::*;
-use devices::*;
-use finder::*;
-use format::*;
-use lyrics::*;
-use settings::*;
+use chrome::brand_logo;
+use devices::{generate_device_id, is_valid_device_id};
+use format::push_history;
+use settings::{BounceChoice, CrossfadeChoice, StyleChoice, saved_crossfade};
+use state::{
+    DeviceSyncState, FinderState, LyricsViewState, NavState, PlaybackPrefs, SetupState,
+    SocialState, TrackExtras, WindowState,
+};
 
 use crate::api::{
-    self, ApiError, FinderResponse, HandedTrack, LibraryItem, LibraryPage, LyricsState,
-    RemoteCommand, RemoteDevice,
+    self, ApiError, FinderResponse, LibraryPage, LyricsState, RemoteCommand, RemoteDevice,
 };
-use crate::canvas::{TheaterBackdropCanvas, VisualizerCanvas, WaveformCanvas};
-use crate::covers::{self, CoverCache};
-use crate::desktop::{DesktopAction, DesktopBridge, ExternalScrobbleStatus};
-use crate::icons::{self, Icon};
-use crate::one_line::one_line;
-use crate::smooth_scroll::smooth_scroll;
+use crate::covers::CoverCache;
+use crate::desktop::{DesktopBridge, ExternalScrobbleStatus};
 use crate::theme::{self, DEFAULT_ACCENT};
-use iced::keyboard::{self, key};
+use iced::keyboard;
 use iced::time::{self, Duration};
-use iced::widget::{
-    Column, Row, button, canvas, column, container, image, opaque, operation, pick_list, row,
-    scrollable, slider, space, stack, text, text_input, toggler,
-};
-use iced::{
-    Alignment, Color, ContentFit, Element, Fill, Length::FillPortion, Padding, Subscription, Task,
-    Theme, window,
-};
+use iced::widget::{Column, button, column, container, image, row, space, stack, text};
+use iced::{Alignment, Element, Fill, Subscription, Task, Theme, window};
 use soundscape_core::autostart;
 use soundscape_core::config::Config;
 use soundscape_core::friends::{self, Friend};
 use soundscape_core::host::async_runtime;
 use soundscape_core::keyring;
-use soundscape_core::media::Preview;
 use soundscape_core::native::{
-    self, Bounce, Command, EQ_BAND_COUNT, EQ_MAX_DB, EQ_MIN_DB, Equalizer, Handover, Player,
-    SleepRequest, SleepSnapshot, Snapshot, Style as VisualizerStyle, Track, Visualizer,
+    Bounce, Equalizer, Handover, Player, SleepSnapshot, Snapshot, Style as VisualizerStyle, Track,
+    Visualizer,
 };
 use soundscape_core::native_link;
-use soundscape_core::scrobble;
 use soundscape_core::server;
-use soundscape_core::submit::{self, Listen};
 use soundscape_core::today::{self, Today};
-use std::collections::{HashSet, VecDeque};
+use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::{SystemTime, UNIX_EPOCH};
 use url::Url;
 
-const SHUFFLE_NODE: &str = "shuffle";
-const SLEEP_CHOICES: [SleepChoice; 6] = [
+pub(super) const SHUFFLE_NODE: &str = "shuffle";
+pub(super) const SLEEP_CHOICES: [SleepChoice; 6] = [
     SleepChoice::Off,
     SleepChoice::AfterSong,
     SleepChoice::Minutes(15),
@@ -139,33 +127,6 @@ pub enum FinderAction {
     Play,
     PlayNext,
     QueueAdd,
-}
-
-#[derive(Debug, Clone)]
-pub enum FinderEntryKind {
-    Page {
-        target: Screen,
-        icon: Icon,
-    },
-    Song(Track),
-    Artist {
-        name: String,
-        cover: Option<String>,
-    },
-    Album {
-        artist: String,
-        title: String,
-        cover: Option<String>,
-    },
-}
-
-#[derive(Debug, Clone)]
-pub struct FinderEntry {
-    pub title: String,
-    pub detail: String,
-    pub kind_label: &'static str,
-    pub cover: Option<String>,
-    pub kind: FinderEntryKind,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -321,74 +282,25 @@ pub struct App {
     in_keyring: bool,
     server: Option<Url>,
     token: Option<String>,
-    setup_server: String,
-    setup_token: String,
-    setup_error: Option<String>,
-    connecting: bool,
-    screen: Screen,
-    nav_back: Vec<Screen>,
-    nav_forward: Vec<Screen>,
-    current_node: String,
-    play_shuffle_when_loaded: bool,
-    page: Option<LibraryPage>,
-    sidebar_playlists: Vec<(String, String)>,
-    page_loading: bool,
-    page_error: Option<String>,
-    finder_query: String,
-    finder_loading: bool,
-    finder_error: Option<String>,
-    finder_results: FinderResponse,
-    finder_library: Vec<Track>,
-    finder_open: bool,
-    finder_active: usize,
-    artist_detail: Option<ArtistDetail>,
-    album_detail: Option<AlbumDetail>,
-    song_detail: Option<SongDetail>,
+    setup: SetupState,
+    nav: NavState,
+    finder: FinderState,
     covers: CoverCache,
     cover_queue: VecDeque<String>,
     player: Option<Player>,
     snapshot: Option<Snapshot>,
     queue_tracks: Vec<Track>,
-    last_lyric_frame: Option<std::time::Instant>,
-    waveform_track_id: Option<String>,
-    waveform_peaks: Option<Vec<u8>>,
-    lyrics_track_id: Option<String>,
-    lyrics: LyricsState,
-    last_lyric_idx: Option<usize>,
-    lyrics_scroll_current: f32,
-    lyrics_scroll_target: f32,
-    loved_track_id: Option<String>,
-    loved: bool,
-    volume: f64,
-    muted: bool,
-    levelling: bool,
-    crossfade: f64,
-    visualizer: Visualizer,
-    equalizer: Equalizer,
-    dark: bool,
-    window_width: f32,
-    window_height: f32,
-    window_size_dirty: bool,
-    hidden_to_tray: bool,
-    window: Option<window::Id>,
-    fullscreen: bool,
-    theater_show_lyrics: bool,
-    lyrics_panel_open: bool,
+    extras: TrackExtras,
+    lyrics: LyricsViewState,
+    playback: PlaybackPrefs,
+    window: WindowState,
     status_error: Option<String>,
     signed_out: bool,
     save_counter: u32,
-    device_id: String,
-    device_name: String,
-    devices: Vec<RemoteDevice>,
-    devices_loading: bool,
-    devices_error: Option<String>,
-    device_sync_ticks: u32,
+    devices: DeviceSyncState,
     discord_app_id_input: String,
-    today: Option<Today>,
-    friends: Vec<Friend>,
-    social_sync_ticks: u32,
+    social: SocialState,
     brand_logo: Option<image::Handle>,
-    scale_factor: f32,
     scrobble_status: ExternalScrobbleStatus,
     autostart_error: Option<String>,
     desktop: DesktopBridge,
@@ -442,79 +354,97 @@ impl App {
 
         let mut app = Self {
             dir: dir.clone(),
-            setup_server: config.server.clone().unwrap_or_default(),
-            setup_token: String::new(),
-            setup_error: None,
-            connecting: false,
-            screen: Screen::Library("albums:added".into()),
-            nav_back: Vec::new(),
-            nav_forward: Vec::new(),
-            current_node: "albums:added".into(),
-            play_shuffle_when_loaded: false,
-            page: None,
-            sidebar_playlists: Vec::new(),
-            page_loading: false,
-            page_error: None,
-            finder_query: String::new(),
-            finder_loading: false,
-            finder_error: None,
-            finder_results: FinderResponse::default(),
-            finder_library: Vec::new(),
-            finder_open: false,
-            finder_active: 0,
-            artist_detail: None,
-            album_detail: None,
-            song_detail: None,
+            setup: SetupState {
+                server: config.server.clone().unwrap_or_default(),
+                token: String::new(),
+                error: None,
+                connecting: false,
+            },
+            nav: NavState {
+                screen: Screen::Library("albums:added".into()),
+                back: Vec::new(),
+                forward: Vec::new(),
+                current_node: "albums:added".into(),
+                play_shuffle_when_loaded: false,
+                page: None,
+                sidebar_playlists: Vec::new(),
+                page_loading: false,
+                page_error: None,
+                artist_detail: None,
+                album_detail: None,
+                song_detail: None,
+            },
+            finder: FinderState {
+                query: String::new(),
+                loading: false,
+                error: None,
+                results: FinderResponse::default(),
+                library: Vec::new(),
+                open: false,
+                active: 0,
+            },
             covers: CoverCache::default(),
             cover_queue: VecDeque::new(),
             player: None,
             snapshot: None,
             queue_tracks: Vec::new(),
-            last_lyric_frame: None,
-            waveform_track_id: None,
-            waveform_peaks: None,
-            lyrics_track_id: None,
-            lyrics: LyricsState::Idle,
-            last_lyric_idx: None,
-            lyrics_scroll_current: 0.0,
-            lyrics_scroll_target: 0.0,
-            loved_track_id: None,
-            loved: false,
-            volume,
-            muted: false,
-            levelling: config.levelling,
-            crossfade: saved_crossfade(config.crossfade),
-            visualizer: Visualizer::new(
-                config.visualizer,
-                VisualizerStyle::Bars,
-                Bounce::Lively,
-                8,
-            ),
-            equalizer,
-            dark,
-            window_width,
-            window_height,
-            window_size_dirty: false,
-            hidden_to_tray: start_hidden,
-            window: None,
-            fullscreen: false,
-            theater_show_lyrics: true,
-            lyrics_panel_open: false,
+            extras: TrackExtras {
+                waveform_track_id: None,
+                waveform_peaks: None,
+                loved_track_id: None,
+                loved: false,
+            },
+            lyrics: LyricsViewState {
+                track_id: None,
+                state: LyricsState::Idle,
+                last_idx: None,
+                scroll_current: 0.0,
+                scroll_target: 0.0,
+                last_frame: None,
+                panel_open: false,
+                theater_shown: true,
+            },
+            playback: PlaybackPrefs {
+                volume,
+                muted: false,
+                levelling: config.levelling,
+                crossfade: saved_crossfade(config.crossfade),
+                visualizer: Visualizer::new(
+                    config.visualizer,
+                    VisualizerStyle::Bars,
+                    Bounce::Lively,
+                    8,
+                ),
+                equalizer,
+            },
+            window: WindowState {
+                width: window_width,
+                height: window_height,
+                size_dirty: false,
+                hidden_to_tray: start_hidden,
+                id: None,
+                fullscreen: false,
+                scale_factor: 1.0,
+                dark,
+            },
             status_error: None,
             signed_out: false,
             save_counter: 0,
-            device_id,
-            device_name,
-            devices: Vec::new(),
-            devices_loading: false,
-            devices_error: None,
-            device_sync_ticks: 0,
+            devices: DeviceSyncState {
+                id: device_id,
+                name: device_name,
+                list: Vec::new(),
+                loading: false,
+                error: None,
+                sync_ticks: 0,
+            },
             discord_app_id_input,
-            today: None,
-            friends: Vec::new(),
-            social_sync_ticks: 0,
+            social: SocialState {
+                today: None,
+                friends: Vec::new(),
+                sync_ticks: 0,
+            },
             brand_logo,
-            scale_factor: 1.0,
             scrobble_status: ExternalScrobbleStatus::default(),
             autostart_error: None,
             desktop,
@@ -526,7 +456,7 @@ impl App {
 
         let mut tasks = Vec::new();
         if let (Some(server_url), Some(tok)) = (server, token) {
-            app.page_loading = true;
+            app.nav.page_loading = true;
             let boot_server = server_url.clone();
             let boot_token = tok.clone();
             tasks.push(Task::perform(
@@ -569,16 +499,16 @@ impl App {
                     position: saved.position,
                     time: saved.time,
                     playing: false,
-                    volume: app.volume,
+                    volume: app.playback.volume,
                     muted: false,
-                    levelling: app.levelling,
+                    levelling: app.playback.levelling,
                     repeat: saved.repeat,
-                    crossfade: app.crossfade,
+                    crossfade: app.playback.crossfade,
                     shuffle: saved.shuffle,
                     restored: true,
                     unshuffled: saved.unshuffled,
-                    visualizer: app.visualizer,
-                    equalizer: app.equalizer,
+                    visualizer: app.playback.visualizer,
+                    equalizer: app.playback.equalizer,
                 };
                 if let Err(err) = app.start_player(handover) {
                     app.status_error = Some(err);
@@ -608,11 +538,11 @@ impl App {
         }
     }
 
-    fn open_window(&mut self) -> Task<Message> {
+    pub(super) fn open_window(&mut self) -> Task<Message> {
         let (id, opened) = window::open(self.window_settings());
-        self.window = Some(id);
-        self.hidden_to_tray = false;
-        let fullscreen = self.fullscreen;
+        self.window.id = Some(id);
+        self.window.hidden_to_tray = false;
+        let fullscreen = self.window.fullscreen;
         opened.then(move |id| {
             let mut tasks = vec![
                 window::scale_factor(id).map(Message::ScaleFactorChanged),
@@ -641,29 +571,29 @@ impl App {
     }
 
     pub fn theme(&self) -> Theme {
-        theme::soundscape_theme(self.dark, self.config.icon_accent)
+        theme::soundscape_theme(self.window.dark, self.config.icon_accent)
     }
 
-    fn accent_color(&self) -> iced::Color {
+    pub(super) fn accent_color(&self) -> iced::Color {
         theme::rgb(self.config.icon_accent.unwrap_or(DEFAULT_ACCENT))
     }
 
-    fn navigate_to(&mut self, next: Screen, record: bool) -> Task<Message> {
+    pub(super) fn navigate_to(&mut self, next: Screen, record: bool) -> Task<Message> {
         if record {
             push_history(
-                &mut self.nav_back,
-                &mut self.nav_forward,
-                &mut self.screen,
+                &mut self.nav.back,
+                &mut self.nav.forward,
+                &mut self.nav.screen,
                 next.clone(),
             );
         } else {
-            self.screen = next.clone();
+            self.nav.screen = next.clone();
         }
         self.open_screen(next)
     }
 
-    fn open_screen(&mut self, screen: Screen) -> Task<Message> {
-        self.finder_open = false;
+    pub(super) fn open_screen(&mut self, screen: Screen) -> Task<Message> {
+        self.finder.open = false;
         match screen {
             Screen::Library(node) if self.shows_loaded_shuffle(&node) => Task::none(),
             Screen::Library(node) => self.fetch_node(node),
@@ -671,6 +601,7 @@ impl App {
             Screen::Devices => self.update(Message::RefreshDevices),
             Screen::Artist { name } => {
                 if self
+                    .nav
                     .artist_detail
                     .as_ref()
                     .is_some_and(|d| d.name.eq_ignore_ascii_case(&name))
@@ -681,7 +612,7 @@ impl App {
                 }
             }
             Screen::Album { artist, title } => {
-                if self.album_detail.as_ref().is_some_and(|d| {
+                if self.nav.album_detail.as_ref().is_some_and(|d| {
                     d.artist.eq_ignore_ascii_case(&artist) && d.title.eq_ignore_ascii_case(&title)
                 }) {
                     self.fetch_missing_detail_covers()
@@ -695,6 +626,7 @@ impl App {
                 artist,
             } => {
                 if self
+                    .nav
                     .song_detail
                     .as_ref()
                     .is_some_and(|d| d.track.track_id == track_id)
@@ -720,10 +652,10 @@ impl App {
 
     fn shows_loaded_shuffle(&self, node: &str) -> bool {
         node == SHUFFLE_NODE
-            && self.current_node == SHUFFLE_NODE
-            && !self.play_shuffle_when_loaded
-            && !self.page_loading
-            && self.page.is_some()
+            && self.nav.current_node == SHUFFLE_NODE
+            && !self.nav.play_shuffle_when_loaded
+            && !self.nav.page_loading
+            && self.nav.page.is_some()
     }
 
     fn fetch_node(&mut self, node: String) -> Task<Message> {
@@ -731,10 +663,10 @@ impl App {
             return Task::none();
         };
         self.cover_queue.clear();
-        self.current_node = node.clone();
-        self.screen = Screen::Library(node.clone());
-        self.page_loading = true;
-        self.page_error = None;
+        self.nav.current_node = node.clone();
+        self.nav.screen = Screen::Library(node.clone());
+        self.nav.page_loading = true;
+        self.nav.page_error = None;
         let wanted = node.clone();
         Task::perform(
             async move { api::fetch_library(&server_url, &tok, &wanted).await },
@@ -742,7 +674,7 @@ impl App {
         )
     }
 
-    fn fetch_sidebar_playlists(&self) -> Task<Message> {
+    pub(super) fn fetch_sidebar_playlists(&self) -> Task<Message> {
         let (Some(server_url), Some(tok)) = (self.server.clone(), self.token.clone()) else {
             return Task::none();
         };
@@ -752,22 +684,22 @@ impl App {
         )
     }
 
-    fn finder_input_id() -> iced::widget::Id {
+    pub(super) fn finder_input_id() -> iced::widget::Id {
         iced::widget::Id::new("finder-input")
     }
 
-    fn finder_scroll_id() -> iced::widget::Id {
+    pub(super) fn finder_scroll_id() -> iced::widget::Id {
         iced::widget::Id::new("finder-scroll")
     }
 
-    fn lyrics_on_screen(&self) -> bool {
-        match self.screen {
-            Screen::Theater => self.theater_show_lyrics,
-            _ => self.lyrics_panel_open,
+    pub(super) fn lyrics_on_screen(&self) -> bool {
+        match self.nav.screen {
+            Screen::Theater => self.lyrics.theater_shown,
+            _ => self.lyrics.panel_open,
         }
     }
 
-    fn lyrics_scroll_id() -> iced::widget::Id {
+    pub(super) fn lyrics_scroll_id() -> iced::widget::Id {
         iced::widget::Id::new("lyrics-scroll")
     }
 
@@ -786,8 +718,8 @@ impl App {
             }),
         ];
         let lyric_scrolling = self.lyrics_on_screen()
-            && (self.lyrics_scroll_current - self.lyrics_scroll_target).abs() > 0.0005;
-        if !self.hidden_to_tray && lyric_scrolling {
+            && (self.lyrics.scroll_current - self.lyrics.scroll_target).abs() > 0.0005;
+        if !self.window.hidden_to_tray && lyric_scrolling {
             subs.push(time::every(Duration::from_micros(8_000)).map(Message::LyricScrollFrame));
         }
         Subscription::batch(subs)
@@ -798,7 +730,7 @@ impl App {
             return self.view_setup();
         }
 
-        let base: Element<'_, Message> = if self.screen == Screen::Theater {
+        let base: Element<'_, Message> = if self.nav.screen == Screen::Theater {
             self.view_theater()
         } else {
             let player_rule = container(space().height(1))
@@ -826,7 +758,7 @@ impl App {
                 .into()
         };
 
-        if self.finder_open {
+        if self.finder.open {
             stack![base, self.view_finder_modal()]
                 .width(Fill)
                 .height(Fill)
@@ -836,7 +768,7 @@ impl App {
         }
     }
 
-    fn view_main(&self) -> Element<'_, Message> {
+    pub(super) fn view_main(&self) -> Element<'_, Message> {
         let mut content = Column::new().spacing(14);
         if let Some(error) = &self.status_error {
             let mut banner = row![text(error).size(13).color(self.theme().palette().danger)]
@@ -852,7 +784,7 @@ impl App {
             content = content.push(banner);
         }
 
-        let inner: Element<'_, Message> = match &self.screen {
+        let inner: Element<'_, Message> = match &self.nav.screen {
             Screen::Library(_) => self.view_library(),
             Screen::Artist { .. } => self.view_artist_detail(),
             Screen::Album { .. } => self.view_album_detail(),

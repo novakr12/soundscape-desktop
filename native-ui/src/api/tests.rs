@@ -1,0 +1,312 @@
+use super::types::{
+    ApiError, ApiTrack, DevicesResponse, FinderResponse, LibraryItem, LibraryPage, Lyrics,
+    RemoteCommand, TakeCommandsResponse, active_lyric_index, connect_page_url,
+    navidrome_album_id_from_href, resolve_cover_url, sort_album_api_tracks,
+};
+use soundscape_core::native::Gain;
+use soundscape_core::submit::Failure;
+use url::Url;
+
+#[test]
+fn resolves_relative_and_external_cover_urls() {
+    let server = Url::parse("https://music.example.com").unwrap();
+    assert_eq!(
+        resolve_cover_url(&server, "/api/navidrome/cover/al-1")
+            .unwrap()
+            .as_str(),
+        "https://music.example.com/api/navidrome/cover/al-1"
+    );
+    assert_eq!(
+        resolve_cover_url(&server, "https://cdn.example.org/art.jpg")
+            .unwrap()
+            .as_str(),
+        "https://cdn.example.org/art.jpg"
+    );
+    assert!(resolve_cover_url(&server, "//evil.example/art.jpg").is_none());
+    assert!(resolve_cover_url(&server, "javascript:alert(1)").is_none());
+    assert!(resolve_cover_url(&server, "   ").is_none());
+}
+
+#[test]
+fn deserializes_library_page_and_converts_track() {
+    let raw = r#"{
+        "connected": true,
+        "title": "New albums",
+        "items": [
+            {
+                "kind": "folder",
+                "node": "album:al-1",
+                "title": "Discovery",
+                "subtitle": "Daft Punk",
+                "cover": "/api/navidrome/cover/al-1",
+                "playable": true
+            },
+            {
+                "kind": "song",
+                "track": {
+                    "trackId": "daft-punk-one-more-time",
+                    "songId": "s-1",
+                    "title": "One More Time",
+                    "artist": "Daft Punk",
+                    "album": "Discovery",
+                    "cover": "/api/navidrome/cover/al-1",
+                    "duration": 320,
+                    "level": 0.72
+                }
+            }
+        ]
+    }"#;
+    let page: LibraryPage = serde_json::from_str(raw).unwrap();
+    assert!(page.connected);
+    assert_eq!(page.items.len(), 2);
+    match &page.items[1] {
+        LibraryItem::Song { track } => {
+            let native = track.clone().into_native();
+            assert_eq!(native.track_id, "daft-punk-one-more-time");
+            assert_eq!(native.song_id.as_deref(), Some("s-1"));
+            assert_eq!(native.duration, Some(320.0));
+        }
+        _ => panic!("expected song"),
+    }
+}
+
+#[test]
+fn deserializes_finder_response() {
+    let raw = r#"{
+        "songs": [
+            { "trackId": "ken-blast-the-top", "title": "The Top", "artist": "Ken Blast", "plays": 2 }
+        ],
+        "artists": [
+            { "artistId": "ken-blast", "name": "Ken Blast", "photo": false, "plays": 2, "listeners": 1 }
+        ],
+        "albums": [
+            { "albumId": "al-top", "title": "Super Eurobeat", "artist": "Ken Blast", "plays": 2 }
+        ],
+        "library": [
+            { "trackId": "a-b", "songId": "nav-1", "title": "Space Boy", "artist": "Dave Rodgers", "duration": 250 }
+        ]
+    }"#;
+    let finder: FinderResponse = serde_json::from_str(raw).unwrap();
+    assert_eq!(finder.songs[0].to_native().track_id, "ken-blast-the-top");
+    assert_eq!(
+        finder.library[0].to_native().song_id.as_deref(),
+        Some("nav-1")
+    );
+    assert_eq!(finder.albums[0].title, "Super Eurobeat");
+    assert_eq!(finder.artists[0].name, "Ken Blast");
+}
+
+#[test]
+fn maps_api_errors_and_connect_page_url() {
+    let signed_out = ApiError::from(Failure::SignedOut);
+    assert!(signed_out.is_signed_out());
+    assert_eq!(
+        signed_out.message(),
+        "Your session or API token was rejected. Please sign in again."
+    );
+
+    let offline = ApiError::from(Failure::Offline);
+    assert!(!offline.is_signed_out());
+    assert_eq!(offline.message(), "Could not reach the Soundscape server.");
+
+    let server = Url::parse("https://music.example.com/").unwrap();
+    assert_eq!(
+        connect_page_url(&server).unwrap().as_str(),
+        "https://music.example.com/connect"
+    );
+}
+
+#[test]
+fn tracks_active_lyric_line_and_deserializes_lyrics() {
+    let raw = r#"{
+        "synced": true,
+        "instrumental": false,
+        "source": "lrclib",
+        "lines": [
+            { "at": 1.5, "text": "Line one" },
+            { "at": 5.0, "text": "Line two" },
+            { "at": 12.25, "text": "Line three" }
+        ]
+    }"#;
+    let lyrics: Lyrics = serde_json::from_str(raw).unwrap();
+    assert!(lyrics.synced);
+    assert_eq!(lyrics.source, "lrclib");
+    assert_eq!(active_lyric_index(&lyrics.lines, 0.5), None);
+    assert_eq!(active_lyric_index(&lyrics.lines, 1.5), Some(0));
+    assert_eq!(active_lyric_index(&lyrics.lines, 4.9), Some(0));
+    assert_eq!(active_lyric_index(&lyrics.lines, 5.0), Some(1));
+    assert_eq!(active_lyric_index(&lyrics.lines, 20.0), Some(2));
+}
+
+#[test]
+fn deserializes_devices_and_remote_commands() {
+    let devices_raw = r#"{
+        "devices": [
+            {
+                "id": "abc12345xyz",
+                "name": "Pixel",
+                "kind": "android",
+                "at": 1700000000,
+                "state": {
+                    "track": {
+                        "trackId": "t-1",
+                        "title": "One More Time",
+                        "artist": "Daft Punk",
+                        "album": "Discovery",
+                        "cover": "/api/cover/t-1",
+                        "songId": "s-1"
+                    },
+                    "playing": true,
+                    "time": 42.5,
+                    "duration": 320.0,
+                    "volume": 0.9,
+                    "shuffle": true,
+                    "repeat": "all",
+                    "upNext": [
+                        { "trackId": "t-2", "title": "Aerodynamic", "artist": "Daft Punk" }
+                    ]
+                }
+            }
+        ]
+    }"#;
+    let parsed: DevicesResponse = serde_json::from_str(devices_raw).unwrap();
+    assert_eq!(parsed.devices.len(), 1);
+    assert_eq!(parsed.devices[0].name, "Pixel");
+    assert_eq!(
+        parsed.devices[0]
+            .state
+            .track
+            .as_ref()
+            .unwrap()
+            .song_id
+            .as_deref(),
+        Some("s-1")
+    );
+
+    let commands_raw = r#"{
+        "commands": [
+            { "do": "play" },
+            { "do": "seek", "time": 12.5 },
+            { "do": "send", "to": "dev-99" },
+            { "do": "enqueue", "track": { "trackId": "t-3", "title": "Digital Love", "artist": "Daft Punk" }, "next": true },
+            { "do": "take", "tracks": [{ "trackId": "t-1", "title": "One More Time", "artist": "Daft Punk" }], "position": 0, "time": 10.0, "playing": true },
+            { "do": "future_command" }
+        ]
+    }"#;
+    let commands: TakeCommandsResponse = serde_json::from_str(commands_raw).unwrap();
+    assert!(matches!(commands.commands[0], RemoteCommand::Play));
+    assert!(matches!(commands.commands[1], RemoteCommand::Seek { time } if time == 12.5));
+    assert!(matches!(&commands.commands[2], RemoteCommand::Send { to } if to == "dev-99"));
+    assert!(matches!(
+        commands.commands[3],
+        RemoteCommand::Enqueue { next: true, .. }
+    ));
+    assert!(matches!(
+        commands.commands[4],
+        RemoteCommand::Take {
+            position: 0,
+            playing: true,
+            ..
+        }
+    ));
+    assert!(matches!(commands.commands[5], RemoteCommand::Unknown));
+}
+
+#[test]
+fn extracts_navidrome_album_id_and_sorts_album_tracks_by_disc_and_track() {
+    assert_eq!(
+        navidrome_album_id_from_href("/music?album=al-42"),
+        Some("al-42".into())
+    );
+    assert_eq!(navidrome_album_id_from_href("/album/artist-album"), None);
+    assert_eq!(navidrome_album_id_from_href("/music?album="), None);
+
+    let make = |title: &str, disc: Option<u32>, track_number: Option<u32>| ApiTrack {
+        track_id: title.into(),
+        song_id: None,
+        title: title.into(),
+        artist: "Artist".into(),
+        album: Some("Album".into()),
+        album_id: Some("al-42".into()),
+        disc,
+        track_number,
+        cover: None,
+        duration: None,
+        gain: None,
+        level: 1.0,
+    };
+
+    let mut tracks = vec![
+        make("Untagged Bonus", Some(1), None),
+        make("Disc 2 Opener", Some(2), Some(1)),
+        make("Track 10", Some(1), Some(10)),
+        make("Track 2", Some(1), Some(2)),
+        make("Track 1", None, Some(1)),
+    ];
+    sort_album_api_tracks(&mut tracks);
+    let ordered: Vec<&str> = tracks.iter().map(|t| t.title.as_str()).collect();
+    assert_eq!(
+        ordered,
+        vec![
+            "Track 1",
+            "Track 2",
+            "Track 10",
+            "Untagged Bonus",
+            "Disc 2 Opener"
+        ]
+    );
+
+    // Preserves existing order when server did not provide disc/track metadata.
+    let mut metadata_less = vec![make("Second", None, None), make("First", None, None)];
+    sort_album_api_tracks(&mut metadata_less);
+    assert_eq!(metadata_less[0].title, "Second");
+    assert_eq!(metadata_less[1].title, "First");
+}
+
+#[test]
+fn preserves_explicit_gain_and_converts_sub_unity_level() {
+    let mut with_level = ApiTrack {
+        track_id: "t-1".into(),
+        song_id: Some("nd-1".into()),
+        title: "Quiet Me".into(),
+        artist: "Artist".into(),
+        album: None,
+        album_id: None,
+        disc: None,
+        track_number: None,
+        cover: None,
+        duration: None,
+        gain: None,
+        level: 0.501,
+    };
+    let converted = with_level.clone().into_native();
+    assert_eq!(
+        soundscape_core::native::gain_level(converted.gain.as_ref(), false),
+        0.501
+    );
+
+    let explicit = Gain {
+        track: Some(-6.0),
+        album: Some(-3.0),
+        track_peak: None,
+        album_peak: None,
+    };
+    with_level.gain = Some(explicit.clone());
+    assert_eq!(with_level.into_native().gain, Some(explicit));
+
+    let unity = ApiTrack {
+        track_id: "t-2".into(),
+        song_id: None,
+        title: "Unity".into(),
+        artist: "Artist".into(),
+        album: None,
+        album_id: None,
+        disc: None,
+        track_number: None,
+        cover: None,
+        duration: None,
+        gain: None,
+        level: 1.0,
+    };
+    assert_eq!(unity.into_native().gain, None);
+}

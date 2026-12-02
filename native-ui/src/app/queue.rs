@@ -1,5 +1,9 @@
-use super::*;
-use iced::widget::column;
+use crate::app::{App, Message};
+use crate::icons::{self, Icon};
+use crate::smooth_scroll::smooth_scroll;
+use crate::theme;
+use iced::widget::{Column, button, column, container, row, scrollable, text};
+use iced::{Alignment, Element, Fill};
 
 impl App {
     pub(super) fn view_queue(&self) -> Element<'_, Message> {

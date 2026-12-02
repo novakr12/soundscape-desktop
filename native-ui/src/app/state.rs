@@ -1,0 +1,91 @@
+use crate::api::{FinderResponse, LibraryPage, LyricsState, RemoteDevice};
+use crate::app::{AlbumDetail, ArtistDetail, Screen, SongDetail};
+use iced::window;
+use soundscape_core::friends::Friend;
+use soundscape_core::native::{Equalizer, Track, Visualizer};
+use soundscape_core::today::Today;
+
+pub(super) struct SetupState {
+    pub server: String,
+    pub token: String,
+    pub error: Option<String>,
+    pub connecting: bool,
+}
+
+pub(super) struct NavState {
+    pub screen: Screen,
+    pub back: Vec<Screen>,
+    pub forward: Vec<Screen>,
+    pub current_node: String,
+    pub play_shuffle_when_loaded: bool,
+    pub page: Option<LibraryPage>,
+    pub sidebar_playlists: Vec<(String, String)>,
+    pub page_loading: bool,
+    pub page_error: Option<String>,
+    pub artist_detail: Option<ArtistDetail>,
+    pub album_detail: Option<AlbumDetail>,
+    pub song_detail: Option<SongDetail>,
+}
+
+pub(super) struct FinderState {
+    pub query: String,
+    pub loading: bool,
+    pub error: Option<String>,
+    pub results: FinderResponse,
+    pub library: Vec<Track>,
+    pub open: bool,
+    pub active: usize,
+}
+
+pub(super) struct LyricsViewState {
+    pub track_id: Option<String>,
+    pub state: LyricsState,
+    pub last_idx: Option<usize>,
+    pub scroll_current: f32,
+    pub scroll_target: f32,
+    pub last_frame: Option<std::time::Instant>,
+    pub panel_open: bool,
+    pub theater_shown: bool,
+}
+
+pub(super) struct PlaybackPrefs {
+    pub volume: f64,
+    pub muted: bool,
+    pub levelling: bool,
+    pub crossfade: f64,
+    pub visualizer: Visualizer,
+    pub equalizer: Equalizer,
+}
+
+pub(super) struct DeviceSyncState {
+    pub id: String,
+    pub name: String,
+    pub list: Vec<RemoteDevice>,
+    pub loading: bool,
+    pub error: Option<String>,
+    pub sync_ticks: u32,
+}
+
+pub(super) struct WindowState {
+    pub width: f32,
+    pub height: f32,
+    pub size_dirty: bool,
+    pub hidden_to_tray: bool,
+    pub id: Option<window::Id>,
+    pub fullscreen: bool,
+    pub scale_factor: f32,
+    pub dark: bool,
+}
+
+pub(super) struct SocialState {
+    pub today: Option<Today>,
+    pub friends: Vec<Friend>,
+    pub sync_ticks: u32,
+}
+
+pub(super) struct TrackExtras {
+    pub waveform_track_id: Option<String>,
+    pub waveform_peaks: Option<Vec<u8>>,
+    pub loved_track_id: Option<String>,
+    pub loved: bool,
+}

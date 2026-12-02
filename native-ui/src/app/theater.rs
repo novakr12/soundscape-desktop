@@ -1,5 +1,12 @@
-use super::*;
-use iced::widget::column;
+use crate::app::format::{format_sleep_badge, format_time};
+use crate::app::{App, Message, SLEEP_CHOICES, Screen, SleepChoice};
+use crate::canvas::{TheaterBackdropCanvas, VisualizerCanvas, WaveformCanvas};
+use crate::icons::{self, Icon};
+use crate::one_line::one_line;
+use crate::theme;
+use iced::widget::{button, canvas, column, container, pick_list, row, slider, space, stack, text};
+use iced::{Alignment, Element, Fill, Length::FillPortion};
+use soundscape_core::native::{Player, Snapshot};
 
 impl App {
     pub(super) fn view_theater(&self) -> Element<'_, Message> {
@@ -39,7 +46,7 @@ impl App {
                 button(icons::toggle_icon(
                     Icon::Lyrics,
                     18.0,
-                    self.theater_show_lyrics,
+                    self.lyrics.theater_shown,
                     accent,
                     muted,
                 ))
@@ -49,13 +56,13 @@ impl App {
             )
             .push(
                 button(icons::toggle_icon(
-                    if self.fullscreen {
+                    if self.window.fullscreen {
                         Icon::ExitFullscreen
                     } else {
                         Icon::Fullscreen
                     },
                     18.0,
-                    self.fullscreen,
+                    self.window.fullscreen,
                     accent,
                     muted,
                 ))
@@ -68,7 +75,7 @@ impl App {
                     .style(theme::icon_button)
                     .padding([6, 8])
                     .on_press(Message::SwitchScreen(Screen::Library(
-                        self.current_node.clone(),
+                        self.nav.current_node.clone(),
                     ))),
             );
 
@@ -85,7 +92,7 @@ impl App {
                             .style(theme::play_pill)
                             .padding([8, 18])
                             .on_press(Message::SwitchScreen(Screen::Library(
-                                self.current_node.clone(),
+                                self.nav.current_node.clone(),
                             ))),
                     ]
                     .spacing(10)
@@ -121,7 +128,7 @@ impl App {
             .unwrap_or(accent);
         let time = snapshot.time.max(0.0);
         let duration = snapshot.duration.or(snapshot.track.duration);
-        let cover_size: f32 = if self.window_width >= 880.0 {
+        let cover_size: f32 = if self.window.width >= 880.0 {
             280.0
         } else {
             190.0
@@ -168,13 +175,13 @@ impl App {
             .spacing(4)
             .width(Fill),
             button(icons::icon(
-                if self.loved {
+                if self.extras.loved {
                     Icon::HeartFilled
                 } else {
                     Icon::Heart
                 },
                 20.0,
-                if self.loved { accent } else { muted },
+                if self.extras.loved { accent } else { muted },
             ))
             .style(theme::icon_button)
             .padding([6, 6])
@@ -191,12 +198,12 @@ impl App {
         .spacing(14)
         .align_x(Alignment::Center);
 
-        if self.visualizer.on {
+        if self.playback.visualizer.on {
             meta = meta.push(
                 canvas(VisualizerCanvas {
                     feed: self.player.as_ref().map(Player::spectrum_feed),
                     playing: snapshot.playing,
-                    style: self.visualizer.style,
+                    style: self.playback.visualizer.style,
                     accent,
                     compact: false,
                 })
@@ -207,7 +214,7 @@ impl App {
 
         let left_panel = container(meta)
             .padding([12, 20])
-            .width(if self.window_width >= 880.0 && self.theater_show_lyrics {
+            .width(if self.window.width >= 880.0 && self.lyrics.theater_shown {
                 iced::Length::Fixed(340.0)
             } else {
                 Fill
@@ -215,13 +222,13 @@ impl App {
             .center_x(Fill)
             .center_y(Fill);
 
-        let stage: Element<'_, Message> = if self.theater_show_lyrics {
+        let stage: Element<'_, Message> = if self.lyrics.theater_shown {
             let lyrics_panel = container(self.view_lyrics(20.0, time))
                 .padding([12, 16])
                 .width(Fill)
                 .height(Fill);
 
-            let combined: Element<'_, Message> = if self.window_width >= 880.0 {
+            let combined: Element<'_, Message> = if self.window.width >= 880.0 {
                 row![left_panel, lyrics_panel]
                     .spacing(32)
                     .height(Fill)
@@ -282,8 +289,9 @@ impl App {
         let bg = theme.palette().background;
         let other_devices = self
             .devices
+            .list
             .iter()
-            .filter(|d| d.id != self.device_id)
+            .filter(|d| d.id != self.devices.id)
             .count();
 
         let progress = match duration {
@@ -293,7 +301,7 @@ impl App {
         let seek_row = row![
             text(format_time(time)).size(12).color(muted),
             canvas(WaveformCanvas {
-                peaks: self.waveform_peaks.clone(),
+                peaks: self.extras.waveform_peaks.clone(),
                 progress,
                 duration,
                 accent,
@@ -384,11 +392,15 @@ impl App {
         .spacing(12)
         .align_y(Alignment::Center);
 
-        let shown_volume = if self.muted { 0.0 } else { self.volume };
+        let shown_volume = if self.playback.muted {
+            0.0
+        } else {
+            self.playback.volume
+        };
         let dock_volume = row![
             space::horizontal().width(Fill),
             button(icons::icon(
-                icons::speaker_icon(self.muted, self.volume),
+                icons::speaker_icon(self.playback.muted, self.playback.volume),
                 18.0,
                 muted,
             ))

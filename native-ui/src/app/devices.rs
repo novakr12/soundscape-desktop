@@ -1,13 +1,19 @@
-use super::*;
-use iced::widget::column;
+use crate::api::{self, ApiError, HandedTrack, RemoteDevice};
+use crate::app::format::now_seed;
+use crate::app::{App, Message, Screen};
+use crate::smooth_scroll::smooth_scroll;
+use crate::theme;
+use iced::widget::{Column, button, column, container, row, scrollable, text};
+use iced::{Alignment, Element, Fill, Task};
+use soundscape_core::native::Command;
 
 impl App {
     pub(super) fn on_refresh_devices(&mut self) -> Task<Message> {
         let (Some(server_url), Some(tok)) = (self.server.clone(), self.token.clone()) else {
             return Task::none();
         };
-        self.devices_loading = true;
-        self.devices_error = None;
+        self.devices.loading = true;
+        self.devices.error = None;
         Task::perform(
             async move { api::fetch_devices(&server_url, &tok).await },
             Message::DevicesLoaded,
@@ -18,14 +24,15 @@ impl App {
         &mut self,
         result: Result<Vec<RemoteDevice>, ApiError>,
     ) -> Task<Message> {
-        self.devices_loading = false;
+        self.devices.loading = false;
         match result {
             Ok(devices) => {
                 self.signed_out = false;
-                self.devices_error = None;
-                self.devices = devices;
+                self.devices.error = None;
+                self.devices.list = devices;
                 let keys: Vec<String> = self
                     .devices
+                    .list
                     .iter()
                     .filter_map(|d| d.state.track.as_ref()?.cover.clone())
                     .collect();
@@ -39,7 +46,7 @@ impl App {
                 if err.is_signed_out() {
                     self.signed_out = true;
                 }
-                self.devices_error = Some(err.message().to_string());
+                self.devices.error = Some(err.message().to_string());
             }
         }
         Task::none()
@@ -49,11 +56,11 @@ impl App {
         let (Some(server_url), Some(tok)) = (self.server.clone(), self.token.clone()) else {
             return Task::none();
         };
-        let id = self.device_id.clone();
-        let name = self.device_name.clone();
+        let id = self.devices.id.clone();
+        let name = self.devices.name.clone();
         let snapshot = self.snapshot.clone();
-        let volume = self.volume;
-        let muted = self.muted;
+        let volume = self.playback.volume;
+        let muted = self.playback.muted;
         let report_server = server_url.clone();
         let report_token = tok.clone();
         let report_id = id.clone();
@@ -84,7 +91,7 @@ impl App {
             ),
         ];
 
-        if self.screen == Screen::Devices {
+        if self.nav.screen == Screen::Devices {
             tasks.push(self.update(Message::RefreshDevices));
         }
         Task::batch(tasks)
@@ -130,7 +137,7 @@ impl App {
     pub(super) fn on_remote_command_done(&mut self, result: Result<(), ApiError>) -> Task<Message> {
         match result {
             Ok(()) => {
-                if self.screen == Screen::Devices {
+                if self.nav.screen == Screen::Devices {
                     return self.update(Message::RefreshDevices);
                 }
             }
@@ -138,7 +145,7 @@ impl App {
                 if err.is_signed_out() {
                     self.signed_out = true;
                 }
-                self.devices_error = Some(err.message().to_string());
+                self.devices.error = Some(err.message().to_string());
             }
         }
         Task::none()
@@ -152,7 +159,7 @@ impl App {
         let header = row![
             text("Devices").size(22).width(Fill),
             button(
-                text(if self.devices_loading {
+                text(if self.devices.loading {
                     "Refreshing..."
                 } else {
                     "Refresh"
@@ -160,7 +167,7 @@ impl App {
                 .size(13),
             )
             .style(theme::ghost_button)
-            .on_press_maybe((!self.devices_loading).then_some(Message::RefreshDevices)),
+            .on_press_maybe((!self.devices.loading).then_some(Message::RefreshDevices)),
         ]
         .spacing(10)
         .align_y(Alignment::Center);
@@ -179,7 +186,7 @@ impl App {
             row![
                 column![
                     row![
-                        text(&self.device_name).size(15),
+                        text(&self.devices.name).size(15),
                         container(text("This device").size(11))
                             .padding([2, 8])
                             .style(theme::pill),
@@ -187,7 +194,7 @@ impl App {
                     .spacing(8)
                     .align_y(Alignment::Center),
                     text(local_summary).size(13).color(muted),
-                    text(format!("ID: {}", self.device_id))
+                    text(format!("ID: {}", self.devices.id))
                         .size(11)
                         .color(muted),
                 ]
@@ -202,14 +209,15 @@ impl App {
         let mut list = Column::new().spacing(10);
         list = list.push(this_device);
 
-        if let Some(error) = &self.devices_error {
+        if let Some(error) = &self.devices.error {
             list = list.push(text(error).size(13).color(theme.palette().danger));
         }
 
         let others: Vec<&RemoteDevice> = self
             .devices
+            .list
             .iter()
-            .filter(|d| d.id != self.device_id)
+            .filter(|d| d.id != self.devices.id)
             .collect();
 
         if others.is_empty() {
@@ -358,7 +366,7 @@ pub fn generate_device_id() -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{generate_device_id, is_valid_device_id};
 
     #[test]
     fn generates_valid_device_ids() {

@@ -32,6 +32,12 @@ New-Item -ItemType Directory -Force -Path $pluginsOut | Out-Null
 Copy-Item -Force $desktopExe (Join-Path $OutDir "soundscape-desktop.exe")
 Copy-Item -Force $windowExe (Join-Path $OutDir "soundscape-window.exe")
 
+$nativeExe = Join-Path $BuildDir "soundscape-native.exe"
+$hasNative = Test-Path $nativeExe
+if ($hasNative) {
+    Copy-Item -Force $nativeExe (Join-Path $OutDir "soundscape-native.exe")
+}
+
 $requiredPlugins = @(
     "gstcoreelements.dll",
     "gstplayback.dll",
@@ -221,6 +227,9 @@ $copied = [System.Collections.Generic.HashSet[string]]::new([System.StringCompar
 
 $queue.Enqueue((Join-Path $OutDir "soundscape-desktop.exe"))
 $queue.Enqueue((Join-Path $OutDir "soundscape-window.exe"))
+if ($hasNative) {
+    $queue.Enqueue((Join-Path $OutDir "soundscape-native.exe"))
+}
 foreach ($plugin in Get-ChildItem -Path $pluginsOut -Filter "*.dll") {
     $queue.Enqueue($plugin.FullName)
 }

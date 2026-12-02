@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.novakr12.SoundscapeNative</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>AGPL-3.0-or-later</project_license>
+
+  <name>Soundscape Native</name>
+  <summary>Low-RAM native desktop player for Soundscape</summary>
+
+  <developer id="io.github.novakr12">
+    <name>novakr12</name>
+  </developer>
+
+  <description>
+    <p>
+      Soundscape Native is a lightweight native Rust music player for your self-hosted Soundscape
+      and Navidrome library, rendered directly on the CPU with iced and tiny-skia without embedding
+      a browser engine.
+    </p>
+    <ul>
+      <li>Streams your Navidrome library with gapless GStreamer playback, 10-band equalizer, ReplayGain levelling, and crossfade</li>
+      <li>Interactive waveform seekbar, live FFT audio visualizer, Theater view, and clickable synced lyrics</li>
+      <li>Two-way remote device handoff and quick fuzzy finder across Soundscape and Navidrome</li>
+      <li>Close-to-tray background playback, MPRIS media controls, system tray menu, and Discord Rich Presence</li>
+    </ul>
+  </description>
+
+  <launchable type="desktop-id">io.github.novakr12.SoundscapeNative.desktop</launchable>
+
+  <url type="homepage">https://github.com/novakr12/soundscape-desktop</url>
+  <url type="bugtracker">https://github.com/novakr12/soundscape-desktop/issues</url>
+  <url type="vcs-browser">https://github.com/novakr12/soundscape-desktop</url>
+
+  <content_rating type="oars-1.1" />
+
+  <releases>
+    <release version="0.16.3" date="2026-12-02">
+      <description>
+        <ul>
+          <li>Initial release of the native iced + tiny-skia Soundscape desktop player</li>
+        </ul>
+      </description>
+    </release>
+  </releases>
+</component>

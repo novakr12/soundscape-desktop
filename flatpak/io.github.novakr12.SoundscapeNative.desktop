@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=Soundscape Native
+GenericName=Music Player
+Comment=Low-RAM native Rust player for your Soundscape server
+Exec=soundscape-native
+Icon=io.github.novakr12.SoundscapeNative
+Terminal=false
+Categories=AudioVideo;Audio;Player;
+Keywords=music;player;scrobble;listenbrainz;soundscape;navidrome;
+StartupNotify=true
+SingleMainWindow=true
+StartupWMClass=soundscape-native

@@ -267,6 +267,28 @@ impl Player {
         );
     }
 
+    pub(super) fn scene(&self) -> Scene<'_> {
+        Scene {
+            view: &self.view,
+            dark: self.dark,
+            active: self.active(),
+            hover: self.hover,
+            cover: self
+                .cover
+                .as_ref()
+                .and_then(|(_, picture)| picture.as_ref()),
+            problem: self.problem.as_deref(),
+            marquee_elapsed: self.marquee_since.elapsed().as_secs_f32(),
+            length: self.length(),
+            position: self.position(),
+            seekable: self.seekable(),
+            volume_hud: self
+                .volume_hud
+                .filter(|(_, since)| since.elapsed() < VOLUME_HUD_SHOW)
+                .map(|(volume, _)| volume),
+        }
+    }
+
     pub(super) fn paint(&mut self) {
         let Some((size, scale)) = self.shown.as_mut().and_then(|shown| {
             let size = shown.window.inner_size();
@@ -286,7 +308,13 @@ impl Player {
         };
         let mut icons = std::mem::take(&mut self.icons);
         let mut fonts = self.fonts.take();
-        let (spots, marquee_wait) = draw(&mut canvas, &mut icons, fonts.as_mut(), self, scale);
+        let (spots, marquee_wait) = draw(
+            &mut canvas,
+            &mut icons,
+            fonts.as_mut(),
+            &self.scene(),
+            scale,
+        );
         self.icons = icons;
         self.fonts = fonts;
         if let Some(shown) = self.shown.as_mut()

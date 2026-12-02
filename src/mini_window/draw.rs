@@ -1,418 +1,388 @@
 use super::*;
+use crate::mini_draw::{Colors, Face};
+use resvg::tiny_skia::Color;
+
+pub(super) struct Scene<'a> {
+    pub(super) view: &'a MiniView,
+    pub(super) dark: bool,
+    pub(super) active: bool,
+    pub(super) hover: Option<Spot>,
+    pub(super) cover: Option<&'a Pixmap>,
+    pub(super) problem: Option<&'a str>,
+    pub(super) marquee_elapsed: f32,
+    pub(super) length: u64,
+    pub(super) position: u64,
+    pub(super) seekable: bool,
+    pub(super) volume_hud: Option<f64>,
+}
 
 pub(super) fn draw(
     canvas: &mut Pixmap,
     icons: &mut Icons,
     fonts: Option<&mut Fonts>,
-    player: &Player,
+    scene: &Scene,
     scale: f32,
 ) -> (Vec<(Spot, Rect, bool)>, Option<Duration>) {
     let palette = colors(
-        player.dark,
-        player
+        scene.dark,
+        scene
             .view
             .accent
             .unwrap_or(soundscape_core::native_link::DEFAULT_ACCENT),
     );
     canvas.fill(palette.background);
-    let mut spots = Vec::new();
-    let k = |value: f32| value * scale;
-    let view = &player.view;
-    let active = player.active();
-    let hovered = |spot: Spot| player.hover == Some(spot);
-    let mut button =
-        |canvas: &mut Pixmap, spot: Spot, center: (f32, f32), size: f32, enabled: bool| {
-            let rect = Rect::from_xywh(
-                k(center.0 - size / 2.0),
-                k(center.1 - size / 2.0),
-                k(size),
-                k(size),
-            );
-            if let Some(rect) = rect {
-                if enabled && hovered(spot) {
-                    fill(canvas, rect, k(size / 2.0), faded(palette.muted, 0.15));
-                }
-                spots.push((spot, rect, enabled));
-            }
-        };
-
-    if let Some(rect) = Rect::from_xywh(k(PAD), k(PAD), k(COVER), k(COVER)) {
-        match player
-            .cover
-            .as_ref()
-            .and_then(|(_, picture)| picture.as_ref())
-        {
-            Some(picture) => {
-                if let Some(path) = rounded(rect, k(4.0)) {
-                    let paint = Paint {
-                        anti_alias: true,
-                        shader: Pattern::new(
-                            picture.as_ref(),
-                            SpreadMode::Pad,
-                            FilterQuality::Bilinear,
-                            1.0,
-                            Transform::from_scale(
-                                rect.width() / picture.width() as f32,
-                                rect.height() / picture.height() as f32,
-                            )
-                            .post_translate(rect.left(), rect.top()),
-                        ),
-                        ..Paint::default()
-                    };
-                    canvas.fill_path(
-                        &path,
-                        &paint,
-                        FillRule::Winding,
-                        Transform::identity(),
-                        None,
-                    );
-                }
-            }
-            None => fill(canvas, rect, k(4.0), faded(palette.muted, 0.15)),
-        }
-    }
-
-    let love_center = (WIDTH - PAD - BUTTON / 2.0, PAD + COVER / 2.0);
-    let shown_love = active && (view.can_love || view.loved);
+    let mut frame = Frame {
+        canvas,
+        icons,
+        scene,
+        palette,
+        scale,
+        spots: Vec::new(),
+    };
+    frame.cover();
+    let shown_love = scene.active && (scene.view.can_love || scene.view.loved);
     if shown_love {
-        button(
-            canvas,
-            Spot::Button("love"),
-            love_center,
-            BUTTON,
-            view.can_love,
-        );
-        let tint = if view.loved {
-            palette.accent
-        } else {
-            palette.muted
-        };
-        icons.draw(
-            canvas,
-            Icon::Heart,
-            view.loved,
-            tint,
-            (k(love_center.0), k(love_center.1)),
-            k(18.0),
-        );
+        frame.love();
     }
-
     let Some(fonts) = fonts else {
-        return (spots, None);
+        return (frame.spots, None);
     };
-    let base_left = PAD + COVER + 12.0;
-    let top = PAD + (COVER - 44.0) / 2.0;
-    let mut left = base_left;
-    if let Some(look) = view.visualizer.filter(|_| active) {
-        visualizer(
-            canvas,
-            (k(base_left), k(top + 18.0)),
-            k(15.0),
-            scale,
-            look.style,
-            &visualizer_levels(view.playing, view.spectrum.as_deref(), look.bars),
-            if view.playing {
-                palette.accent
-            } else {
-                faded(palette.muted, 0.45)
-            },
-        );
-        left += visualizer_width(look.bars) + VISUALIZER_PAD;
-    }
-    let room = (WIDTH - left - PAD - if shown_love { BUTTON + 8.0 } else { 0.0 }).max(0.0);
-    let title = if active {
-        view.title.as_str()
-    } else {
-        "Nothing playing"
-    };
-    let (second, tint) = match &player.problem {
-        Some(problem) => (problem.clone(), palette.error),
-        None if active => (format!("{} · {}", view.artist, view.source), palette.muted),
-        None => ("Start a song in any player.".into(), palette.muted),
-    };
-    fonts.ensure_fallbacks_for(title);
-    fonts.ensure_fallbacks_for(&second);
-    let elapsed = player.marquee_since.elapsed().as_secs_f32();
-    let title_overflow = ((text_width(&fonts.bold, title, k(16.0)) - k(room)) / scale).max(0.0);
-    let title_step = marquee_step(elapsed, title_overflow);
-    text_clipped(
-        canvas,
-        &fonts.bold,
-        title,
-        k(16.0),
-        (
-            k(left - title_step.offset),
-            k(baseline(&fonts.bold, 16.0, top, 22.0)),
-        ),
-        TextClip {
-            left: k(left),
-            right: k(left + room),
-            fade_left: if title_step.offset > 0.5 { k(8.0) } else { 0.0 },
-            fade_right: if title_overflow > MARQUEE_MIN_OVERFLOW
-                && title_step.offset < title_overflow - 0.5
-            {
-                k(8.0)
-            } else {
-                0.0
-            },
-        },
-        palette.text,
-    );
-    let second_room =
-        (WIDTH - base_left - PAD - if shown_love { BUTTON + 8.0 } else { 0.0 }).max(0.0);
-    let second_overflow =
-        ((text_width(&fonts.regular, &second, k(15.0)) - k(second_room)) / scale).max(0.0);
-    let second_step = marquee_step(elapsed, second_overflow);
-    text_clipped(
-        canvas,
-        &fonts.regular,
-        &second,
-        k(15.0),
-        (
-            k(base_left - second_step.offset),
-            k(baseline(&fonts.regular, 15.0, top + 22.0, 22.0)),
-        ),
-        TextClip {
-            left: k(base_left),
-            right: k(base_left + second_room),
-            fade_left: if second_step.offset > 0.5 {
-                k(8.0)
-            } else {
-                0.0
-            },
-            fade_right: if second_overflow > MARQUEE_MIN_OVERFLOW
-                && second_step.offset < second_overflow - 0.5
-            {
-                k(8.0)
-            } else {
-                0.0
-            },
-        },
-        tint,
-    );
-    let marquee_wait = match (
-        marquee_delay(elapsed, title_overflow, MARQUEE_FRAME),
-        marquee_delay(elapsed, second_overflow, MARQUEE_FRAME),
-    ) {
-        (Some(a), Some(b)) => Some(a.min(b)),
-        (Some(a), None) | (None, Some(a)) => Some(a),
-        (None, None) => None,
-    };
-
-    let middle = WIDTH / 2.0;
+    let marquee_wait = frame.titles(fonts, shown_love);
     let row = PAD + COVER + 14.0 + PLAY_SIZE / 2.0;
-    if let Some(on) = view.shuffle {
-        let center = (middle - MODE_STEP, row);
-        button(canvas, Spot::Button("shuffle"), center, BUTTON, true);
-        let tint = if on { palette.accent } else { palette.muted };
-        icons.draw(
-            canvas,
-            Icon::Shuffle,
-            false,
-            tint,
-            (k(center.0), k(center.1)),
-            k(18.0),
-        );
-        if on {
-            circle(
-                canvas,
-                (k(center.0), k(center.1 + 13.0)),
-                k(2.0),
-                palette.accent,
-            );
+    frame.transport(row);
+    frame.seek_bar(fonts, row);
+    if let Some(volume) = scene.volume_hud {
+        frame.volume_hud(fonts, volume, row);
+    }
+    (frame.spots, marquee_wait)
+}
+
+struct Frame<'a> {
+    canvas: &'a mut Pixmap,
+    icons: &'a mut Icons,
+    scene: &'a Scene<'a>,
+    palette: Colors,
+    scale: f32,
+    spots: Vec<(Spot, Rect, bool)>,
+}
+
+#[derive(Clone, Copy)]
+struct Line {
+    left: f32,
+    room: f32,
+    top: f32,
+    size: f32,
+}
+
+impl Frame<'_> {
+    fn k(&self, value: f32) -> f32 {
+        value * self.scale
+    }
+
+    fn point(&self, at: (f32, f32)) -> (f32, f32) {
+        (self.k(at.0), self.k(at.1))
+    }
+
+    fn rect(&self, left: f32, top: f32, width: f32, height: f32) -> Option<Rect> {
+        Rect::from_xywh(self.k(left), self.k(top), self.k(width), self.k(height))
+    }
+
+    fn panel(&mut self, rect: (f32, f32, f32, f32), radius: f32, color: Color) {
+        if let Some(found) = self.rect(rect.0, rect.1, rect.2, rect.3) {
+            let radius = self.k(radius);
+            fill(self.canvas, found, radius, color);
         }
     }
-    let previous = (middle - SKIP_STEP, row);
-    button(
-        canvas,
-        Spot::Button("previous"),
-        previous,
-        BUTTON,
-        view.can_skip,
-    );
-    icons.draw(
-        canvas,
-        Icon::Previous,
-        true,
-        faded(palette.text, if view.can_skip { 1.0 } else { 0.4 }),
-        (k(previous.0), k(previous.1)),
-        k(20.0),
-    );
-    let toggle = (middle, row);
-    button(canvas, Spot::Button("toggle"), toggle, PLAY_SIZE, active);
-    let grow = if active && hovered(Spot::Button("toggle")) {
-        1.06
-    } else {
-        1.0
-    };
-    circle(
-        canvas,
-        (k(toggle.0), k(toggle.1)),
-        k(PLAY_SIZE / 2.0 * grow),
-        faded(palette.text, if active { 1.0 } else { 0.4 }),
-    );
-    icons.draw(
-        canvas,
-        if view.playing {
+
+    fn dot(&mut self, center: (f32, f32), radius: f32, color: Color) {
+        let (center, radius) = (self.point(center), self.k(radius));
+        circle(self.canvas, center, radius, color);
+    }
+
+    fn icon(&mut self, icon: Icon, solid: bool, tint: Color, center: (f32, f32), size: f32) {
+        let (center, size) = (self.point(center), self.k(size));
+        self.icons
+            .draw(self.canvas, icon, solid, tint, center, size);
+    }
+
+    fn label(&mut self, faces: &[Face], words: &str, size: f32, center: (f32, f32), color: Color) {
+        let (center, size) = (self.point(center), self.k(size));
+        centered(self.canvas, faces, words, size, center, color);
+    }
+
+    fn button(&mut self, spot: Spot, center: (f32, f32), size: f32, enabled: bool) {
+        let Some(rect) = self.rect(center.0 - size / 2.0, center.1 - size / 2.0, size, size) else {
+            return;
+        };
+        if enabled && self.scene.hover == Some(spot) {
+            let radius = self.k(size / 2.0);
+            fill(self.canvas, rect, radius, faded(self.palette.muted, 0.15));
+        }
+        self.spots.push((spot, rect, enabled));
+    }
+
+    fn cover(&mut self) {
+        let Some(rect) = self.rect(PAD, PAD, COVER, COVER) else {
+            return;
+        };
+        let radius = self.k(4.0);
+        let Some(picture) = self.scene.cover else {
+            fill(self.canvas, rect, radius, faded(self.palette.muted, 0.15));
+            return;
+        };
+        let Some(path) = rounded(rect, radius) else {
+            return;
+        };
+        let paint = Paint {
+            anti_alias: true,
+            shader: Pattern::new(
+                picture.as_ref(),
+                SpreadMode::Pad,
+                FilterQuality::Bilinear,
+                1.0,
+                Transform::from_scale(
+                    rect.width() / picture.width() as f32,
+                    rect.height() / picture.height() as f32,
+                )
+                .post_translate(rect.left(), rect.top()),
+            ),
+            ..Paint::default()
+        };
+        self.canvas.fill_path(
+            &path,
+            &paint,
+            FillRule::Winding,
+            Transform::identity(),
+            None,
+        );
+    }
+
+    fn love(&mut self) {
+        let view = self.scene.view;
+        let center = (WIDTH - PAD - BUTTON / 2.0, PAD + COVER / 2.0);
+        self.button(Spot::Button("love"), center, BUTTON, view.can_love);
+        let tint = if view.loved {
+            self.palette.accent
+        } else {
+            self.palette.muted
+        };
+        self.icon(Icon::Heart, view.loved, tint, center, 18.0);
+    }
+
+    fn titles(&mut self, fonts: &mut Fonts, shown_love: bool) -> Option<Duration> {
+        let view = self.scene.view;
+        let base_left = PAD + COVER + 12.0;
+        let top = PAD + (COVER - 44.0) / 2.0;
+        let mut left = base_left;
+        if let Some(look) = view.visualizer.filter(|_| self.scene.active) {
+            let at = (self.k(base_left), self.k(top + 18.0));
+            let height = self.k(15.0);
+            let color = if view.playing {
+                self.palette.accent
+            } else {
+                faded(self.palette.muted, 0.45)
+            };
+            visualizer(
+                self.canvas,
+                at,
+                height,
+                self.scale,
+                look.style,
+                &visualizer_levels(view.playing, view.spectrum.as_deref(), look.bars),
+                color,
+            );
+            left += visualizer_width(look.bars) + VISUALIZER_PAD;
+        }
+        let love_room = if shown_love { BUTTON + 8.0 } else { 0.0 };
+        let title = if self.scene.active {
+            view.title.as_str()
+        } else {
+            "Nothing playing"
+        };
+        let (second, tint) = match self.scene.problem {
+            Some(problem) => (problem.to_string(), self.palette.error),
+            None if self.scene.active => (
+                format!("{} · {}", view.artist, view.source),
+                self.palette.muted,
+            ),
+            None => ("Start a song in any player.".into(), self.palette.muted),
+        };
+        fonts.ensure_fallbacks_for(title);
+        fonts.ensure_fallbacks_for(&second);
+        let title_line = Line {
+            left,
+            room: (WIDTH - left - PAD - love_room).max(0.0),
+            top,
+            size: 16.0,
+        };
+        let second_line = Line {
+            left: base_left,
+            room: (WIDTH - base_left - PAD - love_room).max(0.0),
+            top: top + 22.0,
+            size: 15.0,
+        };
+        let text = self.palette.text;
+        let title_overflow = self.marquee_line(&fonts.bold, title, title_line, text);
+        let second_overflow = self.marquee_line(&fonts.regular, &second, second_line, tint);
+        let elapsed = self.scene.marquee_elapsed;
+        match (
+            marquee_delay(elapsed, title_overflow, MARQUEE_FRAME),
+            marquee_delay(elapsed, second_overflow, MARQUEE_FRAME),
+        ) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (Some(a), None) | (None, Some(a)) => Some(a),
+            (None, None) => None,
+        }
+    }
+
+    fn marquee_line(&mut self, faces: &[Face], words: &str, line: Line, color: Color) -> f32 {
+        let overflow = ((text_width(faces, words, self.k(line.size)) - self.k(line.room))
+            / self.scale)
+            .max(0.0);
+        let step = marquee_step(self.scene.marquee_elapsed, overflow);
+        let fade = self.k(8.0);
+        let clip = TextClip {
+            left: self.k(line.left),
+            right: self.k(line.left + line.room),
+            fade_left: if step.offset > 0.5 { fade } else { 0.0 },
+            fade_right: if overflow > MARQUEE_MIN_OVERFLOW && step.offset < overflow - 0.5 {
+                fade
+            } else {
+                0.0
+            },
+        };
+        let at = (
+            self.k(line.left - step.offset),
+            self.k(baseline(faces, line.size, line.top, 22.0)),
+        );
+        let size = self.k(line.size);
+        text_clipped(self.canvas, faces, words, size, at, clip, color);
+        overflow
+    }
+
+    fn transport(&mut self, row: f32) {
+        let view = self.scene.view;
+        let active = self.scene.active;
+        let middle = WIDTH / 2.0;
+        if let Some(on) = view.shuffle {
+            let center = (middle - MODE_STEP, row);
+            self.mode_toggle(Spot::Button("shuffle"), Icon::Shuffle, on, center);
+        }
+        let previous = (middle - SKIP_STEP, row);
+        self.skip(
+            Spot::Button("previous"),
+            Icon::Previous,
+            view.can_skip,
+            previous,
+        );
+        let toggle = (middle, row);
+        self.button(Spot::Button("toggle"), toggle, PLAY_SIZE, active);
+        let grow = if active && self.scene.hover == Some(Spot::Button("toggle")) {
+            1.06
+        } else {
+            1.0
+        };
+        let face = faded(self.palette.text, if active { 1.0 } else { 0.4 });
+        self.dot(toggle, PLAY_SIZE / 2.0 * grow, face);
+        let symbol = if view.playing {
             Icon::Pause
         } else {
             Icon::Play
-        },
-        true,
-        palette.background,
-        (k(toggle.0), k(toggle.1)),
-        k(20.0),
-    );
-    let next = (middle + SKIP_STEP, row);
-    button(canvas, Spot::Button("next"), next, BUTTON, view.can_next);
-    icons.draw(
-        canvas,
-        Icon::Next,
-        true,
-        faded(palette.text, if view.can_next { 1.0 } else { 0.4 }),
-        (k(next.0), k(next.1)),
-        k(20.0),
-    );
-    if let Some(mode) = view.repeat.as_deref() {
-        let center = (middle + MODE_STEP, row);
-        button(canvas, Spot::Button("repeat"), center, BUTTON, true);
-        let on = mode != "off";
-        let tint = if on { palette.accent } else { palette.muted };
-        let icon = if mode == "one" {
-            Icon::RepeatOne
-        } else {
-            Icon::Repeat
         };
-        icons.draw(
-            canvas,
-            icon,
-            false,
-            tint,
-            (k(center.0), k(center.1)),
-            k(18.0),
-        );
-        if on {
-            circle(
-                canvas,
-                (k(center.0), k(center.1 + 13.0)),
-                k(2.0),
-                palette.accent,
-            );
+        self.icon(symbol, true, self.palette.background, toggle, 20.0);
+        let next = (middle + SKIP_STEP, row);
+        self.skip(Spot::Button("next"), Icon::Next, view.can_next, next);
+        if let Some(mode) = view.repeat.as_deref() {
+            let icon = if mode == "one" {
+                Icon::RepeatOne
+            } else {
+                Icon::Repeat
+            };
+            let center = (middle + MODE_STEP, row);
+            self.mode_toggle(Spot::Button("repeat"), icon, mode != "off", center);
         }
     }
 
-    let seek_row = row + PLAY_SIZE / 2.0 + 12.0 + 10.0;
-    let length = player.length();
-    let at = player.position();
-    centered(
-        canvas,
-        &fonts.regular,
-        &clock(at),
-        k(12.0),
-        (k(PAD + TIME_WIDTH / 2.0), k(seek_row)),
-        palette.muted,
-    );
-    centered(
-        canvas,
-        &fonts.regular,
-        &clock(length),
-        k(12.0),
-        (k(WIDTH - PAD - TIME_WIDTH / 2.0), k(seek_row)),
-        palette.muted,
-    );
-    let bar_left = PAD + TIME_WIDTH + 4.0;
-    let bar_width = WIDTH - 2.0 * (PAD + TIME_WIDTH + 4.0);
-    let seekable = player.seekable();
-    let share = if length > 0 {
-        (at as f32 / length as f32).clamp(0.0, 1.0)
-    } else {
-        0.0
-    };
-    if let Some(rect) = Rect::from_xywh(k(bar_left), k(seek_row - 2.0), k(bar_width), k(4.0)) {
-        fill(canvas, rect, k(2.0), faded(palette.muted, 0.35));
+    fn skip(&mut self, spot: Spot, icon: Icon, enabled: bool, center: (f32, f32)) {
+        self.button(spot, center, BUTTON, enabled);
+        let tint = faded(self.palette.text, if enabled { 1.0 } else { 0.4 });
+        self.icon(icon, true, tint, center, 20.0);
     }
-    if share > 0.0
-        && let Some(rect) =
-            Rect::from_xywh(k(bar_left), k(seek_row - 2.0), k(bar_width * share), k(4.0))
-    {
-        fill(canvas, rect, k(2.0), palette.accent);
+
+    fn mode_toggle(&mut self, spot: Spot, icon: Icon, on: bool, center: (f32, f32)) {
+        self.button(spot, center, BUTTON, true);
+        let tint = if on {
+            self.palette.accent
+        } else {
+            self.palette.muted
+        };
+        self.icon(icon, false, tint, center, 18.0);
+        if on {
+            self.dot((center.0, center.1 + 13.0), 2.0, self.palette.accent);
+        }
     }
-    if seekable {
-        let knob = (k(bar_left + bar_width * share), k(seek_row));
-        circle(canvas, knob, k(7.0), palette.background);
-        circle(canvas, knob, k(5.0), palette.accent);
+
+    fn seek_bar(&mut self, fonts: &Fonts, row: f32) {
+        let seek_row = row + PLAY_SIZE / 2.0 + 12.0 + 10.0;
+        let (length, at, seekable) = (self.scene.length, self.scene.position, self.scene.seekable);
+        let muted = self.palette.muted;
+        let left_time = (PAD + TIME_WIDTH / 2.0, seek_row);
+        let right_time = (WIDTH - PAD - TIME_WIDTH / 2.0, seek_row);
+        self.label(&fonts.regular, &clock(at), 12.0, left_time, muted);
+        self.label(&fonts.regular, &clock(length), 12.0, right_time, muted);
+        let bar_left = PAD + TIME_WIDTH + 4.0;
+        let bar_width = WIDTH - 2.0 * (PAD + TIME_WIDTH + 4.0);
+        let share = if length > 0 {
+            (at as f32 / length as f32).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let track = (bar_left, seek_row - 2.0, bar_width, 4.0);
+        self.panel(track, 2.0, faded(muted, 0.35));
+        if share > 0.0 {
+            let played = (bar_left, seek_row - 2.0, bar_width * share, 4.0);
+            self.panel(played, 2.0, self.palette.accent);
+        }
+        if seekable {
+            let knob = (bar_left + bar_width * share, seek_row);
+            self.dot(knob, 7.0, self.palette.background);
+            self.dot(knob, 5.0, self.palette.accent);
+        }
+        if let Some(rect) = self.rect(bar_left - 7.0, seek_row - 10.0, bar_width + 14.0, 20.0) {
+            self.spots.push((Spot::Seek, rect, seekable));
+        }
     }
-    if let Some(rect) = Rect::from_xywh(
-        k(bar_left - 7.0),
-        k(seek_row - 10.0),
-        k(bar_width + 14.0),
-        k(20.0),
-    ) {
-        spots.push((Spot::Seek, rect, seekable));
-    }
-    if let Some((vol, since)) = player.volume_hud
-        && since.elapsed() < VOLUME_HUD_SHOW
-    {
-        let hud_w = 152.0;
-        let hud_h = 30.0;
+
+    fn volume_hud(&mut self, fonts: &Fonts, volume: f64, row: f32) {
+        let (hud_w, hud_h) = (152.0, 30.0);
         let hud_x = (WIDTH - hud_w) / 2.0;
         let hud_y = row - hud_h / 2.0;
-        if let Some(outer) = Rect::from_xywh(
-            k(hud_x - 1.0),
-            k(hud_y - 1.0),
-            k(hud_w + 2.0),
-            k(hud_h + 2.0),
-        ) {
-            fill(
-                canvas,
-                outer,
-                k((hud_h + 2.0) / 2.0),
-                faded(palette.text, 0.16),
-            );
-        }
-        if let Some(inner) = Rect::from_xywh(k(hud_x), k(hud_y), k(hud_w), k(hud_h)) {
-            fill(canvas, inner, k(hud_h / 2.0), palette.background);
-        }
-        let percent = (vol.clamp(0.0, 1.0) * 100.0).round() as u8;
-        let speaker = if percent == 0 {
-            Icon::SpeakerMuted
-        } else if percent <= 50 {
-            Icon::SpeakerLow
-        } else {
-            Icon::Speaker
+        let border = (hud_x - 1.0, hud_y - 1.0, hud_w + 2.0, hud_h + 2.0);
+        self.panel(border, (hud_h + 2.0) / 2.0, faded(self.palette.text, 0.16));
+        let inside = (hud_x, hud_y, hud_w, hud_h);
+        self.panel(inside, hud_h / 2.0, self.palette.background);
+        let percent = (volume.clamp(0.0, 1.0) * 100.0).round() as u8;
+        let speaker = match percent {
+            0 => Icon::SpeakerMuted,
+            1..=50 => Icon::SpeakerLow,
+            _ => Icon::Speaker,
         };
-        icons.draw(
-            canvas,
-            speaker,
-            false,
-            if percent > 0 {
-                palette.accent
-            } else {
-                palette.muted
-            },
-            (k(hud_x + 20.0), k(row)),
-            k(16.0),
-        );
+        let tint = if percent > 0 {
+            self.palette.accent
+        } else {
+            self.palette.muted
+        };
+        self.icon(speaker, false, tint, (hud_x + 20.0, row), 16.0);
         let track_x = hud_x + 36.0;
         let track_w = 56.0;
-        if let Some(rect) = Rect::from_xywh(k(track_x), k(row - 2.0), k(track_w), k(4.0)) {
-            fill(canvas, rect, k(2.0), faded(palette.muted, 0.3));
+        let track = (track_x, row - 2.0, track_w, 4.0);
+        self.panel(track, 2.0, faded(self.palette.muted, 0.3));
+        let filled = (volume.clamp(0.0, 1.0) as f32) * track_w;
+        if filled > 0.0 {
+            self.panel((track_x, row - 2.0, filled, 4.0), 2.0, self.palette.accent);
         }
-        let vol_fill = (vol.clamp(0.0, 1.0) as f32) * track_w;
-        if vol_fill > 0.0
-            && let Some(rect) = Rect::from_xywh(k(track_x), k(row - 2.0), k(vol_fill), k(4.0))
-        {
-            fill(canvas, rect, k(2.0), palette.accent);
-        }
-        let pct_text = format!("{percent}%");
-        centered(
-            canvas,
-            &fonts.bold,
-            &pct_text,
-            k(12.0),
-            (k(hud_x + hud_w - 28.0), k(row)),
-            palette.text,
-        );
+        let center = (hud_x + hud_w - 28.0, row);
+        let text = self.palette.text;
+        self.label(&fonts.bold, &format!("{percent}%"), 12.0, center, text);
     }
-    (spots, marquee_wait)
 }

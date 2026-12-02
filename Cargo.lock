@@ -9046,6 +9046,7 @@ dependencies = [
  "ksni",
  "muda",
  "reqwest",
+ "resvg",
  "serde",
  "serde_json",
  "soundscape-core",

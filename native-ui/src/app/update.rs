@@ -6,6 +6,13 @@ impl App {
             Message::LyricScrollFrame(now) => self.on_lyric_frame(now),
             Message::Tick => self.on_tick(),
             Message::KeyEvent(event) => self.on_key(event),
+            Message::ScaleFactorChanged(scale) => {
+                if (scale - self.scale_factor).abs() > f32::EPSILON {
+                    self.scale_factor = scale;
+                    self.brand_logo = brand_logo(self.config.icon_accent, scale);
+                }
+                Task::none()
+            }
             Message::WindowResized(width, height) => {
                 self.window_width = width;
                 self.window_height = height;
@@ -397,7 +404,7 @@ impl App {
                 self.config.icon_accent = (hex != DEFAULT_ACCENT).then_some(hex);
                 keyring::save(&self.config, &self.dir, self.in_keyring);
                 self.desktop.recolor(self.config.icon_accent);
-                self.brand_icon = brand_icon_handle(self.config.icon_accent);
+                self.brand_logo = brand_logo(self.config.icon_accent, self.scale_factor);
                 let icon = crate::app_icon(self.config.icon_accent);
                 window::latest().then(move |id| match (id, icon.clone()) {
                     (Some(wid), Some(ic)) => window::set_icon(wid, ic),

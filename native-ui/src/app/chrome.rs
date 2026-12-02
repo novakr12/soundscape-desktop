@@ -98,11 +98,11 @@ impl App {
             .count();
 
         let mut brand_row = Row::new().spacing(10).align_y(Alignment::Center);
-        if let Some(handle) = &self.brand_icon {
+        if let Some(handle) = &self.brand_logo {
             brand_row = brand_row.push(
                 image(handle.clone())
-                    .width(24)
-                    .height(24)
+                    .width(LOGO_SIZE)
+                    .height(LOGO_SIZE)
                     .content_fit(ContentFit::Contain),
             );
         }
@@ -314,42 +314,48 @@ impl App {
     }
 }
 
-const BRAND_ICON_PX: u32 = 48;
+const LOGO_SIZE: f32 = 24.0;
+const LOGO_SVG: &str = include_str!("../../../icons/icon.svg");
+const LOGO_GREENS: [&str; 2] = ["05B851", "00FF66"];
 
-pub(super) fn brand_icon_handle(accent: Option<u32>) -> Option<image::Handle> {
-    let picture = soundscape_core::tray::window_picture(accent)?;
-    let rgba = shrink_rgba(&picture.rgba, picture.width, picture.height, BRAND_ICON_PX)?;
-    Some(image::Handle::from_rgba(BRAND_ICON_PX, BRAND_ICON_PX, rgba))
+pub(super) fn brand_logo(accent: Option<u32>, scale_factor: f32) -> Option<image::Handle> {
+    let mut source = LOGO_SVG.to_string();
+    if let Some(accent) = accent {
+        for green in LOGO_GREENS {
+            source = source.replace(green, &tinted_hex(green, accent));
+        }
+    }
+    let pixels = (LOGO_SIZE * scale_factor.max(1.0)).round() as u32;
+    let rgba = rasterize_svg(&source, pixels)?;
+    Some(image::Handle::from_rgba(pixels, pixels, rgba))
 }
 
-pub(super) fn shrink_rgba(rgba: &[u8], width: u32, height: u32, size: u32) -> Option<Vec<u8>> {
-    let premultiplied = rgba
-        .as_chunks::<4>()
-        .0
-        .iter()
-        .flat_map(|&[r, g, b, a]| {
-            let scale = |channel: u8| (u16::from(channel) * u16::from(a) / 255) as u8;
-            [scale(r), scale(g), scale(b), a]
-        })
-        .collect();
-    let full = ::image::RgbaImage::from_raw(width, height, premultiplied)?;
-    let small =
-        ::image::imageops::resize(&full, size, size, ::image::imageops::FilterType::Lanczos3);
+fn rasterize_svg(source: &str, pixels: u32) -> Option<Vec<u8>> {
+    let tree = resvg::usvg::Tree::from_str(source, &resvg::usvg::Options::default()).ok()?;
+    let mut canvas = resvg::tiny_skia::Pixmap::new(pixels, pixels)?;
+    let size = tree.size();
+    let transform = resvg::tiny_skia::Transform::from_scale(
+        pixels as f32 / size.width(),
+        pixels as f32 / size.height(),
+    );
+    resvg::render(&tree, transform, &mut canvas.as_mut());
     Some(
-        small
-            .into_raw()
-            .as_chunks::<4>()
-            .0
+        canvas
+            .pixels()
             .iter()
-            .flat_map(|&[r, g, b, a]| {
-                let unscale = |channel: u8| match a {
-                    0 => 0,
-                    _ => (u16::from(channel) * 255 / u16::from(a)).min(255) as u8,
-                };
-                [unscale(r), unscale(g), unscale(b), a]
+            .flat_map(|pixel| {
+                let color = pixel.demultiply();
+                [color.red(), color.green(), color.blue(), color.alpha()]
             })
             .collect(),
     )
+}
+
+fn tinted_hex(hex: &str, accent: u32) -> String {
+    let value = u32::from_str_radix(hex, 16).unwrap_or_default();
+    let mut pixel = [(value >> 16) as u8, (value >> 8) as u8, value as u8, 255];
+    soundscape_protocol::tint(&mut pixel, accent);
+    format!("{:02X}{:02X}{:02X}", pixel[0], pixel[1], pixel[2])
 }
 
 #[cfg(test)]
@@ -357,19 +363,21 @@ mod tests {
     use super::*;
 
     #[test]
-    fn shrinks_icons_without_colour_from_transparent_pixels() {
-        let rgba: Vec<u8> = (0..16)
-            .flat_map(|at| {
-                if at % 4 < 2 {
-                    [255, 0, 0, 0]
-                } else {
-                    [0, 0, 255, 255]
-                }
-            })
-            .collect();
-        let small = shrink_rgba(&rgba, 4, 4, 2).unwrap();
-        assert_eq!(small.len(), 16);
-        assert!(small.as_chunks::<4>().0.iter().all(|&[r, ..]| r == 0));
-        assert!(shrink_rgba(&rgba, 5, 4, 2).is_none());
+    fn tints_only_the_logo_greens_to_the_accent() {
+        let red = tinted_hex("00FF66", 0xe53935);
+        let (r, g) = (
+            u8::from_str_radix(&red[0..2], 16).unwrap(),
+            u8::from_str_radix(&red[2..4], 16).unwrap(),
+        );
+        assert!(r > g);
+        assert!(LOGO_GREENS.iter().all(|green| LOGO_SVG.contains(green)));
+    }
+
+    #[test]
+    fn rasterizes_the_logo_at_the_screen_pixel_size() {
+        let rgba = rasterize_svg(LOGO_SVG, 30).unwrap();
+        assert_eq!(rgba.len(), 30 * 30 * 4);
+        assert!(rgba.chunks(4).any(|pixel| pixel[1] > 150 && pixel[0] < 100));
+        assert!(brand_logo(None, 1.25).is_some());
     }
 }

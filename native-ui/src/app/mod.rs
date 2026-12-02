@@ -216,6 +216,7 @@ pub enum Message {
     LyricScrollFrame(std::time::Instant),
     KeyEvent(keyboard::Event),
     WindowResized(f32, f32),
+    ScaleFactorChanged(f32),
     CloseRequested(window::Id),
     SwitchScreen(Screen),
     NavBack,
@@ -385,7 +386,8 @@ pub struct App {
     today: Option<Today>,
     friends: Vec<Friend>,
     social_sync_ticks: u32,
-    brand_icon: Option<image::Handle>,
+    brand_logo: Option<image::Handle>,
+    scale_factor: f32,
     scrobble_status: ExternalScrobbleStatus,
     autostart_error: Option<String>,
     desktop: DesktopBridge,
@@ -435,7 +437,7 @@ impl App {
             config.players.clone(),
             config.fixes.clone(),
         );
-        let brand_icon = brand_icon_handle(config.icon_accent);
+        let brand_logo = brand_logo(config.icon_accent, 1.0);
 
         let mut app = Self {
             dir: dir.clone(),
@@ -509,7 +511,8 @@ impl App {
             today: None,
             friends: Vec::new(),
             social_sync_ticks: 0,
-            brand_icon,
+            brand_logo,
+            scale_factor: 1.0,
             scrobble_status: ExternalScrobbleStatus::default(),
             autostart_error: None,
             desktop,
@@ -583,6 +586,11 @@ impl App {
             }
         }
 
+        tasks.push(
+            window::latest()
+                .and_then(window::scale_factor)
+                .map(Message::ScaleFactorChanged),
+        );
         (app, Task::batch(tasks))
     }
 
@@ -735,6 +743,12 @@ impl App {
             window::resize_events()
                 .map(|(_, size)| Message::WindowResized(size.width, size.height)),
             window::close_requests().map(Message::CloseRequested),
+            iced::event::listen_with(|event, _, _| match event {
+                iced::Event::Window(window::Event::Rescaled(scale)) => {
+                    Some(Message::ScaleFactorChanged(scale))
+                }
+                _ => None,
+            }),
         ];
         let lyric_scrolling = self.lyrics_on_screen()
             && (self.lyrics_scroll_current - self.lyrics_scroll_target).abs() > 0.0005;

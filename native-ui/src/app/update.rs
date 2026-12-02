@@ -26,7 +26,8 @@ impl App {
                 self.flush_window_size();
                 if self.config.keep_running {
                     self.hidden_to_tray = true;
-                    window::set_mode(id, window::Mode::Hidden)
+                    self.window = None;
+                    window::close(id)
                 } else {
                     self.quit_app()
                 }

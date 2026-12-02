@@ -370,6 +370,7 @@ pub struct App {
     window_height: f32,
     window_size_dirty: bool,
     hidden_to_tray: bool,
+    window: Option<window::Id>,
     fullscreen: bool,
     theater_show_lyrics: bool,
     lyrics_panel_open: bool,
@@ -495,6 +496,7 @@ impl App {
             window_height,
             window_size_dirty: false,
             hidden_to_tray: start_hidden,
+            window: None,
             fullscreen: false,
             theater_show_lyrics: true,
             lyrics_panel_open: false,
@@ -586,15 +588,44 @@ impl App {
             }
         }
 
-        tasks.push(
-            window::latest()
-                .and_then(window::scale_factor)
-                .map(Message::ScaleFactorChanged),
-        );
+        if !start_hidden {
+            tasks.push(app.open_window());
+        }
         (app, Task::batch(tasks))
     }
 
-    pub fn title(&self) -> String {
+    fn window_settings(&self) -> window::Settings {
+        let (width, height) = self.config.window_size.unwrap_or((1100, 720));
+        window::Settings {
+            size: iced::Size::new(
+                width.clamp(760, 3840) as f32,
+                height.clamp(520, 2160) as f32,
+            ),
+            min_size: Some(iced::Size::new(760.0, 520.0)),
+            icon: crate::app_icon(self.config.icon_accent),
+            exit_on_close_request: false,
+            ..window::Settings::default()
+        }
+    }
+
+    fn open_window(&mut self) -> Task<Message> {
+        let (id, opened) = window::open(self.window_settings());
+        self.window = Some(id);
+        self.hidden_to_tray = false;
+        let fullscreen = self.fullscreen;
+        opened.then(move |id| {
+            let mut tasks = vec![
+                window::scale_factor(id).map(Message::ScaleFactorChanged),
+                window::gain_focus(id),
+            ];
+            if fullscreen {
+                tasks.push(window::set_mode(id, window::Mode::Fullscreen));
+            }
+            Task::batch(tasks)
+        })
+    }
+
+    pub fn title(&self, _window: window::Id) -> String {
         if let Some(snapshot) = &self.snapshot {
             format!(
                 "{} — {} · Soundscape",
@@ -603,6 +634,10 @@ impl App {
         } else {
             "Soundscape".into()
         }
+    }
+
+    pub fn window_theme(&self, _window: window::Id) -> Theme {
+        self.theme()
     }
 
     pub fn theme(&self) -> Theme {
@@ -758,7 +793,7 @@ impl App {
         Subscription::batch(subs)
     }
 
-    pub fn view(&self) -> Element<'_, Message> {
+    pub fn view(&self, _window: window::Id) -> Element<'_, Message> {
         if self.server.is_none() || self.token.is_none() {
             return self.view_setup();
         }

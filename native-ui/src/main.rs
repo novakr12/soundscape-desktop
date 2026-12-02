@@ -11,7 +11,7 @@ mod smooth_scroll;
 mod theme;
 
 use app::App;
-use iced::{Size, window};
+use iced::window;
 
 #[cfg(target_os = "windows")]
 fn setup_gstreamer() {
@@ -47,11 +47,6 @@ fn setup_gstreamer() {
 pub fn app_icon(accent: Option<u32>) -> Option<window::Icon> {
     let icon = soundscape_core::tray::window_picture(accent)?;
     window::icon::from_rgba(icon.rgba, icon.width, icon.height).ok()
-}
-
-fn saved_window_size(config: &soundscape_core::config::Config) -> Size {
-    let (w, h) = config.window_size.unwrap_or((1100, 720));
-    Size::new((w.clamp(760, 3840)) as f32, (h.clamp(520, 2160)) as f32)
 }
 
 #[cfg(not(target_os = "windows"))]
@@ -97,25 +92,10 @@ fn main() -> iced::Result {
         return Ok(());
     };
 
-    let dir = soundscape_core::config_dir()
-        .unwrap_or_else(|| std::env::temp_dir().join(soundscape_core::IDENTIFIER));
-    let config = soundscape_core::config::Config::load(&dir);
-    let size = saved_window_size(&config);
-    let started_hidden =
-        std::env::args().any(|arg| arg == soundscape_core::autostart::BACKGROUND_FLAG);
-
-    iced::application(App::boot, App::update, App::view)
+    iced::daemon(App::boot, App::update, App::view)
         .title(App::title)
-        .theme(App::theme)
+        .theme(App::window_theme)
         .subscription(App::subscription)
-        .window(window::Settings {
-            size,
-            min_size: Some(Size::new(760.0, 520.0)),
-            icon: app_icon(config.icon_accent),
-            visible: !started_hidden,
-            exit_on_close_request: false,
-            ..window::Settings::default()
-        })
         .run()
 }
 

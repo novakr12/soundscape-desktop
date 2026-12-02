@@ -313,17 +313,16 @@ impl App {
                 return self.update(Message::ToggleLove);
             }
             DesktopAction::ShowWindow => {
+                let Some(id) = self.window else {
+                    return self.open_window();
+                };
                 self.hidden_to_tray = false;
                 let mode = if self.fullscreen {
                     window::Mode::Fullscreen
                 } else {
                     window::Mode::Windowed
                 };
-                return window::latest().then(move |id| {
-                    id.map_or_else(Task::none, move |wid| {
-                        Task::batch([window::set_mode(wid, mode), window::gain_focus(wid)])
-                    })
-                });
+                return Task::batch([window::set_mode(id, mode), window::gain_focus(id)]);
             }
             DesktopAction::Quit => {}
         }

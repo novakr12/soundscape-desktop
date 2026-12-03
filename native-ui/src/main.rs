@@ -5,6 +5,7 @@ mod app;
 mod canvas;
 mod covers;
 mod desktop;
+mod drag_list;
 mod icons;
 mod one_line;
 mod smooth_scroll;

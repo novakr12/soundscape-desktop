@@ -8,6 +8,9 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: read
+
 jobs:
   check:
     name: Format, lint, tests and build
@@ -37,7 +40,7 @@ jobs:
       - run: cargo build --workspace --release --locked
 
   metadata:
-    name: Desktop file and store listing
+    name: Desktop file, scripts and store listing
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -47,6 +50,12 @@ jobs:
       - run: desktop-file-validate flatpak/io.github.novakr12.SoundscapeNative.desktop
       - run: appstreamcli validate --no-net --explain flatpak/io.github.novakr12.SoundscapeDesktop.metainfo.xml
       - run: appstreamcli validate --no-net --explain flatpak/io.github.novakr12.SoundscapeNative.metainfo.xml
+      - name: Validate packaging scripts and version consistency
+        run: |
+          python3 -m py_compile flatpak/cargo-sources.py flatpak/release-notes.py
+          bash -n scripts/check-native-window.sh flatpak/install-native-local.sh flatpak/icon-color.sh
+          version="$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["package"]["version"])')"
+          python3 flatpak/release-notes.py "v$version" > /dev/null
 
   flatpak:
     name: Flatpak
@@ -80,6 +89,39 @@ jobs:
           bundle: soundscape-desktop.flatpak
           manifest-path: flatpak/io.github.novakr12.SoundscapeDesktop.yml
           cache-key: flatpak-builder-${{ github.sha }}
+
+  flatpak-native:
+    name: Flatpak (Native)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    container:
+      image: ghcr.io/flathub-infra/flatpak-github-actions:gnome-51
+      options: >-
+        --privileged
+        -v /usr/local/lib/android:/unused/android
+        -v /usr/share/dotnet:/unused/dotnet
+        -v /opt/hostedtoolcache:/unused/toolcache
+        -v /usr/local/share/boost:/unused/boost
+        -v /usr/local/.ghcup:/unused/ghcup
+    steps:
+      - name: Free disk space
+        run: |
+          df -h /
+          rm -rf /unused/android/* /unused/dotnet/* /unused/toolcache/* /unused/boost/* /unused/ghcup/*
+          df -h /
+      - uses: actions/checkout@v5
+      - name: Move the preinstalled runtimes where Flatpak can update them
+        run: |
+          cp -a /var/lib/flatpak /var/lib/flatpak-copy
+          rm -rf /var/lib/flatpak
+          mv /var/lib/flatpak-copy /var/lib/flatpak
+      - name: List the Rust crates for the offline build
+        run: python3 flatpak/cargo-sources.py
+      - uses: flathub-infra/flatpak-github-actions/flatpak-builder@933e9e8ca36e85046ebca8e211f0785c6becac40
+        with:
+          bundle: soundscape-native.flatpak
+          manifest-path: flatpak/io.github.novakr12.SoundscapeNative.yml
+          cache-key: flatpak-builder-native-${{ github.sha }}
 
   windows:
     name: Windows format, lint, tests and build
@@ -132,6 +174,13 @@ jobs:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --all --check
+      - name: Vendored iced_tiny_skia patch is in use
+        shell: pwsh
+        run: |
+          $tree = cargo tree -p soundscape-native -i iced_tiny_skia --locked --depth 0
+          if ($LASTEXITCODE -ne 0 -or -not ($tree | Select-String -Pattern 'vendor[/\\]iced_tiny_skia')) {
+            throw "Expected vendored iced_tiny_skia patch in dependency tree"
+          }
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked
       - run: cargo build --workspace --release --locked
@@ -139,6 +188,9 @@ jobs:
         shell: pwsh
         run: |
           & "windows\bundle-gstreamer.ps1" -GstRoot $env:GSTREAMER_1_0_ROOT_MSVC_X86_64 -BuildDir "target\release" -OutDir "dist\windows\soundscape-desktop"
+          if (-not (Test-Path "dist\windows\soundscape-desktop\soundscape-native.exe")) {
+            throw "Expected bundled soundscape-native.exe in dist\windows\soundscape-desktop"
+          }
           Compress-Archive -Path "dist\windows\soundscape-desktop" -DestinationPath "dist\windows\soundscape-desktop-ci-x86_64-portable.zip" -Force
           $iscc = (Get-Command iscc -ErrorAction SilentlyContinue).Source
           if (-not $iscc) {

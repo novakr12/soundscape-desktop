@@ -1,5 +1,7 @@
-Windows preview release (`0.0.4`). Linux builds are on `0.16.3`; Windows runs as a pre-release line while Windows packaging and runtime polish mature.
+Windows preview release (`0.0.5`). Linux builds are on `0.17.0`; Windows runs as a pre-release line while Windows packaging and runtime polish mature.
 
+- Bundled the lightweight native player (`soundscape-native.exe`) alongside the web window shell
+- Added queue drag-and-drop reordering, Clear queue, whole-album queuing, and song/artist radio with optional autoplay
 - Upgraded the native audio visualizer to 512 frequency bands with spectral contrast separation and transient punch for a bouncier response
 - Fixed a white flash when closing or quitting by hiding the window before hiding or tearing down WebView2
 - Restored WebView2 autoplay policy and Edge mini-menu suppression alongside hardware media key disabling

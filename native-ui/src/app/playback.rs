@@ -16,8 +16,20 @@ impl App {
         tracks: Arc<[Track]>,
         position: usize,
     ) -> Task<Message> {
+        self.play_tracks_internal(tracks, position, false)
+    }
+
+    pub(super) fn play_tracks_internal(
+        &mut self,
+        tracks: Arc<[Track]>,
+        position: usize,
+        keep_radio: bool,
+    ) -> Task<Message> {
         if tracks.is_empty() {
             return Task::none();
+        }
+        if !keep_radio {
+            self.stop_radio();
         }
         let pos = position.min(tracks.len() - 1);
         let handover = Handover {
@@ -49,6 +61,27 @@ impl App {
                 self.status_error = Some(err);
             }
         }
+        Task::none()
+    }
+
+    pub(super) fn on_clear_queue(&mut self) -> Task<Message> {
+        self.stop_radio();
+        self.radio.gave_up_on = None;
+        self.player = None;
+        self.snapshot = None;
+        self.queue_tracks.clear();
+        self.queue_position = 0;
+        self.extras.waveform_track_id = None;
+        self.extras.waveform_peaks = None;
+        self.extras.loved_track_id = None;
+        self.extras.loved = false;
+        self.lyrics.track_id = None;
+        self.lyrics.state = LyricsState::Idle;
+        self.lyrics.last_idx = None;
+        self.lyrics.scroll_current = 0.0;
+        self.lyrics.scroll_target = 0.0;
+        self.covers.pin(None);
+        native_link::clear_saved_queue(&self.dir);
         Task::none()
     }
 
@@ -104,6 +137,7 @@ impl App {
             let prev_track = self.snapshot.as_ref().map(|s| s.track.track_id.clone());
             self.snapshot = player.snapshot();
             self.queue_tracks = player.queue_tracks();
+            self.queue_position = player.queue_position();
             let next_track = self.snapshot.as_ref().map(|s| s.track.track_id.clone());
             if next_track.is_some() && next_track != prev_track {
                 tasks.extend(self.refresh_current_track_meta());
@@ -113,6 +147,7 @@ impl App {
                 self.persist_queue();
                 self.flush_window_size();
             }
+            tasks.push(self.maybe_refill_radio());
         } else {
             self.save_counter = self.save_counter.wrapping_add(1);
             if self.save_counter.is_multiple_of(20) {
@@ -203,6 +238,7 @@ impl App {
         let player = native::start(server_url, tok, handover, report)?;
         self.snapshot = player.snapshot();
         self.queue_tracks = player.queue_tracks();
+        self.queue_position = player.queue_position();
         self.player = Some(player);
         Ok(())
     }
@@ -217,6 +253,7 @@ impl App {
         if let Some(player) = &self.player {
             self.snapshot = player.snapshot();
             self.queue_tracks = player.queue_tracks();
+            self.queue_position = player.queue_position();
         }
     }
 
@@ -340,11 +377,7 @@ impl App {
     }
 
     pub(super) fn apply_remote_command(&mut self, command: RemoteCommand) -> Task<Message> {
-        let current_idx = self.snapshot.as_ref().and_then(|s| {
-            self.queue_tracks
-                .iter()
-                .position(|t| t.track_id == s.track.track_id)
-        });
+        let current_idx = self.snapshot.as_ref().map(|_| self.queue_position);
         match command {
             RemoteCommand::Play => {
                 self.send_command(Command::Play);
@@ -419,6 +452,7 @@ impl App {
                 if native_tracks.is_empty() {
                     return Task::none();
                 }
+                self.stop_radio();
                 let pos = position.min(native_tracks.len() - 1);
                 let handover = Handover {
                     tracks: native_tracks,

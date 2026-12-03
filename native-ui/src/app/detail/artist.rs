@@ -1,7 +1,8 @@
-use crate::api::{self, ApiError, LibraryItem};
+use crate::api::{self, ApiError, LibraryItem, RadioSeed};
 use crate::app::finder::merge_finder_tracks;
 use crate::app::format::grid_columns;
 use crate::app::{App, ArtistAlbumCard, ArtistDetail, Message};
+use crate::icons::{self, Icon};
 use crate::one_line::one_line;
 use crate::smooth_scroll::smooth_scroll;
 use crate::theme;
@@ -84,21 +85,60 @@ impl App {
         .width(Fill);
 
         let song_pool: Arc<[Track]> = detail.songs.clone().into();
-        if !song_pool.is_empty() {
-            hero_meta = hero_meta.push(
-                row![
-                    button(text("▶ Play").size(13))
-                        .style(theme::play_pill)
-                        .padding([8, 18])
-                        .on_press(Message::PlayTracks(Arc::clone(&song_pool), 0)),
-                    button(text("Shuffle").size(13))
-                        .style(theme::subtle_button)
-                        .padding([8, 14])
-                        .on_press(Message::PlayShuffled(Arc::clone(&song_pool))),
-                ]
-                .spacing(8)
-                .padding([4, 0]),
-            );
+        let radio_seed = detail
+            .artist_id
+            .as_ref()
+            .filter(|id| !id.is_empty())
+            .map(|id| RadioSeed::Artist {
+                artist_id: id.clone(),
+                name: detail.name.clone(),
+            })
+            .or_else(|| {
+                detail.songs.first().map(|first| RadioSeed::Track {
+                    track_id: first.track_id.clone(),
+                    artist: detail.name.clone(),
+                    title: None,
+                })
+            });
+        if !song_pool.is_empty() || radio_seed.is_some() {
+            let mut action_row = row![].spacing(8).padding([4, 0]);
+            if !song_pool.is_empty() {
+                action_row = action_row
+                    .push(
+                        button(text("▶ Play").size(13))
+                            .style(theme::play_pill)
+                            .padding([8, 18])
+                            .on_press(Message::PlayTracks(Arc::clone(&song_pool), 0)),
+                    )
+                    .push(
+                        button(text("Shuffle").size(13))
+                            .style(theme::subtle_button)
+                            .padding([8, 14])
+                            .on_press(Message::PlayShuffled(Arc::clone(&song_pool))),
+                    );
+            }
+            if let Some(seed) = radio_seed {
+                let label = if self.radio.starting {
+                    "Starting radio..."
+                } else {
+                    "Start radio"
+                };
+                let mut radio_btn = button(
+                    row![
+                        icons::icon(Icon::Radio, 15.0, theme.palette().text),
+                        text(label).size(13),
+                    ]
+                    .spacing(6)
+                    .align_y(Alignment::Center),
+                )
+                .style(theme::subtle_button)
+                .padding([8, 14]);
+                if !self.radio.starting {
+                    radio_btn = radio_btn.on_press(Message::StartRadio(seed));
+                }
+                action_row = action_row.push(radio_btn);
+            }
+            hero_meta = hero_meta.push(action_row);
         }
 
         body = body.push(
@@ -298,6 +338,7 @@ impl App {
                     .or_else(|| albums.iter().find_map(|a| a.cover.clone()));
 
                 Ok(ArtistDetail {
+                    artist_id: matched_artist.map(|a| a.artist_id.clone()),
                     name: matched_artist
                         .map(|a| a.name.clone())
                         .unwrap_or_else(|| name.clone()),

@@ -105,6 +105,141 @@ pub fn move_upcoming(
     }
 }
 
+pub fn remove_at(
+    tracks: &mut Vec<Track>,
+    at: &mut usize,
+    target: usize,
+    coming: Option<usize>,
+    unshuffled: &mut Option<Vec<(String, Option<String>)>>,
+) -> Option<(Option<usize>, bool)> {
+    if target >= tracks.len() || target == *at {
+        return None;
+    }
+    let removed = tracks.remove(target);
+    if target < *at {
+        *at -= 1;
+    }
+    if let Some(original) = unshuffled.as_mut() {
+        if let Some(found) = original
+            .iter()
+            .position(|(id, song_id)| *id == removed.track_id && *song_id == removed.song_id)
+        {
+            original.remove(found);
+        }
+    }
+    Some(match coming {
+        Some(c) if c == target => (None, true),
+        Some(c) if c > target => (Some(c - 1), false),
+        other => (other, false),
+    })
+}
+
+pub fn move_at(
+    tracks: &mut Vec<Track>,
+    at: &mut usize,
+    from: usize,
+    to: usize,
+    coming: Option<usize>,
+    repeat: &str,
+) -> Option<(Option<usize>, bool)> {
+    if from == to || from >= tracks.len() || to >= tracks.len() {
+        return None;
+    }
+    let item = tracks.remove(from);
+    tracks.insert(to, item);
+    if from == *at {
+        *at = to;
+    } else if from < *at && to >= *at {
+        *at -= 1;
+    } else if from > *at && to <= *at {
+        *at += 1;
+    }
+    let shifted_coming = coming.map(|c| {
+        if c == from {
+            to
+        } else if from < to && from < c && c <= to {
+            c - 1
+        } else if to < from && to <= c && c < from {
+            c + 1
+        } else {
+            c
+        }
+    });
+    if coming.is_some() && next_index(*at, tracks.len(), repeat) != shifted_coming {
+        Some((None, true))
+    } else {
+        Some((shifted_coming, false))
+    }
+}
+
+pub fn enqueue_many(
+    tracks: &mut Vec<Track>,
+    at: usize,
+    batch: Vec<Track>,
+    next: bool,
+    coming: Option<usize>,
+    repeat: &str,
+    unshuffled: &mut Option<Vec<(String, Option<String>)>>,
+) -> (Option<usize>, bool) {
+    if batch.is_empty() {
+        return (coming, false);
+    }
+    let count = batch.len();
+    let pos = insert_at(at, tracks.len(), next);
+    if let Some(original) = unshuffled.as_mut() {
+        let entries = batch
+            .iter()
+            .map(|track| (track.track_id.clone(), track.song_id.clone()));
+        if next {
+            original.splice(0..0, entries);
+        } else {
+            original.extend(entries);
+        }
+    }
+    tracks.splice(pos..pos, batch);
+    let shifted_coming = coming.map(|c| if c >= pos { c + count } else { c });
+    if coming.is_some() && next_index(at, tracks.len(), repeat) != shifted_coming {
+        (None, true)
+    } else {
+        (shifted_coming, false)
+    }
+}
+
+pub fn append_radio(
+    tracks: &mut Vec<Track>,
+    at: &mut usize,
+    batch: Vec<Track>,
+    coming: Option<usize>,
+    repeat: &str,
+    unshuffled: &mut Option<Vec<(String, Option<String>)>>,
+) -> (Option<usize>, bool) {
+    const KEEP_BEFORE: usize = 25;
+    const FROM_LENGTH: usize = 100;
+    if batch.is_empty() {
+        return (coming, false);
+    }
+    if let Some(original) = unshuffled.as_mut() {
+        original.extend(
+            batch
+                .iter()
+                .map(|track| (track.track_id.clone(), track.song_id.clone())),
+        );
+    }
+    tracks.extend(batch);
+    let mut next_coming = coming;
+    if tracks.len() > FROM_LENGTH && *at > KEEP_BEFORE {
+        let cut = *at - KEEP_BEFORE;
+        tracks.drain(0..cut);
+        *at -= cut;
+        next_coming = next_coming.and_then(|c| c.checked_sub(cut));
+    }
+    if coming.is_some() && next_index(*at, tracks.len(), repeat) != next_coming {
+        (None, true)
+    } else {
+        (next_coming, false)
+    }
+}
+
 pub(super) struct Queue {
     pub(super) tracks: Vec<Track>,
     pub(super) at: usize,

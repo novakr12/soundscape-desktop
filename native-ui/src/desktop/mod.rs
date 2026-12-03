@@ -55,6 +55,15 @@ pub const INSTANCE_MUTEX: &str = r"Local\io.github.novakr12.SoundscapeNative";
 #[cfg(target_os = "windows")]
 pub const INSTANCE_PIPE: &str = r"\\.\pipe\io.github.novakr12.SoundscapeNative.wake";
 
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+pub(super) fn same_song(a: &Preview, b: &Preview) -> bool {
+    a.title == b.title
+        && a.artist == b.artist
+        && a.album == b.album
+        && a.cover == b.cover
+        && a.length.map(f64::round) == b.length.map(f64::round)
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum DesktopAction {
     Play,
@@ -63,8 +72,10 @@ pub enum DesktopAction {
     Stop,
     Next,
     Previous,
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     SeekBy(f64),
     SeekTo(f64),
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     SetVolume(f64),
     SetShuffle(bool),
     SetRepeat(String),

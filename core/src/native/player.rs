@@ -50,6 +50,10 @@ impl Player {
         self.queue.locked().tracks.clone()
     }
 
+    pub fn queue_position(&self) -> usize {
+        self.queue.locked().at
+    }
+
     pub fn saved_state(&self, server: &str) -> Option<SavedQueue> {
         let time = self.snapshot().map_or(0.0, |snapshot| snapshot.time);
         let queue = self.queue.locked();

@@ -1,7 +1,8 @@
 use super::types::{
     ApiError, ApiTrack, DevicesResponse, FinderResponse, LibraryItem, LibraryPage, Lyrics,
-    RemoteCommand, TakeCommandsResponse, active_lyric_index, connect_page_url,
-    navidrome_album_id_from_href, resolve_cover_url, sort_album_api_tracks,
+    RadioRequest, RadioResponse, RadioSeed, RemoteCommand, TakeCommandsResponse,
+    active_lyric_index, connect_page_url, navidrome_album_id_from_href, resolve_cover_url,
+    sort_album_api_tracks,
 };
 use soundscape_core::native::Gain;
 use soundscape_core::submit::Failure;
@@ -309,4 +310,48 @@ fn preserves_explicit_gain_and_converts_sub_unity_level() {
         level: 1.0,
     };
     assert_eq!(unity.into_native().gain, None);
+}
+
+#[test]
+fn serializes_radio_requests_and_parses_responses() {
+    let exclude = vec!["nd-1".to_string()];
+    let skip_tracks = vec!["band-one".to_string()];
+
+    let artist_seed = RadioSeed::Artist {
+        artist_id: "band".into(),
+        name: "Band".into(),
+    };
+    let req = serde_json::to_value(RadioRequest::from_seed(
+        &artist_seed,
+        &exclude,
+        &skip_tracks,
+        true,
+    ))
+    .unwrap();
+    assert_eq!(req["artistId"], "band");
+    assert_eq!(req["continuing"], true);
+    assert_eq!(req["exclude"], serde_json::json!(["nd-1"]));
+    assert_eq!(req["skipTracks"], serde_json::json!(["band-one"]));
+    assert!(req.get("trackId").is_none());
+
+    let track_seed = RadioSeed::Track {
+        track_id: "band-one".into(),
+        artist: "Band".into(),
+        title: Some("One".into()),
+    };
+    let track_req =
+        serde_json::to_value(RadioRequest::from_seed(&track_seed, &[], &[], false)).unwrap();
+    assert_eq!(track_req["trackId"], "band-one");
+    assert_eq!(track_req["artist"], "Band");
+    assert_eq!(track_req["title"], "One");
+    assert!(track_req.get("continuing").is_none());
+    assert!(track_req.get("skipTracks").is_none());
+
+    let err_payload: RadioResponse =
+        serde_json::from_str(r#"{"error":"Connect Navidrome to start a radio"}"#).unwrap();
+    assert!(err_payload.songs.is_empty());
+    assert_eq!(
+        err_payload.error.as_deref(),
+        Some("Connect Navidrome to start a radio")
+    );
 }

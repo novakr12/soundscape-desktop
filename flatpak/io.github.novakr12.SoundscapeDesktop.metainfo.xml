@@ -98,6 +98,15 @@
   </supports>
 
   <releases>
+    <release version="0.17.0" date="2026-12-02">
+      <description>
+        <ul>
+          <li>Add the lightweight native iced and tiny-skia player alongside the web window shell</li>
+          <li>Add queue drag-and-drop reordering, a Clear queue action, album and playlist queuing, and continuous song or artist radio with optional autoplay</li>
+          <li>Keep close-to-tray behavior reliable on Wayland desktops</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.16.3" date="2026-12-01">
       <description>
         <ul>

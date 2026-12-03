@@ -605,3 +605,117 @@ fn reports_loading_only_when_playing_and_not_ready() {
         false
     ));
 }
+
+#[test]
+fn removes_and_moves_at_arbitrary_queue_indices() {
+    let mut tracks = named(&["a", "b", "c", "d"]);
+    let mut at = 2usize;
+    let mut unshuffled = Some(vec![
+        ("d".into(), Some("nd-d".into())),
+        ("b".into(), Some("nd-b".into())),
+    ]);
+    assert_eq!(
+        remove_at(&mut tracks, &mut at, 2, None, &mut unshuffled),
+        None
+    );
+    assert_eq!(
+        remove_at(&mut tracks, &mut at, 9, None, &mut unshuffled),
+        None
+    );
+    assert_eq!(
+        remove_at(&mut tracks, &mut at, 0, Some(3), &mut unshuffled),
+        Some((Some(2), false))
+    );
+    assert_eq!(ids(&tracks), ["b", "c", "d"]);
+    assert_eq!(at, 1);
+    assert_eq!(
+        remove_at(&mut tracks, &mut at, 2, Some(2), &mut unshuffled),
+        Some((None, true))
+    );
+    assert_eq!(ids(&tracks), ["b", "c"]);
+    assert_eq!(at, 1);
+
+    let mut list = named(&["a", "b", "c", "d"]);
+    let mut pos = 1usize;
+    assert_eq!(move_at(&mut list, &mut pos, 2, 2, None, "off"), None);
+    assert_eq!(move_at(&mut list, &mut pos, 0, 4, None, "off"), None);
+    assert_eq!(
+        move_at(&mut list, &mut pos, 3, 0, Some(2), "off"),
+        Some((Some(3), false))
+    );
+    assert_eq!(ids(&list), ["d", "a", "b", "c"]);
+    assert_eq!(pos, 2);
+    assert_eq!(
+        move_at(&mut list, &mut pos, 2, 0, Some(3), "off"),
+        Some((None, true))
+    );
+    assert_eq!(ids(&list), ["b", "d", "a", "c"]);
+    assert_eq!(pos, 0);
+    assert_eq!(
+        move_at(&mut list, &mut pos, 3, 1, Some(1), "off"),
+        Some((None, true))
+    );
+    assert_eq!(ids(&list), ["b", "c", "d", "a"]);
+    assert_eq!(pos, 0);
+}
+
+#[test]
+fn enqueues_batches_and_appends_radio_with_trimming() {
+    let mut tracks = named(&["a", "b", "c"]);
+    let mut unshuffled = Some(vec![("c".into(), Some("nd-c".into()))]);
+    assert_eq!(
+        enqueue_many(
+            &mut tracks,
+            0,
+            named(&["x", "y"]),
+            true,
+            Some(1),
+            "off",
+            &mut unshuffled
+        ),
+        (None, true)
+    );
+    assert_eq!(ids(&tracks), ["a", "x", "y", "b", "c"]);
+    assert_eq!(
+        unshuffled,
+        Some(vec![
+            ("x".into(), Some("nd-x".into())),
+            ("y".into(), Some("nd-y".into())),
+            ("c".into(), Some("nd-c".into())),
+        ])
+    );
+
+    assert_eq!(
+        enqueue_many(
+            &mut tracks,
+            0,
+            named(&["z"]),
+            false,
+            Some(1),
+            "off",
+            &mut unshuffled
+        ),
+        (Some(1), false)
+    );
+    assert_eq!(ids(&tracks), ["a", "x", "y", "b", "c", "z"]);
+
+    let initial_names: Vec<String> = (0..95).map(|i| format!("t{i}")).collect();
+    let refs: Vec<&str> = initial_names.iter().map(String::as_str).collect();
+    let mut radio_tracks = named(&refs);
+    let mut at = 40usize;
+    let mut radio_unshuffled = None;
+    let (coming, reload) = append_radio(
+        &mut radio_tracks,
+        &mut at,
+        named(&["r1", "r2", "r3", "r4", "r5", "r6"]),
+        Some(41),
+        "off",
+        &mut radio_unshuffled,
+    );
+    assert!(!reload);
+    assert_eq!(at, 25);
+    assert_eq!(coming, Some(26));
+    assert_eq!(radio_tracks.len(), 86);
+    assert_eq!(radio_tracks[0].track_id, "t15");
+    assert_eq!(radio_tracks.last().unwrap().track_id, "r6");
+}

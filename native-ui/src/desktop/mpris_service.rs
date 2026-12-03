@@ -17,15 +17,6 @@ pub(super) fn micros(seconds: f64) -> i64 {
     (seconds.max(0.0) * 1_000_000.0) as i64
 }
 
-#[cfg(any(target_os = "linux", target_os = "windows"))]
-pub(super) fn same_song(a: &Preview, b: &Preview) -> bool {
-    a.title == b.title
-        && a.artist == b.artist
-        && a.album == b.album
-        && a.cover == b.cover
-        && a.length.map(f64::round) == b.length.map(f64::round)
-}
-
 #[cfg(target_os = "linux")]
 pub(super) fn proxy_cover_preview(
     mut preview: Preview,

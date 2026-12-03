@@ -1,4 +1,4 @@
-use crate::api::{self, ApiError, LibraryItem, LyricsState};
+use crate::api::{self, ApiError, LibraryItem, LyricsState, RadioSeed};
 use crate::app::format::{format_time, push_history};
 use crate::app::{App, Message, Screen, SongDetail};
 use crate::icons::{self, Icon};
@@ -122,11 +122,36 @@ impl App {
             hero_meta = hero_meta.push(text(meta_parts.join(" · ")).size(13).color(muted));
         }
 
+        let radio_seed = RadioSeed::Track {
+            track_id: track.track_id.clone(),
+            artist: track.artist.clone(),
+            title: Some(track.title.clone()),
+        };
+        let radio_label = if self.radio.starting {
+            "Starting radio..."
+        } else {
+            "Start radio"
+        };
+        let mut radio_btn = button(
+            row![
+                icons::icon(Icon::Radio, 15.0, theme.palette().text),
+                text(radio_label).size(13),
+            ]
+            .spacing(6)
+            .align_y(Alignment::Center),
+        )
+        .style(theme::subtle_button)
+        .padding([8, 12]);
+        if !self.radio.starting {
+            radio_btn = radio_btn.on_press(Message::StartRadio(radio_seed));
+        }
+
         let mut actions = row![
             button(text("▶ Play").size(13))
                 .style(theme::play_pill)
                 .padding([8, 18])
                 .on_press(Message::PlayTracks(Arc::clone(&play_pool), 0)),
+            radio_btn,
             button(icons::icon(Icon::PlayNext, 16.0, theme.palette().text))
                 .style(theme::subtle_button)
                 .padding([8, 10])

@@ -1,7 +1,8 @@
 use super::types::{
-    ApiError, DeviceState, DeviceTrack, DeviceUpNext, DevicesResponse, FinderResponse, LibraryPage,
-    LoveResponse, LyricsResponse, LyricsState, RemoteCommand, RemoteDevice, TakeCommandsResponse,
-    ValidateTokenResponse, WaveformResponse, failure_message, resolve_cover_url,
+    ApiError, ApiTrack, DeviceState, DeviceTrack, DeviceUpNext, DevicesResponse, FinderResponse,
+    LibraryPage, LoveResponse, LyricsResponse, LyricsState, RadioRequest, RadioResponse, RadioSeed,
+    RemoteCommand, RemoteDevice, TakeCommandsResponse, ValidateTokenResponse, WaveformResponse,
+    failure_message, resolve_cover_url,
 };
 use image::imageops::FilterType;
 use soundscape_core::native::{Snapshot, Track};
@@ -288,4 +289,47 @@ pub async fn leave_device(server: &Url, token: &str, id: &str) {
         let payload = serde_json::json!({ "id": id });
         let _ = server::answer(server::client().post(target).json(&payload), token).await;
     }
+}
+
+pub async fn fetch_radio(
+    server: &Url,
+    token: &str,
+    seed: &RadioSeed,
+    exclude: &[String],
+    skip_tracks: &[String],
+    continuing: bool,
+) -> Result<Vec<Track>, ApiError> {
+    let target = server::address(server, "/api/radio").map_err(ApiError::from)?;
+    let payload = RadioRequest::from_seed(seed, exclude, skip_tracks, continuing);
+    let response = server::client()
+        .post(target)
+        .timeout(std::time::Duration::from_secs(30))
+        .header("authorization", format!("Token {token}"))
+        .json(&payload)
+        .send()
+        .await
+        .map_err(|_| ApiError::Message("Could not reach the Soundscape server.".into()))?;
+    let status = response.status();
+    if status.as_u16() == 401 || status.as_u16() == 403 {
+        return Err(ApiError::SignedOut);
+    }
+    let parsed: RadioResponse = response.json().await.map_err(|_| {
+        ApiError::Message(if status.is_success() {
+            "Unexpected response from /api/radio.".into()
+        } else {
+            "The radio couldn't start.".into()
+        })
+    })?;
+    if !status.is_success() {
+        return Err(ApiError::Message(
+            parsed
+                .error
+                .unwrap_or_else(|| "The radio couldn't start.".into()),
+        ));
+    }
+    Ok(parsed
+        .songs
+        .into_iter()
+        .map(ApiTrack::into_native)
+        .collect())
 }

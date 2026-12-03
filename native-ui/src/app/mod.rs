@@ -11,6 +11,7 @@ mod lyrics;
 mod playback;
 mod player_bar;
 mod queue;
+mod radio;
 mod settings;
 mod state;
 mod theater;
@@ -21,12 +22,13 @@ use devices::{generate_device_id, is_valid_device_id};
 use format::push_history;
 use settings::{BounceChoice, CrossfadeChoice, StyleChoice, saved_crossfade};
 use state::{
-    DeviceSyncState, FinderState, LyricsViewState, NavState, PlaybackPrefs, SetupState,
+    DeviceSyncState, FinderState, LyricsViewState, NavState, PlaybackPrefs, RadioState, SetupState,
     SocialState, TrackExtras, WindowState,
 };
 
 use crate::api::{
-    self, ApiError, FinderResponse, LibraryPage, LyricsState, RemoteCommand, RemoteDevice,
+    self, ApiError, FinderResponse, LibraryPage, LyricsState, RadioSeed, RemoteCommand,
+    RemoteDevice,
 };
 use crate::covers::CoverCache;
 use crate::desktop::{DesktopBridge, ExternalScrobbleStatus};
@@ -139,6 +141,7 @@ pub struct ArtistAlbumCard {
 
 #[derive(Debug, Clone, Default)]
 pub struct ArtistDetail {
+    pub artist_id: Option<String>,
     pub name: String,
     pub cover: Option<String>,
     pub plays: Option<u64>,
@@ -219,6 +222,8 @@ pub enum Message {
     PlayTracks(Arc<[Track]>, usize),
     PlayShuffled(Arc<[Track]>),
     EnqueueTrack(Track, bool),
+    EnqueueTracks(Arc<[Track]>, bool),
+    ClearQueue,
     PlayFolderNode(String),
     FolderPlayLoaded(String, Result<LibraryPage, ApiError>),
     TogglePlayPause,
@@ -249,7 +254,19 @@ pub enum Message {
     QueueJump(usize),
     QueueMove(usize, usize),
     QueueRemove(usize),
+    StartRadio(RadioSeed),
+    StopRadio,
+    RadioStarted {
+        generation: u64,
+        seed: RadioSeed,
+        result: Result<Vec<Track>, ApiError>,
+    },
+    RadioRefilled {
+        generation: u64,
+        result: Result<Vec<Track>, ApiError>,
+    },
     ToggleLevelling(bool),
+    ToggleAutoplay(bool),
     CrossfadePicked(CrossfadeChoice),
     ToggleEqualizer(bool),
     EqBandChanged(usize, f64),
@@ -290,6 +307,8 @@ pub struct App {
     player: Option<Player>,
     snapshot: Option<Snapshot>,
     queue_tracks: Vec<Track>,
+    queue_position: usize,
+    radio: RadioState,
     extras: TrackExtras,
     lyrics: LyricsViewState,
     playback: PlaybackPrefs,
@@ -388,6 +407,8 @@ impl App {
             player: None,
             snapshot: None,
             queue_tracks: Vec::new(),
+            queue_position: 0,
+            radio: RadioState::default(),
             extras: TrackExtras {
                 waveform_track_id: None,
                 waveform_peaks: None,

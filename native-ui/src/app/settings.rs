@@ -179,6 +179,9 @@ impl App {
                 toggler(self.playback.levelling)
                     .label("ReplayGain volume levelling")
                     .on_toggle(Message::ToggleLevelling),
+                toggler(self.config.autoplay)
+                    .label("Autoplay similar songs when the queue ends")
+                    .on_toggle(Message::ToggleAutoplay),
                 row![
                     column![
                         text("Crossfade").size(14),

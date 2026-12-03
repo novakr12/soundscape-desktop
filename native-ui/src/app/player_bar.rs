@@ -1,3 +1,4 @@
+use crate::api::RadioSeed;
 use crate::app::format::{format_sleep_badge, format_time};
 use crate::app::{App, Message, Screen};
 use crate::canvas::{VisualizerCanvas, WaveformCanvas};
@@ -71,10 +72,8 @@ impl App {
         }
 
         if let Some(s) = &self.snapshot {
-            let queue_pos = self
-                .queue_tracks
-                .iter()
-                .position(|t| t.track_id == s.track.track_id);
+            let queue_pos =
+                (self.queue_position < self.queue_tracks.len()).then_some(self.queue_position);
             let position = queue_pos
                 .filter(|_| self.queue_tracks.len() > 1)
                 .map(|pos| format!(" · {} of {}", pos + 1, self.queue_tracks.len()))
@@ -272,7 +271,34 @@ impl App {
             Screen::Devices
         };
 
+        let radio_on = self.radio.active.is_some();
+        let radio_msg = if radio_on {
+            Some(Message::StopRadio)
+        } else if self.radio.starting {
+            None
+        } else {
+            self.snapshot.as_ref().map(|s| {
+                Message::StartRadio(RadioSeed::Track {
+                    track_id: s.track.track_id.clone(),
+                    artist: s.track.artist.clone(),
+                    title: Some(s.track.title.clone()),
+                })
+            })
+        };
+
         right = right
+            .push(
+                button(icons::toggle_icon(
+                    Icon::Radio,
+                    17.0,
+                    radio_on,
+                    accent,
+                    muted,
+                ))
+                .style(theme::icon_button)
+                .padding([5, 7])
+                .on_press_maybe(radio_msg),
+            )
             .push(
                 button(icons::toggle_icon(
                     Icon::Queue,

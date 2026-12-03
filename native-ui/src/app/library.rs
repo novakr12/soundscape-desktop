@@ -206,6 +206,11 @@ impl App {
                         meta_col = meta_col.push(text(artist).size(14).color(muted));
                     }
                     meta_col = meta_col.push(text(summary).size(13).color(muted));
+                    let queue_label = if self.nav.current_node.starts_with("playlist:") {
+                        "Queue playlist"
+                    } else {
+                        "Queue album"
+                    };
                     meta_col = meta_col.push(
                         row![
                             button(text("▶ Play").size(13))
@@ -216,6 +221,17 @@ impl App {
                                 .style(theme::subtle_button)
                                 .padding([8, 14])
                                 .on_press(Message::PlayShuffled(Arc::clone(&song_pool))),
+                            button(
+                                row![
+                                    icons::icon(Icon::QueueAdd, 15.0, theme.palette().text),
+                                    text(queue_label).size(13),
+                                ]
+                                .spacing(6)
+                                .align_y(Alignment::Center),
+                            )
+                            .style(theme::subtle_button)
+                            .padding([8, 14])
+                            .on_press(Message::EnqueueTracks(Arc::clone(&song_pool), false)),
                         ]
                         .spacing(8)
                         .padding([6, 0]),

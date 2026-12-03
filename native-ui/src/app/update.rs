@@ -155,6 +155,19 @@ impl App {
                 }
                 self.update(Message::PlayTracks(Arc::from([track]), 0))
             }
+            Message::EnqueueTracks(tracks, next) => {
+                if tracks.is_empty() {
+                    return Task::none();
+                }
+                if self.player.is_some() {
+                    self.send_command(Command::EnqueueMany(tracks.to_vec(), next));
+                    self.sync_player_state();
+                    self.persist_queue();
+                    return Task::none();
+                }
+                self.update(Message::PlayTracks(tracks, 0))
+            }
+            Message::ClearQueue => self.on_clear_queue(),
             Message::PlayFolderNode(node) => {
                 let (Some(server_url), Some(tok)) = (self.server.clone(), self.token.clone())
                 else {
@@ -323,28 +336,46 @@ impl App {
             }
             Message::RemoteCommandDone(result) => self.on_remote_command_done(result),
             Message::QueueJump(index) => {
-                self.send_command(Command::Jump(index));
+                self.send_command(Command::JumpAt(index));
                 self.sync_player_state();
                 self.persist_queue();
                 Task::batch(self.refresh_current_track_meta())
             }
             Message::QueueMove(from, to) => {
-                self.send_command(Command::Move(from, to));
+                self.send_command(Command::MoveAt(from, to));
                 self.sync_player_state();
                 self.persist_queue();
                 Task::none()
             }
             Message::QueueRemove(index) => {
-                self.send_command(Command::Remove(index));
+                self.send_command(Command::RemoveAt(index));
                 self.sync_player_state();
                 self.persist_queue();
                 Task::none()
+            }
+            Message::StartRadio(seed) => self.on_start_radio(seed),
+            Message::StopRadio => {
+                self.stop_radio();
+                Task::none()
+            }
+            Message::RadioStarted {
+                generation,
+                seed,
+                result,
+            } => self.on_radio_started(generation, seed, result),
+            Message::RadioRefilled { generation, result } => {
+                self.on_radio_refilled(generation, result)
             }
             Message::ToggleLevelling(on) => {
                 self.playback.levelling = on;
                 self.config.levelling = on;
                 keyring::save(&self.config, &self.dir, self.in_keyring);
                 self.push_settings();
+                Task::none()
+            }
+            Message::ToggleAutoplay(on) => {
+                self.config.autoplay = on;
+                keyring::save(&self.config, &self.dir, self.in_keyring);
                 Task::none()
             }
             Message::CrossfadePicked(choice) => {

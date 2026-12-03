@@ -1,6 +1,7 @@
 use crate::api::{self, ApiError, ApiTrack, LibraryItem};
 use crate::app::format::format_total_duration;
 use crate::app::{AlbumDetail, App, Message};
+use crate::icons::{self, Icon};
 use crate::smooth_scroll::smooth_scroll;
 use crate::theme;
 use iced::widget::{Column, button, column, container, row, scrollable, text};
@@ -99,6 +100,17 @@ impl App {
                         .style(theme::subtle_button)
                         .padding([8, 14])
                         .on_press(Message::PlayShuffled(Arc::clone(&track_pool))),
+                    button(
+                        row![
+                            icons::icon(Icon::QueueAdd, 15.0, theme.palette().text),
+                            text("Queue album").size(13),
+                        ]
+                        .spacing(6)
+                        .align_y(Alignment::Center),
+                    )
+                    .style(theme::subtle_button)
+                    .padding([8, 14])
+                    .on_press(Message::EnqueueTracks(Arc::clone(&track_pool), false)),
                 ]
                 .spacing(8)
                 .padding([4, 0]),

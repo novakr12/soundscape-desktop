@@ -12,6 +12,8 @@ pub enum Icon {
     Repeat,
     RepeatOne,
     Queue,
+    Radio,
+    Grip,
     Lyrics,
     Devices,
     SpeakerMute,
@@ -309,6 +311,27 @@ impl<Message> Program<Message> for IconCanvas {
                     b.close();
                 });
                 frame.fill(&tri, c);
+            }
+            Icon::Radio => {
+                frame.fill(&Path::circle(pt(s, 12.0, 12.0), 2.1 * s), c);
+                let waves = Path::new(|b| {
+                    b.move_to(pt(s, 8.2, 8.2));
+                    b.quadratic_curve_to(pt(s, 6.0, 12.0), pt(s, 8.2, 15.8));
+                    b.move_to(pt(s, 5.2, 5.6));
+                    b.quadratic_curve_to(pt(s, 2.2, 12.0), pt(s, 5.2, 18.4));
+                    b.move_to(pt(s, 15.8, 8.2));
+                    b.quadratic_curve_to(pt(s, 18.0, 12.0), pt(s, 15.8, 15.8));
+                    b.move_to(pt(s, 18.8, 5.6));
+                    b.quadratic_curve_to(pt(s, 21.8, 12.0), pt(s, 18.8, 18.4));
+                });
+                frame.stroke(&waves, stroke_style(s, 1.8, c));
+            }
+            Icon::Grip => {
+                for x in [9.0, 15.0] {
+                    for y in [6.5, 12.0, 17.5] {
+                        frame.fill(&Path::circle(pt(s, x, y), 1.45 * s), c);
+                    }
+                }
             }
             Icon::Lyrics => {
                 for (x, y, w) in [(3.0, 5.0, 11.0), (3.0, 10.0, 11.0), (3.0, 15.0, 7.0)] {

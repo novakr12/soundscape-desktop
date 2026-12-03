@@ -5,9 +5,11 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 METAINFO = ROOT / "flatpak" / "io.github.novakr12.SoundscapeDesktop.metainfo.xml"
+NATIVE_METAINFO = ROOT / "flatpak" / "io.github.novakr12.SoundscapeNative.metainfo.xml"
 MANIFESTS = (
     "Cargo.toml",
     "core/Cargo.toml",
+    "native-ui/Cargo.toml",
     "protocol/Cargo.toml",
     "window/Cargo.toml",
 )
@@ -38,9 +40,15 @@ def main():
     ]
     releases = ElementTree.parse(METAINFO).getroot().findall("./releases/release")
     newest = releases[0].get("version") if releases else None
+    native_releases = ElementTree.parse(NATIVE_METAINFO).getroot().findall("./releases/release")
+    native_newest = native_releases[0].get("version") if native_releases else None
     problems = [
         f"{name} says {found}"
-        for name, found in (*versions, ("the newest metainfo release", newest))
+        for name, found in (
+            *versions,
+            ("the newest metainfo release", newest),
+            ("the newest native metainfo release", native_newest),
+        )
         if found != version
     ]
     if problems:
@@ -51,11 +59,14 @@ def main():
     lines += [
         "## Install",
         "",
-        f"Download `soundscape-desktop-{version}-x86_64.flatpak` below and run:",
+        f"Download `soundscape-desktop-{version}-x86_64.flatpak` (or `soundscape-native-{version}-x86_64.flatpak` for the native player) below and run:",
         "",
         "```",
         f"flatpak install --user soundscape-desktop-{version}-x86_64.flatpak",
+        f"flatpak install --user soundscape-native-{version}-x86_64.flatpak",
         "```",
+        "",
+        f"On Windows, download `soundscape-desktop-{version}-x86_64-setup.exe` or `soundscape-desktop-{version}-x86_64-portable.zip`.",
         "",
         "You need a Soundscape server new enough to have desktop app support.",
     ]

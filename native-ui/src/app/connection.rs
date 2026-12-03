@@ -85,8 +85,12 @@ impl App {
             }
         }
         self.token = None;
+        self.stop_radio();
+        self.radio.gave_up_on = None;
         self.player = None;
         self.snapshot = None;
+        self.queue_tracks.clear();
+        self.queue_position = 0;
         self.nav.page = None;
         self.nav.page_loading = false;
         self.nav.page_error = None;
@@ -130,9 +134,12 @@ impl App {
                 api::leave_device(&server_url, &tok, &id).await;
             });
         }
+        self.stop_radio();
+        self.radio.gave_up_on = None;
         self.player = None;
         self.snapshot = None;
         self.queue_tracks.clear();
+        self.queue_position = 0;
         self.lyrics.last_frame = None;
         self.nav.page = None;
         self.nav.sidebar_playlists.clear();

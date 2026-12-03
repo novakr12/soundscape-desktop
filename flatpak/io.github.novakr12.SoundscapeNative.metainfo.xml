@@ -34,6 +34,14 @@
   <content_rating type="oars-1.1" />
 
   <releases>
+    <release version="0.17.0" date="2026-12-02">
+      <description>
+        <ul>
+          <li>Add drag-and-drop queue reordering, a Clear queue action, and whole-album queuing</li>
+          <li>Add song and artist radio with continuous background refill and an autoplay toggle</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.16.3" date="2026-12-02">
       <description>
         <ul>

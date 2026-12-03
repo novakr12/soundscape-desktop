@@ -7,6 +7,7 @@ use crate::submit::Failure;
 use crate::AppState;
 #[cfg(any(target_os = "linux", test))]
 use serde::Deserialize;
+#[cfg(target_os = "linux")]
 use soundscape_protocol::Locked;
 #[cfg(target_os = "linux")]
 use std::collections::HashMap;

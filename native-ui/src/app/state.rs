@@ -1,4 +1,4 @@
-use crate::api::{FinderResponse, LibraryPage, LyricsState, RemoteDevice};
+use crate::api::{FinderResponse, LibraryPage, LyricsState, RadioSeed, RemoteDevice};
 use crate::app::{AlbumDetail, ArtistDetail, Screen, SongDetail};
 use iced::window;
 use soundscape_core::friends::Friend;
@@ -88,4 +88,15 @@ pub(super) struct TrackExtras {
     pub waveform_peaks: Option<Vec<u8>>,
     pub loved_track_id: Option<String>,
     pub loved: bool,
+}
+
+#[derive(Default)]
+pub(super) struct RadioState {
+    pub active: Option<RadioSeed>,
+    pub starting: bool,
+    pub refilling: bool,
+    pub generation: u64,
+    pub history: Vec<(String, Option<String>)>,
+    pub gave_up_on: Option<String>,
+    pub retry_after: Option<std::time::Instant>,
 }

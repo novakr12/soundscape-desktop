@@ -14,7 +14,6 @@ use windows::Media::{
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::System::WinRT::ISystemMediaTransportControlsInterop;
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW, MSG,
@@ -22,6 +21,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_OVERLAPPEDWINDOW,
 };
 use windows::core::{HSTRING, w};
+use windows_sys::Win32::System::Threading::GetCurrentThreadId;
 
 const WM_TRAY_UPDATE: u32 = WM_APP + 1;
 const WM_SMTC_UPDATE: u32 = WM_APP + 2;
@@ -464,13 +464,13 @@ pub fn start(accent: Option<u32>, tx: Sender<DesktopAction>) {
             let _ = TRAY_THREAD_ID.set(tid);
             apply_tray(&tray, &shared);
 
-            let mut msg: MSG = unsafe { std::mem::zeroed() };
-            while unsafe { GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) } > 0 {
+            let mut msg = MSG::default();
+            while unsafe { GetMessageW(&mut msg, None, 0, 0).0 } > 0 {
                 if msg.message == WM_TRAY_UPDATE {
                     apply_tray(&tray, &shared);
                 }
                 unsafe {
-                    TranslateMessage(&msg);
+                    let _ = TranslateMessage(&msg);
                     DispatchMessageW(&msg);
                 }
             }
@@ -492,7 +492,7 @@ pub fn update_summary(summary: TraySummary) {
     }
     if let Some(&tid) = TRAY_THREAD_ID.get() {
         unsafe {
-            PostThreadMessageW(tid, WM_TRAY_UPDATE, 0, 0);
+            let _ = PostThreadMessageW(tid, WM_TRAY_UPDATE, WPARAM(0), LPARAM(0));
         }
     }
 }
@@ -508,7 +508,7 @@ pub fn recolor(accent: Option<u32>) {
     }
     if let Some(&tid) = TRAY_THREAD_ID.get() {
         unsafe {
-            PostThreadMessageW(tid, WM_TRAY_UPDATE, 0, 0);
+            let _ = PostThreadMessageW(tid, WM_TRAY_UPDATE, WPARAM(0), LPARAM(0));
         }
     }
 }
@@ -535,7 +535,7 @@ pub fn publish_smtc(preview: Option<Preview>) {
 pub fn shutdown() {
     if let Some(&tid) = TRAY_THREAD_ID.get() {
         unsafe {
-            PostThreadMessageW(tid, WM_QUIT, 0, 0);
+            let _ = PostThreadMessageW(tid, WM_QUIT, WPARAM(0), LPARAM(0));
         }
     }
     let raw = SMTC_HWND.swap(0, Ordering::AcqRel);

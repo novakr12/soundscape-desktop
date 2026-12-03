@@ -10,9 +10,13 @@ impl Engine {
                 | Command::Shuffle(_)
                 | Command::Sleep(_)
                 | Command::Enqueue(..)
+                | Command::EnqueueMany(..)
+                | Command::AppendRadio(_)
                 | Command::TrackInfo { .. }
                 | Command::Remove(_)
+                | Command::RemoveAt(_)
                 | Command::Move(..)
+                | Command::MoveAt(..)
         ) {
             self.drop_outgoing();
             if self.fade.is_some() {
@@ -102,6 +106,43 @@ impl Engine {
                 queue.tracks.insert(at, *track);
                 queue.coming = shifted(queue.coming, at);
             }
+            Command::EnqueueMany(batch, next) => {
+                let needs_reload = {
+                    let mut queue = self.queue.locked();
+                    let at = queue.at;
+                    let coming = queue.coming;
+                    let repeat = queue.repeat.clone();
+                    let Queue {
+                        tracks, unshuffled, ..
+                    } = &mut *queue;
+                    let (next_coming, reload) =
+                        enqueue_many(tracks, at, batch, next, coming, &repeat, unshuffled);
+                    queue.coming = next_coming;
+                    reload
+                };
+                if needs_reload {
+                    self.reload_current_in_place();
+                }
+            }
+            Command::AppendRadio(batch) => {
+                let needs_reload = {
+                    let mut queue = self.queue.locked();
+                    let mut at = queue.at;
+                    let coming = queue.coming;
+                    let repeat = queue.repeat.clone();
+                    let Queue {
+                        tracks, unshuffled, ..
+                    } = &mut *queue;
+                    let (next_coming, reload) =
+                        append_radio(tracks, &mut at, batch, coming, &repeat, unshuffled);
+                    queue.at = at;
+                    queue.coming = next_coming;
+                    reload
+                };
+                if needs_reload {
+                    self.reload_current_in_place();
+                }
+            }
             Command::Settings {
                 volume,
                 muted,
@@ -156,6 +197,12 @@ impl Engine {
                     }
                 }
             }
+            Command::JumpAt(target) => {
+                let length = self.queue.locked().tracks.len();
+                if target < length && !self.promote_standby_for(target, None) {
+                    self.load(target, 0.0);
+                }
+            }
             Command::Remove(ahead) => {
                 let needs_reload = {
                     let mut queue = self.queue.locked();
@@ -177,6 +224,28 @@ impl Engine {
                     self.reload_current_in_place();
                 }
             }
+            Command::RemoveAt(target) => {
+                let needs_reload = {
+                    let mut queue = self.queue.locked();
+                    let mut at = queue.at;
+                    let coming = queue.coming;
+                    let Queue {
+                        tracks, unshuffled, ..
+                    } = &mut *queue;
+                    if let Some((next_coming, reload)) =
+                        remove_at(tracks, &mut at, target, coming, unshuffled)
+                    {
+                        queue.at = at;
+                        queue.coming = next_coming;
+                        reload
+                    } else {
+                        false
+                    }
+                };
+                if needs_reload {
+                    self.reload_current_in_place();
+                }
+            }
             Command::Move(from, to) => {
                 let needs_reload = {
                     let mut queue = self.queue.locked();
@@ -186,6 +255,26 @@ impl Engine {
                     if let Some((next_coming, reload)) =
                         move_upcoming(&mut queue.tracks, at, from, to, coming, &repeat)
                     {
+                        queue.coming = next_coming;
+                        reload
+                    } else {
+                        false
+                    }
+                };
+                if needs_reload {
+                    self.reload_current_in_place();
+                }
+            }
+            Command::MoveAt(from, to) => {
+                let needs_reload = {
+                    let mut queue = self.queue.locked();
+                    let mut at = queue.at;
+                    let coming = queue.coming;
+                    let repeat = queue.repeat.clone();
+                    if let Some((next_coming, reload)) =
+                        move_at(&mut queue.tracks, &mut at, from, to, coming, &repeat)
+                    {
+                        queue.at = at;
                         queue.coming = next_coming;
                         reload
                     } else {

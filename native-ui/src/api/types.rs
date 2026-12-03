@@ -497,3 +497,93 @@ pub fn sort_album_items(items: &mut [LibraryItem]) {
         LibraryItem::Folder { .. } => (0u8, (0, 0)),
     });
 }
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RadioSeed {
+    Track {
+        track_id: String,
+        artist: String,
+        title: Option<String>,
+    },
+    Artist {
+        artist_id: String,
+        name: String,
+    },
+}
+
+impl RadioSeed {
+    pub fn label(&self) -> String {
+        match self {
+            Self::Track { title, artist, .. } => title
+                .as_deref()
+                .filter(|t| !t.trim().is_empty())
+                .unwrap_or(artist.as_str())
+                .to_string(),
+            Self::Artist { name, .. } => name.clone(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct RadioRequest<'a> {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub track_id: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub artist_id: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub artist: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub continuing: Option<bool>,
+    pub exclude: &'a [String],
+    #[serde(skip_serializing_if = "slice_is_empty")]
+    pub skip_tracks: &'a [String],
+}
+
+fn slice_is_empty(values: &&[String]) -> bool {
+    values.is_empty()
+}
+
+impl<'a> RadioRequest<'a> {
+    pub(super) fn from_seed(
+        seed: &'a RadioSeed,
+        exclude: &'a [String],
+        skip_tracks: &'a [String],
+        continuing: bool,
+    ) -> Self {
+        match seed {
+            RadioSeed::Track {
+                track_id,
+                artist,
+                title,
+            } => Self {
+                track_id: Some(track_id.as_str()),
+                artist_id: None,
+                artist: (!artist.trim().is_empty()).then_some(artist.as_str()),
+                title: title.as_deref().filter(|t| !t.trim().is_empty()),
+                continuing: continuing.then_some(true),
+                exclude,
+                skip_tracks,
+            },
+            RadioSeed::Artist { artist_id, .. } => Self {
+                track_id: None,
+                artist_id: Some(artist_id.as_str()),
+                artist: None,
+                title: None,
+                continuing: continuing.then_some(true),
+                exclude,
+                skip_tracks,
+            },
+        }
+    }
+}
+
+#[derive(Debug, Deserialize)]
+pub(super) struct RadioResponse {
+    #[serde(default)]
+    pub songs: Vec<ApiTrack>,
+    #[serde(default)]
+    pub error: Option<String>,
+}

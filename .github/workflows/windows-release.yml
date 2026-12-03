@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Windows release version (e.g. 0.0.4)"
+        description: "Windows release version (e.g. 0.0.5)"
         type: string
-        default: "0.0.4"
+        default: "0.0.5"
         required: true
       publish:
         description: "Create GitHub pre-release"
@@ -20,6 +20,9 @@ on:
 concurrency:
   group: windows-release-${{ github.ref }}
   cancel-in-progress: false
+
+permissions:
+  contents: read
 
 jobs:
   build:
@@ -108,6 +111,9 @@ jobs:
         run: |
           $version = $env:SOUNDSCAPE_VERSION
           & "windows\bundle-gstreamer.ps1" -GstRoot $env:GSTREAMER_1_0_ROOT_MSVC_X86_64 -BuildDir "target\release" -OutDir "dist\windows\soundscape-desktop"
+          if (-not (Test-Path "dist\windows\soundscape-desktop\soundscape-native.exe")) {
+            throw "Expected bundled soundscape-native.exe in dist\windows\soundscape-desktop"
+          }
           $zipName = "soundscape-desktop-$version-x86_64-portable.zip"
           $exeName = "soundscape-desktop-$version-x86_64-setup.exe"
           $zip = Join-Path "dist\windows" $zipName

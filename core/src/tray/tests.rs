@@ -1,6 +1,6 @@
 use super::{
-    escape_mnemonic, listening_text, pause_text, song_actions, status_text, tooltip,
-    window_picture, FIX_TEXT, LONGEST, LOVE_TEXT, PAUSE_TEXT, SKIP_TEXT,
+    escape_mnemonic, listening_text, song_actions, status_text, window_picture, LONGEST, LOVE_TEXT,
+    SKIP_TEXT,
 };
 use crate::config::Config;
 use crate::scrobble::Track;
@@ -9,7 +9,7 @@ use crate::scrobbler::Status;
 #[cfg(target_os = "linux")]
 use super::linux::{friends_items, icons, menu, music_items, players_items};
 #[cfg(target_os = "linux")]
-use super::View;
+use super::{pause_text, tooltip, View, FIX_TEXT, PAUSE_TEXT};
 #[cfg(target_os = "linux")]
 use crate::friends::Friend;
 #[cfg(target_os = "linux")]

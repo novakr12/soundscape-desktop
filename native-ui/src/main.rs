@@ -6,6 +6,8 @@ mod canvas;
 mod covers;
 mod desktop;
 mod drag_list;
+#[cfg(not(target_os = "windows"))]
+mod gpu_env;
 mod icons;
 mod one_line;
 mod smooth_scroll;
@@ -50,44 +52,11 @@ pub fn app_icon(accent: Option<u32>) -> Option<window::Icon> {
     window::icon::from_rgba(icon.rgba, icon.width, icon.height).ok()
 }
 
-#[cfg(not(target_os = "windows"))]
-fn skip_unneeded_vulkan() {
-    if std::env::var_os("VK_LOADER_DRIVERS_DISABLE").is_none() {
-        let skip = vulkan_drivers_to_skip(&gpu_vendors());
-        unsafe {
-            std::env::set_var("VK_LOADER_DRIVERS_DISABLE", skip);
-        }
-    }
-}
-
-#[cfg(not(target_os = "windows"))]
-const AMD_PCI_VENDOR: &str = "0x1002";
-
-#[cfg(not(target_os = "windows"))]
-fn gpu_vendors() -> Vec<String> {
-    std::fs::read_dir("/sys/class/drm")
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter_map(|card| std::fs::read_to_string(card.path().join("device/vendor")).ok())
-        .map(|vendor| vendor.trim().to_string())
-        .collect()
-}
-
-#[cfg(not(target_os = "windows"))]
-fn vulkan_drivers_to_skip(gpu_vendors: &[String]) -> String {
-    let mut skip = vec!["*lvp*", "*dzn*", "*swiftshader*"];
-    if !gpu_vendors.iter().any(|vendor| vendor == AMD_PCI_VENDOR) {
-        skip.push("*radeon*");
-    }
-    skip.join(",")
-}
-
 fn main() -> iced::Result {
     #[cfg(target_os = "windows")]
     setup_gstreamer();
     #[cfg(not(target_os = "windows"))]
-    skip_unneeded_vulkan();
+    gpu_env::trim_unused_drivers();
 
     let Some(_primary) = desktop::try_claim_primary() else {
         return Ok(());
@@ -98,17 +67,4 @@ fn main() -> iced::Result {
         .theme(App::window_theme)
         .subscription(App::subscription)
         .run()
-}
-
-#[cfg(all(test, not(target_os = "windows")))]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn skips_the_amd_driver_only_without_an_amd_gpu() {
-        let nvidia = vulkan_drivers_to_skip(&["0x10de".into()]);
-        assert!(nvidia.contains("*radeon*") && nvidia.contains("*lvp*"));
-        let amd = vulkan_drivers_to_skip(&["0x10de".into(), AMD_PCI_VENDOR.into()]);
-        assert!(!amd.contains("*radeon*") && amd.contains("*lvp*"));
-    }
 }

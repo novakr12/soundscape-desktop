@@ -555,6 +555,11 @@ impl App {
             min_size: Some(iced::Size::new(760.0, 520.0)),
             icon: crate::app_icon(self.config.icon_accent),
             exit_on_close_request: false,
+            #[cfg(target_os = "linux")]
+            platform_specific: window::settings::PlatformSpecific {
+                application_id: "io.github.novakr12.SoundscapeNative".into(),
+                ..Default::default()
+            },
             ..window::Settings::default()
         }
     }

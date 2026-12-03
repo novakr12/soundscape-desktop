@@ -98,6 +98,15 @@
   </supports>
 
   <releases>
+    <release version="0.17.1" date="2026-12-03">
+      <description>
+        <ul>
+          <li>Fix the Soundscape Native taskbar and MPRIS icon on Wayland/Linux by setting its application ID, StartupWMClass, and MPRIS desktop entry</li>
+          <li>Embed the app icon in the Windows native player binary and add Start Menu and Desktop shortcuts for Soundscape Native</li>
+          <li>Reduce Soundscape Native memory usage by trimming unused GPU drivers and capping the cover art cache</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.17.0" date="2026-12-02">
       <description>
         <ul>

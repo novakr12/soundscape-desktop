@@ -10,4 +10,4 @@ Categories=AudioVideo;Audio;Player;
 Keywords=music;player;scrobble;listenbrainz;soundscape;navidrome;
 StartupNotify=true
 SingleMainWindow=true
-StartupWMClass=soundscape-native
+StartupWMClass=io.github.novakr12.SoundscapeNative

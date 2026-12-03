@@ -1,6 +1,6 @@
 [package]
 name = "soundscape-native"
-version = "0.17.0"
+version = "0.17.1"
 edition = "2024"
 publish = false
 
@@ -40,6 +40,9 @@ features = ["dx12"]
 [target.'cfg(target_os = "linux")'.dependencies]
 zbus = { version = "5", default-features = false, features = ["tokio"] }
 ksni = { version = "0.3", default-features = false, features = ["tokio"] }
+
+[target.'cfg(target_os = "windows")'.build-dependencies]
+winresource = "0.1"
 
 [target.'cfg(target_os = "windows")'.dependencies]
 tray-icon = { version = "0.27", default-features = false }

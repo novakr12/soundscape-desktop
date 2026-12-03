@@ -8993,7 +8993,7 @@ dependencies = [
 
 [[package]]
 name = "soundscape-core"
-version = "0.17.0"
+version = "0.17.1"
 dependencies = [
  "futures-util",
  "gethostname",
@@ -9018,7 +9018,7 @@ dependencies = [
 
 [[package]]
 name = "soundscape-desktop"
-version = "0.17.0"
+version = "0.17.1"
 dependencies = [
  "ab_glyph",
  "fontdb 0.24.0",
@@ -9039,7 +9039,7 @@ dependencies = [
 
 [[package]]
 name = "soundscape-native"
-version = "0.17.0"
+version = "0.17.1"
 dependencies = [
  "iced",
  "image",
@@ -9057,12 +9057,13 @@ dependencies = [
  "wgpu",
  "windows 0.62.2",
  "windows-sys 0.61.2",
+ "winresource",
  "zbus",
 ]
 
 [[package]]
 name = "soundscape-protocol"
-version = "0.17.0"
+version = "0.17.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -9071,7 +9072,7 @@ dependencies = [
 
 [[package]]
 name = "soundscape-window"
-version = "0.17.0"
+version = "0.17.1"
 dependencies = [
  "euclid",
  "libc",

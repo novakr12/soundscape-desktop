@@ -110,7 +110,7 @@ impl MprisRoot {
 
     #[zbus(property)]
     pub(super) fn desktop_entry(&self) -> String {
-        "io.github.novakr12.SoundscapeDesktop".into()
+        "io.github.novakr12.SoundscapeNative".into()
     }
 
     #[zbus(property)]

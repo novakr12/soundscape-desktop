@@ -3,7 +3,7 @@ use iced::widget::image::Handle;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::time::{Duration, Instant};
 
-pub const MAX_COVERS: usize = 512;
+pub const MAX_COVERS: usize = 192;
 const FAILED_RETRY_SECS: u64 = 15;
 
 #[derive(Default)]

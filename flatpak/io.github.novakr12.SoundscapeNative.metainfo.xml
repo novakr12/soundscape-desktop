@@ -34,6 +34,15 @@
   <content_rating type="oars-1.1" />
 
   <releases>
+    <release version="0.17.1" date="2026-12-03">
+      <description>
+        <ul>
+          <li>Set the Wayland application ID, StartupWMClass, and MPRIS desktop entry so the Soundscape icon displays properly in Linux taskbars and media widgets</li>
+          <li>Embed the app icon in the Windows binary and add Start Menu and Desktop shortcuts for Soundscape Native</li>
+          <li>Reduce native memory usage by trimming unused GPU drivers and lowering the in-memory cover cache limit</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.17.0" date="2026-12-02">
       <description>
         <ul>

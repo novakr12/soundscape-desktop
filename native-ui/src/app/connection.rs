@@ -66,6 +66,7 @@ impl App {
                     self.update(Message::LoadNode("albums:added".into())),
                     self.fetch_sidebar_playlists(),
                     self.update(Message::RefreshDevices),
+                    self.send_device_report(),
                     self.update(Message::SocialPollTick),
                 ]);
             }
@@ -159,6 +160,8 @@ impl App {
         self.lyrics.scroll_target = 0.0;
         self.devices.list.clear();
         self.devices.error = None;
+        self.devices.last_report_key = None;
+        self.devices.report_gen = self.devices.report_gen.wrapping_add(1);
         self.social.today = None;
         self.social.friends.clear();
         self.scrobble_status = ExternalScrobbleStatus::default();

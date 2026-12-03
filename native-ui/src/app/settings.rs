@@ -6,8 +6,9 @@ use iced::widget::{
     Row, button, column, container, pick_list, row, scrollable, slider, text, text_input, toggler,
 };
 use iced::{Alignment, Element, Fill, Task};
+use soundscape_core::config::Config;
 use soundscape_core::native::{
-    Bounce, EQ_BAND_COUNT, EQ_MAX_DB, EQ_MIN_DB, Style as VisualizerStyle,
+    Bounce, EQ_BAND_COUNT, EQ_MAX_DB, EQ_MIN_DB, Style as VisualizerStyle, Visualizer,
 };
 use soundscape_core::{autostart, keyring};
 
@@ -48,6 +49,17 @@ pub(super) fn saved_crossfade(seconds: u8) -> f64 {
     } else {
         0.0
     }
+}
+
+pub(super) fn saved_visualizer(config: &Config) -> Visualizer {
+    Visualizer::new(
+        config.visualizer,
+        config.visualizer_style.unwrap_or_default(),
+        config.visualizer_bounce.unwrap_or_default(),
+        config
+            .visualizer_bars
+            .map_or(Visualizer::DEFAULT.bars, usize::from),
+    )
 }
 
 impl std::fmt::Display for CrossfadeChoice {
@@ -423,9 +435,12 @@ impl App {
 
 #[cfg(test)]
 mod tests {
-    use super::{BounceChoice, CrossfadeChoice, EQ_LABELS, StyleChoice, saved_crossfade};
+    use super::{
+        BounceChoice, CrossfadeChoice, EQ_LABELS, StyleChoice, saved_crossfade, saved_visualizer,
+    };
     use crate::app::SleepChoice;
-    use soundscape_core::native::{Bounce, EQ_BAND_COUNT, Style as VisualizerStyle};
+    use soundscape_core::config::Config;
+    use soundscape_core::native::{Bounce, EQ_BAND_COUNT, Style as VisualizerStyle, Visualizer};
 
     #[test]
     fn defines_ten_eq_band_labels() {
@@ -453,5 +468,31 @@ mod tests {
         assert_eq!(SleepChoice::Off.to_string(), "Off");
         assert_eq!(SleepChoice::AfterSong.to_string(), "End of song");
         assert_eq!(SleepChoice::Minutes(30).to_string(), "30 min");
+    }
+
+    #[test]
+    fn restores_saved_visualizer_with_safe_fallbacks() {
+        assert_eq!(saved_visualizer(&Config::default()), Visualizer::DEFAULT);
+
+        let custom = Config {
+            visualizer: false,
+            visualizer_style: Some(VisualizerStyle::Wave),
+            visualizer_bounce: Some(Bounce::Extreme),
+            visualizer_bars: Some(12),
+            ..Config::default()
+        };
+        assert_eq!(
+            saved_visualizer(&custom),
+            Visualizer::new(false, VisualizerStyle::Wave, Bounce::Extreme, 12)
+        );
+
+        let invalid_bars = Config {
+            visualizer_bars: Some(99),
+            ..Config::default()
+        };
+        assert_eq!(
+            saved_visualizer(&invalid_bars).bars,
+            Visualizer::DEFAULT.bars
+        );
     }
 }

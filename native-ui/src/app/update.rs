@@ -151,7 +151,7 @@ impl App {
                     self.send_command(Command::Enqueue(Box::new(track), next));
                     self.sync_player_state();
                     self.persist_queue();
-                    return Task::none();
+                    return self.schedule_device_report();
                 }
                 self.update(Message::PlayTracks(Arc::from([track]), 0))
             }
@@ -163,7 +163,7 @@ impl App {
                     self.send_command(Command::EnqueueMany(tracks.to_vec(), next));
                     self.sync_player_state();
                     self.persist_queue();
-                    return Task::none();
+                    return self.schedule_device_report();
                 }
                 self.update(Message::PlayTracks(tracks, 0))
             }
@@ -214,47 +214,54 @@ impl App {
             Message::TogglePlayPause => {
                 self.send_command(Command::Toggle);
                 self.sync_player_state();
-                Task::none()
+                self.schedule_device_report()
             }
             Message::NextTrack => {
                 self.send_command(Command::Next);
                 self.sync_player_state();
-                Task::batch(self.refresh_current_track_meta())
+                let mut tasks = self.refresh_current_track_meta();
+                tasks.push(self.schedule_device_report());
+                Task::batch(tasks)
             }
             Message::PreviousTrack => {
                 self.send_command(Command::Previous);
                 self.sync_player_state();
-                Task::batch(self.refresh_current_track_meta())
+                let mut tasks = self.refresh_current_track_meta();
+                tasks.push(self.schedule_device_report());
+                Task::batch(tasks)
             }
             Message::SeekTo(seconds) => {
                 self.send_command(Command::SeekTo(seconds.max(0.0)));
                 self.sync_player_state();
-                Task::none()
+                self.schedule_device_report()
             }
             Message::ToggleShuffle => {
                 self.send_command(Command::Shuffle(None));
                 self.sync_player_state();
                 self.persist_queue();
-                Task::none()
+                self.schedule_device_report()
             }
             Message::CycleRepeat => {
                 self.send_command(Command::Repeat);
                 self.sync_player_state();
                 self.persist_queue();
-                Task::none()
+                self.schedule_device_report()
             }
             Message::VolumeChanged(volume) => {
                 self.playback.volume = volume.clamp(0.0, 1.0);
                 self.playback.muted = false;
                 self.send_command(Command::Volume(self.playback.volume));
                 self.config.volume = Some((self.playback.volume * 100.0).round() as u8);
+                self.config.muted = false;
                 keyring::save(&self.config, &self.dir, self.in_keyring);
-                Task::none()
+                self.schedule_device_report()
             }
             Message::ToggleMute => {
                 self.playback.muted = !self.playback.muted;
+                self.config.muted = self.playback.muted;
+                keyring::save(&self.config, &self.dir, self.in_keyring);
                 self.push_settings();
-                Task::none()
+                self.schedule_device_report()
             }
             Message::WaveformLoaded(track_id, peaks) => {
                 if self.extras.waveform_track_id.as_deref() == Some(track_id.as_str()) {
@@ -300,6 +307,29 @@ impl App {
             Message::RefreshDevices => self.on_refresh_devices(),
             Message::DevicesLoaded(result) => self.on_devices_loaded(result),
             Message::DevicePollTick => self.on_device_poll_tick(),
+            Message::DeviceStreamEvent(event) => match event {
+                crate::app::devices::DeviceStreamEvent::CommandsReady => {
+                    self.take_pending_commands(false)
+                }
+                crate::app::devices::DeviceStreamEvent::DeviceUpdated(device) => {
+                    let cover = device.state.track.as_ref().and_then(|t| t.cover.clone());
+                    crate::app::devices::merge_remote_device(&mut self.devices.list, *device);
+                    cover
+                        .and_then(|key| self.request_cover(&key))
+                        .unwrap_or_else(Task::none)
+                }
+                crate::app::devices::DeviceStreamEvent::DeviceGone(id) => {
+                    self.devices.list.retain(|d| d.id != id);
+                    Task::none()
+                }
+            },
+            Message::ReportDeviceDue(generation) => {
+                if generation != self.devices.report_gen {
+                    return Task::none();
+                }
+                self.sync_player_state();
+                self.send_device_report()
+            }
             Message::DeviceReportDone(result) => {
                 if let Err(err) = result
                     && err.is_signed_out()
@@ -309,11 +339,22 @@ impl App {
                 }
                 Task::none()
             }
-            Message::RemoteCommandsReceived(commands) => {
+            Message::RemoteCommandsReceived {
+                commands,
+                report_if_empty,
+            } => {
+                if commands.is_empty() {
+                    return if report_if_empty {
+                        self.send_device_report()
+                    } else {
+                        Task::none()
+                    };
+                }
                 let mut tasks = Vec::new();
                 for command in commands {
                     tasks.push(self.apply_remote_command(command));
                 }
+                tasks.push(self.schedule_device_report());
                 Task::batch(tasks)
             }
             Message::SendRemoteCommand(to, command) => {
@@ -339,19 +380,21 @@ impl App {
                 self.send_command(Command::JumpAt(index));
                 self.sync_player_state();
                 self.persist_queue();
-                Task::batch(self.refresh_current_track_meta())
+                let mut tasks = self.refresh_current_track_meta();
+                tasks.push(self.schedule_device_report());
+                Task::batch(tasks)
             }
             Message::QueueMove(from, to) => {
                 self.send_command(Command::MoveAt(from, to));
                 self.sync_player_state();
                 self.persist_queue();
-                Task::none()
+                self.schedule_device_report()
             }
             Message::QueueRemove(index) => {
                 self.send_command(Command::RemoveAt(index));
                 self.sync_player_state();
                 self.persist_queue();
-                Task::none()
+                self.schedule_device_report()
             }
             Message::StartRadio(seed) => self.on_start_radio(seed),
             Message::StopRadio => {
@@ -407,19 +450,17 @@ impl App {
             }
             Message::ToggleVisualizer(on) => {
                 self.playback.visualizer.on = on;
-                self.config.visualizer = on;
-                keyring::save(&self.config, &self.dir, self.in_keyring);
-                self.push_settings();
+                self.save_visualizer_and_push();
                 Task::none()
             }
             Message::VisualizerStylePicked(choice) => {
                 self.playback.visualizer.style = choice.0;
-                self.push_settings();
+                self.save_visualizer_and_push();
                 Task::none()
             }
             Message::VisualizerBouncePicked(choice) => {
                 self.playback.visualizer.bounce = choice.0;
-                self.push_settings();
+                self.save_visualizer_and_push();
                 Task::none()
             }
             Message::VisualizerBarsPicked(bars) => {
@@ -429,7 +470,7 @@ impl App {
                     self.playback.visualizer.bounce,
                     bars,
                 );
-                self.push_settings();
+                self.save_visualizer_and_push();
                 Task::none()
             }
             Message::ToggleTheme(dark) => {
@@ -446,7 +487,7 @@ impl App {
                 };
                 self.send_command(Command::Sleep(req));
                 self.sync_player_state();
-                Task::none()
+                self.schedule_device_report()
             }
             Message::AccentPicked(hex) => {
                 self.config.icon_accent = (hex != DEFAULT_ACCENT).then_some(hex);

@@ -264,6 +264,13 @@ pub struct DeviceUpNext {
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+pub enum DeviceSleep {
+    Song,
+    Time { left: f64 },
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct DeviceState {
     #[serde(default)]
@@ -282,6 +289,8 @@ pub struct DeviceState {
     pub shuffle: Option<bool>,
     #[serde(default)]
     pub repeat: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sleep: Option<DeviceSleep>,
     #[serde(default)]
     pub up_next: Vec<DeviceUpNext>,
 }
@@ -387,6 +396,11 @@ pub enum RemoteCommand {
     Move {
         from: usize,
         to: usize,
+    },
+    Sleep {
+        kind: String,
+        #[serde(default)]
+        seconds: Option<f64>,
     },
     #[serde(other)]
     Unknown,

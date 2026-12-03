@@ -238,6 +238,10 @@ impl Engine {
             self.resume_time = seconds;
             return;
         }
+        self.heard_ahead.clear();
+        self.seek_target.set(Some((seconds, Instant::now())));
+        self.last = None;
+        self.publish();
         let target = gst::ClockTime::from_nseconds((seconds * 1e9) as u64);
         if self
             .playbin
@@ -246,9 +250,7 @@ impl Engine {
         {
             self.seek_when_ready = Some(seconds);
         }
-        self.heard_ahead.clear();
         self.seek_target.set(Some((seconds, Instant::now())));
-        self.last = None;
     }
 
     pub(super) fn set_playing(&mut self, playing: bool) {

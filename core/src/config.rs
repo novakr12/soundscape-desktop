@@ -98,6 +98,12 @@ pub struct Config {
     pub faster_scripts: bool,
     #[serde(default = "yes", skip_serializing_if = "is_true")]
     pub visualizer: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub visualizer_style: Option<crate::native::Style>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub visualizer_bounce: Option<crate::native::Bounce>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub visualizer_bars: Option<u8>,
     #[serde(default = "yes", skip_serializing_if = "is_true")]
     pub levelling: bool,
     #[serde(default, skip_serializing_if = "is_zero_u8")]
@@ -106,6 +112,8 @@ pub struct Config {
     pub icon_accent: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub volume: Option<u8>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub muted: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub equalizer: Option<SavedEqualizer>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -170,10 +178,14 @@ impl Default for Config {
             autoplay: false,
             faster_scripts: false,
             visualizer: true,
+            visualizer_style: None,
+            visualizer_bounce: None,
+            visualizer_bars: None,
             levelling: true,
             crossfade: 0,
             icon_accent: None,
             volume: None,
+            muted: false,
             equalizer: None,
             theme: None,
         }
@@ -272,7 +284,11 @@ mod tests {
         assert!(config.notifications && !config.autostart && config.last_notification.is_none());
         assert!(config.players.is_empty());
         assert!(config.levelling && config.crossfade == 0);
-        assert!(config.volume.is_none());
+        assert!(config.visualizer);
+        assert!(config.visualizer_style.is_none());
+        assert!(config.visualizer_bounce.is_none());
+        assert!(config.visualizer_bars.is_none());
+        assert!(config.volume.is_none() && !config.muted);
         assert!(config.equalizer.is_none());
         let _ = fs::remove_dir_all(&dir);
     }
@@ -284,9 +300,14 @@ mod tests {
             server: Some("https://music.example.com".into()),
             user: Some("listener".into()),
             token: Some("secret".into()),
+            visualizer: false,
+            visualizer_style: Some(crate::native::Style::Wave),
+            visualizer_bounce: Some(crate::native::Bounce::Extreme),
+            visualizer_bars: Some(12),
             levelling: false,
             crossfade: 6,
             volume: Some(15),
+            muted: true,
             equalizer: Some(SavedEqualizer {
                 on: true,
                 bands: [50, 45, 35, 20, 5, 0, -5, -10, 15, 25],

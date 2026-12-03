@@ -98,6 +98,15 @@
   </supports>
 
   <releases>
+    <release version="0.17.2" date="2026-12-03">
+      <description>
+        <ul>
+          <li>Persist Soundscape Native visualizer style, bounciness, bar count, and mute state across restarts</li>
+          <li>Add live SSE remote command and device state syncing in Soundscape Native to eliminate remote seek lag and snap-back</li>
+          <li>Unify sleep timer state and remote commands and center queue handoff around the active track</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.17.1" date="2026-12-03">
       <description>
         <ul>

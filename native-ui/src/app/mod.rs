@@ -20,7 +20,7 @@ mod update;
 use chrome::brand_logo;
 use devices::{generate_device_id, is_valid_device_id};
 use format::push_history;
-use settings::{BounceChoice, CrossfadeChoice, StyleChoice, saved_crossfade};
+use settings::{BounceChoice, CrossfadeChoice, StyleChoice, saved_crossfade, saved_visualizer};
 use state::{
     DeviceSyncState, FinderState, LyricsViewState, NavState, PlaybackPrefs, RadioState, SetupState,
     SocialState, TrackExtras, WindowState,
@@ -42,10 +42,7 @@ use soundscape_core::config::Config;
 use soundscape_core::friends::{self, Friend};
 use soundscape_core::host::async_runtime;
 use soundscape_core::keyring;
-use soundscape_core::native::{
-    Bounce, Equalizer, Handover, Player, SleepSnapshot, Snapshot, Style as VisualizerStyle, Track,
-    Visualizer,
-};
+use soundscape_core::native::{Equalizer, Handover, Player, SleepSnapshot, Snapshot, Track};
 use soundscape_core::native_link;
 use soundscape_core::server;
 use soundscape_core::today::{self, Today};
@@ -245,7 +242,12 @@ pub enum Message {
     RefreshDevices,
     DevicesLoaded(Result<Vec<RemoteDevice>, ApiError>),
     DevicePollTick,
-    RemoteCommandsReceived(Vec<RemoteCommand>),
+    DeviceStreamEvent(devices::DeviceStreamEvent),
+    ReportDeviceDue(u64),
+    RemoteCommandsReceived {
+        commands: Vec<RemoteCommand>,
+        report_if_empty: bool,
+    },
     SendRemoteCommand(String, serde_json::Value),
     TransferToDevice(String),
     PullFromDevice(String),
@@ -427,15 +429,10 @@ impl App {
             },
             playback: PlaybackPrefs {
                 volume,
-                muted: false,
+                muted: config.muted,
                 levelling: config.levelling,
                 crossfade: saved_crossfade(config.crossfade),
-                visualizer: Visualizer::new(
-                    config.visualizer,
-                    VisualizerStyle::Bars,
-                    Bounce::Lively,
-                    8,
-                ),
+                visualizer: saved_visualizer(&config),
                 equalizer,
             },
             window: WindowState {
@@ -458,6 +455,8 @@ impl App {
                 loading: false,
                 error: None,
                 sync_ticks: 0,
+                report_gen: 0,
+                last_report_key: None,
             },
             discord_app_id_input,
             social: SocialState {
@@ -521,7 +520,7 @@ impl App {
                     time: saved.time,
                     playing: false,
                     volume: app.playback.volume,
-                    muted: false,
+                    muted: app.playback.muted,
                     levelling: app.playback.levelling,
                     repeat: saved.repeat,
                     crossfade: app.playback.crossfade,
@@ -537,6 +536,7 @@ impl App {
                     tasks.extend(app.refresh_current_track_meta());
                 }
             }
+            tasks.push(app.send_device_report());
         }
 
         if !start_hidden {
@@ -747,6 +747,17 @@ impl App {
             && (self.lyrics.scroll_current - self.lyrics.scroll_target).abs() > 0.0005;
         if !self.window.hidden_to_tray && lyric_scrolling {
             subs.push(time::every(Duration::from_micros(8_000)).map(Message::LyricScrollFrame));
+        }
+        if let (Some(server), Some(token)) = (&self.server, &self.token)
+            && !self.signed_out
+        {
+            subs.push(devices::device_command_subscription(
+                devices::DeviceStreamKey {
+                    server: server.as_str().to_string(),
+                    token: token.clone(),
+                    id: self.devices.id.clone(),
+                },
+            ));
         }
         Subscription::batch(subs)
     }

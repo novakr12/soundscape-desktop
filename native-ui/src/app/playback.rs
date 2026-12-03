@@ -5,7 +5,7 @@ use crate::desktop::DesktopAction;
 use iced::{Task, window};
 use soundscape_core::host::async_runtime;
 use soundscape_core::media::Preview;
-use soundscape_core::native::{self, Command, Handover, Player, Track};
+use soundscape_core::native::{self, Command, Handover, Player, SleepRequest, Track};
 use soundscape_core::submit::{self, Listen};
 use soundscape_core::{keyring, native_link, scrobble};
 use std::sync::Arc;
@@ -55,7 +55,9 @@ impl App {
             Ok(()) => {
                 self.status_error = None;
                 self.persist_queue();
-                return Task::batch(self.refresh_current_track_meta());
+                let mut tasks = self.refresh_current_track_meta();
+                tasks.push(self.schedule_device_report());
+                return Task::batch(tasks);
             }
             Err(err) => {
                 self.status_error = Some(err);
@@ -82,7 +84,7 @@ impl App {
         self.lyrics.scroll_target = 0.0;
         self.covers.pin(None);
         native_link::clear_saved_queue(&self.dir);
-        Task::none()
+        self.schedule_device_report()
     }
 
     pub(super) fn on_toggle_love(&mut self) -> Task<Message> {
@@ -176,13 +178,21 @@ impl App {
         self.scrobble_status = self.desktop.scrobbler_status();
 
         if self.server.is_some() && self.token.is_some() && !self.signed_out {
-            self.devices.sync_ticks = self.devices.sync_ticks.wrapping_add(1);
-            let threshold = if self.snapshot.as_ref().is_some_and(|s| s.playing)
-                || self.nav.screen == Screen::Devices
+            let next_key = native_link::change_key(self.snapshot.as_ref());
+            if self
+                .devices
+                .last_report_key
+                .as_ref()
+                .is_some_and(|prev| *prev != next_key)
             {
+                self.devices.last_report_key = Some(next_key);
+                tasks.push(self.schedule_device_report());
+            }
+            self.devices.sync_ticks = self.devices.sync_ticks.wrapping_add(1);
+            let threshold = if self.nav.screen == Screen::Devices {
                 20
             } else {
-                100
+                120
             };
             if self.devices.sync_ticks >= threshold {
                 self.devices.sync_ticks = 0;
@@ -279,6 +289,15 @@ impl App {
 
     pub(super) fn save_eq_and_push(&mut self) {
         self.config.equalizer = Some(self.playback.equalizer.to_saved());
+        keyring::save(&self.config, &self.dir, self.in_keyring);
+        self.push_settings();
+    }
+
+    pub(super) fn save_visualizer_and_push(&mut self) {
+        self.config.visualizer = self.playback.visualizer.on;
+        self.config.visualizer_style = Some(self.playback.visualizer.style);
+        self.config.visualizer_bounce = Some(self.playback.visualizer.bounce);
+        self.config.visualizer_bars = Some(self.playback.visualizer.bars as u8);
         keyring::save(&self.config, &self.dir, self.in_keyring);
         self.push_settings();
     }
@@ -486,6 +505,20 @@ impl App {
             }
             RemoteCommand::Send { to } => {
                 return self.update(Message::TransferToDevice(to));
+            }
+            RemoteCommand::Sleep { kind, seconds } => {
+                let req = match kind.as_str() {
+                    "off" => Some(None),
+                    "song" => Some(Some(SleepRequest::AfterSong)),
+                    "time" => seconds
+                        .filter(|s| s.is_finite() && *s >= 1.0 && *s <= 86_400.0)
+                        .map(|s| Some(SleepRequest::Seconds(s))),
+                    _ => None,
+                };
+                if let Some(sleep_req) = req {
+                    self.send_command(Command::Sleep(sleep_req));
+                    self.sync_player_state();
+                }
             }
             RemoteCommand::Unknown => {}
         }

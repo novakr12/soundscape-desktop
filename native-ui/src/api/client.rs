@@ -1,11 +1,11 @@
 use super::types::{
-    ApiError, ApiTrack, DeviceState, DeviceTrack, DeviceUpNext, DevicesResponse, FinderResponse,
-    LibraryPage, LoveResponse, LyricsResponse, LyricsState, RadioRequest, RadioResponse, RadioSeed,
-    RemoteCommand, RemoteDevice, TakeCommandsResponse, ValidateTokenResponse, WaveformResponse,
-    failure_message, resolve_cover_url,
+    ApiError, ApiTrack, DeviceSleep, DeviceState, DeviceTrack, DeviceUpNext, DevicesResponse,
+    FinderResponse, LibraryPage, LoveResponse, LyricsResponse, LyricsState, RadioRequest,
+    RadioResponse, RadioSeed, RemoteCommand, RemoteDevice, TakeCommandsResponse,
+    ValidateTokenResponse, WaveformResponse, failure_message, resolve_cover_url,
 };
 use image::imageops::FilterType;
-use soundscape_core::native::{Snapshot, Track};
+use soundscape_core::native::{SleepSnapshot, Snapshot, Track};
 use soundscape_core::server;
 use soundscape_core::submit::Failure;
 use url::Url;
@@ -214,6 +214,13 @@ pub async fn report_device(
             volume: effective_volume,
             shuffle: Some(s.shuffle),
             repeat: Some(s.repeat.clone()),
+            sleep: match &s.sleep {
+                Some(SleepSnapshot::AfterSong) => Some(DeviceSleep::Song),
+                Some(SleepSnapshot::Remaining(left)) if left.is_finite() && *left > 0.0 => {
+                    Some(DeviceSleep::Time { left: *left })
+                }
+                _ => None,
+            },
             up_next: s
                 .up_next
                 .iter()
@@ -235,6 +242,7 @@ pub async fn report_device(
             volume: effective_volume,
             shuffle: None,
             repeat: None,
+            sleep: None,
             up_next: Vec::new(),
         }
     };

@@ -64,6 +64,8 @@ pub(super) struct DeviceSyncState {
     pub loading: bool,
     pub error: Option<String>,
     pub sync_ticks: u32,
+    pub report_gen: u64,
+    pub last_report_key: Option<Option<soundscape_core::native_link::ChangeKey>>,
 }
 
 pub(super) struct WindowState {

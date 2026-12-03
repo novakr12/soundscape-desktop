@@ -1,5 +1,6 @@
-Windows preview release (`0.0.6`). Linux builds are on `0.17.1`; Windows runs as a pre-release line while Windows packaging and runtime polish mature.
+Windows preview release (`0.0.7`). Linux builds are on `0.17.2`; Windows runs as a pre-release line while Windows packaging and runtime polish mature.
 
+- Persisted native visualizer style, bounciness, bar count, and mute state across restarts, and sped up remote playback sync with live SSE updates
 - Embedded the Soundscape icon in `soundscape-native.exe` and added Start Menu and Desktop shortcuts for Soundscape Native
 - Bundled the lightweight native player (`soundscape-native.exe`) alongside the web window shell
 - Added queue drag-and-drop reordering, Clear queue, whole-album queuing, and song/artist radio with optional autoplay

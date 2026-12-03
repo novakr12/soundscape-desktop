@@ -3,9 +3,120 @@ use crate::app::format::now_seed;
 use crate::app::{App, Message, Screen};
 use crate::smooth_scroll::smooth_scroll;
 use crate::theme;
+use iced::futures::channel::mpsc;
+use iced::futures::{SinkExt, Stream};
 use iced::widget::{Column, button, column, container, row, scrollable, text};
-use iced::{Alignment, Element, Fill, Task};
+use iced::{Alignment, Element, Fill, Subscription, Task, stream};
+use serde::Deserialize;
 use soundscape_core::native::Command;
+use soundscape_core::native_link::{self, EventReader, command_for_me};
+use soundscape_core::server;
+use std::time::Duration;
+use url::Url;
+
+const SSE_RETRY_DELAY: Duration = Duration::from_secs(5);
+const REPORT_DEBOUNCE: Duration = Duration::from_millis(150);
+
+#[derive(Debug, Clone)]
+pub enum DeviceStreamEvent {
+    CommandsReady,
+    DeviceUpdated(Box<RemoteDevice>),
+    DeviceGone(String),
+}
+
+#[derive(Debug, Deserialize)]
+struct DeviceEventPayload {
+    device: RemoteDevice,
+}
+
+#[derive(Debug, Deserialize)]
+struct DeviceGonePayload {
+    id: String,
+}
+
+pub(super) fn merge_remote_device(list: &mut Vec<RemoteDevice>, incoming: RemoteDevice) {
+    if let Some(existing) = list.iter_mut().find(|d| d.id == incoming.id) {
+        if incoming.at >= existing.at {
+            *existing = incoming;
+        }
+    } else {
+        list.push(incoming);
+    }
+}
+
+#[derive(Clone, Hash, PartialEq, Eq)]
+pub(super) struct DeviceStreamKey {
+    pub server: String,
+    pub token: String,
+    pub id: String,
+}
+
+pub(super) fn device_command_subscription(key: DeviceStreamKey) -> Subscription<Message> {
+    Subscription::run_with(key, build_device_command_stream)
+}
+
+fn build_device_command_stream(key: &DeviceStreamKey) -> impl Stream<Item = Message> + use<> {
+    let key = key.clone();
+    stream::channel(16, move |mut tx: mpsc::Sender<Message>| async move {
+        let Ok(base) = Url::parse(&key.server) else {
+            return;
+        };
+        let Ok(address) = server::address(&base, "/api/devices/live") else {
+            return;
+        };
+        loop {
+            if let Ok(mut response) = server::client()
+                .get(address.clone())
+                .header("authorization", format!("Token {}", key.token))
+                .header("accept", "text/event-stream")
+                .send()
+                .await
+            {
+                let status = response.status().as_u16();
+                if status == 401 || status == 403 {
+                    break;
+                }
+                if response.status().is_success() {
+                    let _ = tx
+                        .send(Message::DeviceStreamEvent(DeviceStreamEvent::CommandsReady))
+                        .await;
+                    let mut reader = EventReader::default();
+                    while let Ok(Some(chunk)) = response.chunk().await {
+                        for (event, data) in reader.feed_bytes(&chunk) {
+                            if command_for_me(&event, &data, &key.id) {
+                                let _ = tx
+                                    .send(Message::DeviceStreamEvent(
+                                        DeviceStreamEvent::CommandsReady,
+                                    ))
+                                    .await;
+                            } else if event == "device"
+                                && let Ok(payload) =
+                                    serde_json::from_str::<DeviceEventPayload>(&data)
+                                && payload.device.id != key.id
+                            {
+                                let _ = tx
+                                    .send(Message::DeviceStreamEvent(
+                                        DeviceStreamEvent::DeviceUpdated(Box::new(payload.device)),
+                                    ))
+                                    .await;
+                            } else if event == "gone"
+                                && let Ok(payload) =
+                                    serde_json::from_str::<DeviceGonePayload>(&data)
+                            {
+                                let _ = tx
+                                    .send(Message::DeviceStreamEvent(
+                                        DeviceStreamEvent::DeviceGone(payload.id),
+                                    ))
+                                    .await;
+                            }
+                        }
+                    }
+                }
+            }
+            tokio::time::sleep(SSE_RETRY_DELAY).await;
+        }
+    })
+}
 
 impl App {
     pub(super) fn on_refresh_devices(&mut self) -> Task<Message> {
@@ -29,7 +140,16 @@ impl App {
             Ok(devices) => {
                 self.signed_out = false;
                 self.devices.error = None;
-                self.devices.list = devices;
+                let prev = std::mem::take(&mut self.devices.list);
+                let mut merged = Vec::with_capacity(devices.len());
+                for incoming in devices {
+                    let chosen = match prev.iter().find(|d| d.id == incoming.id) {
+                        Some(existing) if existing.at > incoming.at => existing.clone(),
+                        _ => incoming,
+                    };
+                    merged.push(chosen);
+                }
+                self.devices.list = merged;
                 let keys: Vec<String> = self
                     .devices
                     .list
@@ -52,45 +172,73 @@ impl App {
         Task::none()
     }
 
-    pub(super) fn on_device_poll_tick(&mut self) -> Task<Message> {
+    pub(super) fn take_pending_commands(&self, report_if_empty: bool) -> Task<Message> {
         let (Some(server_url), Some(tok)) = (self.server.clone(), self.token.clone()) else {
             return Task::none();
         };
+        let id = self.devices.id.clone();
+        Task::perform(
+            async move {
+                api::take_device_commands(&server_url, &tok, &id)
+                    .await
+                    .unwrap_or_default()
+            },
+            move |commands| Message::RemoteCommandsReceived {
+                commands,
+                report_if_empty,
+            },
+        )
+    }
+
+    pub(super) fn send_device_report(&mut self) -> Task<Message> {
+        let (Some(server_url), Some(tok)) = (self.server.clone(), self.token.clone()) else {
+            return Task::none();
+        };
+        self.devices.sync_ticks = 0;
+        self.devices.last_report_key = Some(native_link::change_key(self.snapshot.as_ref()));
         let id = self.devices.id.clone();
         let name = self.devices.name.clone();
         let snapshot = self.snapshot.clone();
         let volume = self.playback.volume;
         let muted = self.playback.muted;
-        let report_server = server_url.clone();
-        let report_token = tok.clone();
-        let report_id = id.clone();
+        Task::perform(
+            async move {
+                api::report_device(
+                    &server_url,
+                    &tok,
+                    &id,
+                    &name,
+                    snapshot.as_ref(),
+                    volume,
+                    muted,
+                )
+                .await
+            },
+            Message::DeviceReportDone,
+        )
+    }
 
-        let mut tasks = vec![
-            Task::perform(
-                async move {
-                    api::report_device(
-                        &report_server,
-                        &report_token,
-                        &report_id,
-                        &name,
-                        snapshot.as_ref(),
-                        volume,
-                        muted,
-                    )
-                    .await
-                },
-                Message::DeviceReportDone,
-            ),
-            Task::perform(
-                async move {
-                    api::take_device_commands(&server_url, &tok, &id)
-                        .await
-                        .unwrap_or_default()
-                },
-                Message::RemoteCommandsReceived,
-            ),
-        ];
+    pub(super) fn schedule_device_report(&mut self) -> Task<Message> {
+        if self.server.is_none() || self.token.is_none() || self.signed_out {
+            return Task::none();
+        }
+        self.devices.sync_ticks = 0;
+        self.devices.report_gen = self.devices.report_gen.wrapping_add(1);
+        let generation = self.devices.report_gen;
+        Task::perform(
+            async move {
+                tokio::time::sleep(REPORT_DEBOUNCE).await;
+                generation
+            },
+            Message::ReportDeviceDue,
+        )
+    }
 
+    pub(super) fn on_device_poll_tick(&mut self) -> Task<Message> {
+        if self.server.is_none() || self.token.is_none() {
+            return Task::none();
+        }
+        let mut tasks = vec![self.take_pending_commands(true)];
         if self.nav.screen == Screen::Devices {
             tasks.push(self.update(Message::RefreshDevices));
         }
@@ -106,13 +254,13 @@ impl App {
             return Task::none();
         };
         let position = self
-            .queue_tracks
-            .iter()
-            .position(|t| t.track_id == snapshot.track.track_id)
-            .unwrap_or(0);
+            .queue_position
+            .min(self.queue_tracks.len().saturating_sub(1));
+        let from = position.saturating_sub(250);
         let tracks: Vec<HandedTrack> = self
             .queue_tracks
             .iter()
+            .skip(from)
             .take(500)
             .map(HandedTrack::from_native)
             .collect();
@@ -122,31 +270,27 @@ impl App {
         let command = serde_json::json!({
             "do": "take",
             "tracks": tracks,
-            "position": position,
+            "position": position - from,
             "time": snapshot.time.max(0.0),
             "playing": snapshot.playing,
         });
         self.send_command(Command::Pause);
         self.sync_player_state();
-        Task::perform(
-            async move { api::send_device_command(&server_url, &tok, &to, command).await },
-            Message::RemoteCommandDone,
-        )
+        Task::batch([
+            Task::perform(
+                async move { api::send_device_command(&server_url, &tok, &to, command).await },
+                Message::RemoteCommandDone,
+            ),
+            self.schedule_device_report(),
+        ])
     }
 
     pub(super) fn on_remote_command_done(&mut self, result: Result<(), ApiError>) -> Task<Message> {
-        match result {
-            Ok(()) => {
-                if self.nav.screen == Screen::Devices {
-                    return self.update(Message::RefreshDevices);
-                }
+        if let Err(err) = result {
+            if err.is_signed_out() {
+                self.signed_out = true;
             }
-            Err(err) => {
-                if err.is_signed_out() {
-                    self.signed_out = true;
-                }
-                self.devices.error = Some(err.message().to_string());
-            }
+            self.devices.error = Some(err.message().to_string());
         }
         Task::none()
     }
@@ -366,7 +510,29 @@ pub fn generate_device_id() -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{generate_device_id, is_valid_device_id};
+    use super::{generate_device_id, is_valid_device_id, merge_remote_device};
+    use crate::api::{DeviceSleep, DeviceState, RemoteCommand, RemoteDevice};
+
+    fn fake_device(id: &str, name: &str, at: u64) -> RemoteDevice {
+        RemoteDevice {
+            id: id.into(),
+            name: name.into(),
+            kind: "android".into(),
+            state: DeviceState {
+                track: None,
+                playing: false,
+                loading: false,
+                time: 0.0,
+                duration: None,
+                volume: 0.8,
+                shuffle: None,
+                repeat: None,
+                sleep: None,
+                up_next: Vec::new(),
+            },
+            at,
+        }
+    }
 
     #[test]
     fn generates_valid_device_ids() {
@@ -374,5 +540,51 @@ mod tests {
         assert!(is_valid_device_id(&id));
         assert!(!is_valid_device_id("short"));
         assert!(!is_valid_device_id("bad id with spaces"));
+    }
+
+    #[test]
+    fn merges_remote_devices_monotonically() {
+        let mut list = vec![fake_device("abcdefgh12", "Phone", 2000)];
+        merge_remote_device(&mut list, fake_device("abcdefgh12", "Stale", 1500));
+        assert_eq!(list[0].name, "Phone");
+        assert_eq!(list[0].at, 2000);
+
+        merge_remote_device(&mut list, fake_device("abcdefgh12", "Fresh", 2500));
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].name, "Fresh");
+        assert_eq!(list[0].at, 2500);
+
+        merge_remote_device(&mut list, fake_device("second1234", "Browser", 1000));
+        assert_eq!(list.len(), 2);
+    }
+
+    #[test]
+    fn parses_and_serializes_sleep_state_and_commands() {
+        let song_sleep = DeviceSleep::Song;
+        let json = serde_json::to_value(&song_sleep).unwrap();
+        assert_eq!(json, serde_json::json!({ "kind": "song" }));
+        assert_eq!(
+            serde_json::from_value::<DeviceSleep>(json).unwrap(),
+            DeviceSleep::Song
+        );
+
+        let timed = DeviceSleep::Time { left: 120.0 };
+        let timed_json = serde_json::to_value(&timed).unwrap();
+        assert_eq!(
+            timed_json,
+            serde_json::json!({ "kind": "time", "left": 120.0 })
+        );
+
+        let cmd: RemoteCommand = serde_json::from_value(
+            serde_json::json!({ "do": "sleep", "kind": "time", "seconds": 900 }),
+        )
+        .unwrap();
+        assert_eq!(
+            cmd,
+            RemoteCommand::Sleep {
+                kind: "time".into(),
+                seconds: Some(900.0)
+            }
+        );
     }
 }

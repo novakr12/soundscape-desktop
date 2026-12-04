@@ -7,10 +7,8 @@ APP_DIR="${HOME}/.local/share/applications"
 ICON_DIR="${HOME}/.local/share/icons/hicolor"
 
 cd "$ROOT"
-if [[ ! -x "target/release/soundscape-native" ]]; then
-  echo "Building soundscape-native release binary..."
-  cargo build -p soundscape-native --release --locked
-fi
+echo "Building soundscape-native release binary..."
+cargo build -p soundscape-native --release --locked
 
 install -Dm755 "target/release/soundscape-native" "${BIN_DIR}/soundscape-native"
 install -Dm644 "icons/icon.svg" "${ICON_DIR}/scalable/apps/io.github.novakr12.SoundscapeNative.svg"
@@ -28,6 +26,11 @@ if command -v update-desktop-database >/dev/null 2>&1; then
 fi
 if command -v gtk-update-icon-cache >/dev/null 2>&1; then
   gtk-update-icon-cache -f -t "$ICON_DIR" >/dev/null 2>&1 || true
+fi
+if command -v kbuildsycoca6 >/dev/null 2>&1; then
+  kbuildsycoca6 >/dev/null 2>&1 || true
+elif command -v kbuildsycoca5 >/dev/null 2>&1; then
+  kbuildsycoca5 >/dev/null 2>&1 || true
 fi
 
 echo "Installed soundscape-native to ${BIN_DIR}/soundscape-native and desktop launcher to ${APP_DIR}."

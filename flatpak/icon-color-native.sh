@@ -23,10 +23,6 @@ refresh() {
   fi
 }
 
-is_local_launcher() {
-  [ -f "$launcher" ] && ! grep -q '^X-Flatpak=' "$launcher"
-}
-
 find_flatpak_export() {
   for root in "$data/flatpak/exports/share" /var/lib/flatpak/exports/share; do
     if [ -e "$root/$1" ]; then
@@ -52,12 +48,7 @@ find_source() {
 [ $# -eq 1 ] || usage
 
 if [ "${1,,}" = reset ] || [ "${1,,}" = green ]; then
-  if is_local_launcher; then
-    tmp=$(mktemp "$data/applications/.$app.XXXXXX")
-    sed "s|^Icon=.*|Icon=$app|" "$launcher" >"$tmp"
-    chmod 644 "$tmp"
-    mv "$tmp" "$launcher"
-  elif find_flatpak_export "applications/$app.desktop" >/dev/null; then
+  if find_flatpak_export "applications/$app.desktop" >/dev/null; then
     rm -f "$launcher"
   elif [ -f "$launcher" ]; then
     tmp=$(mktemp "$data/applications/.$app.XXXXXX")
@@ -87,11 +78,7 @@ case "${1,,}" in
 esac
 
 svg=$(find_source "icons/hicolor/scalable/apps/$app.svg")
-if is_local_launcher; then
-  desktop="$launcher"
-else
-  desktop=$(find_source "applications/$app.desktop")
-fi
+desktop=$(find_source "applications/$app.desktop")
 
 shade() {
   local out="" at value

@@ -5,8 +5,17 @@ use crate::canvas::{VisualizerCanvas, WaveformCanvas};
 use crate::icons::{self, Icon};
 use crate::one_line::one_line;
 use crate::theme;
+use iced::advanced::layout::{self, Layout};
+use iced::advanced::renderer;
+use iced::advanced::widget::{Operation, Tree, Widget};
+use iced::advanced::{Clipboard, Shell};
+use iced::mouse;
+use iced::overlay;
 use iced::widget::{button, canvas, column, container, image, row, slider, space, text};
-use iced::{Alignment, Color, ContentFit, Element, Fill, Length::FillPortion};
+use iced::{
+    Alignment, Color, ContentFit, Element, Event, Fill, Length, Length::FillPortion, Point,
+    Rectangle, Size, Vector,
+};
 use soundscape_core::native::Player;
 
 impl App {
@@ -118,52 +127,42 @@ impl App {
                 );
             }
 
-            left = left
-                .push(
-                    column![
-                        button(
-                            one_line(title.to_string())
-                                .size(13)
-                                .font(theme::BOLD_FONT)
-                                .color(fg),
-                        )
-                        .style(theme::link_button)
-                        .padding(0)
-                        .on_press(Message::OpenSong(s.track.clone())),
-                        subtitle_row,
-                    ]
-                    .spacing(2)
-                    .width(Fill),
+            let meta = column![
+                button(
+                    one_line(title.to_string())
+                        .size(13)
+                        .font(theme::BOLD_FONT)
+                        .color(fg),
                 )
-                .push(
-                    button(icons::icon(
-                        if self.extras.loved {
-                            Icon::HeartFilled
-                        } else {
-                            Icon::Heart
-                        },
-                        16.0,
-                        if self.extras.loved { accent } else { muted },
-                    ))
-                    .style(theme::icon_button)
-                    .padding([6, 6])
-                    .on_press(Message::ToggleLove),
-                );
+                .style(theme::link_button)
+                .padding(0)
+                .on_press(Message::OpenSong(s.track.clone())),
+                subtitle_row,
+            ]
+            .spacing(2);
+            let heart = button(icons::icon(
+                if self.extras.loved {
+                    Icon::HeartFilled
+                } else {
+                    Icon::Heart
+                },
+                16.0,
+                if self.extras.loved { accent } else { muted },
+            ))
+            .style(theme::icon_button)
+            .padding([6, 6])
+            .on_press(Message::ToggleLove);
+            left = left.push(hug_trailing(meta, heart, 8.0));
         } else {
-            left = left
-                .push(
-                    column![
-                        one_line(title.to_string()).size(13).font(theme::BOLD_FONT),
-                        one_line(artist.to_string()).size(12).color(muted),
-                    ]
-                    .spacing(2)
-                    .width(Fill),
-                )
-                .push(
-                    button(icons::icon(Icon::Heart, 16.0, Color { a: 0.35, ..muted }))
-                        .style(theme::icon_button)
-                        .padding([6, 6]),
-                );
+            let meta = column![
+                one_line(title.to_string()).size(13).font(theme::BOLD_FONT),
+                one_line(artist.to_string()).size(12).color(muted),
+            ]
+            .spacing(2);
+            let heart = button(icons::icon(Icon::Heart, 16.0, Color { a: 0.35, ..muted }))
+                .style(theme::icon_button)
+                .padding([6, 6]);
+            left = left.push(hug_trailing(meta, heart, 8.0));
         }
         let left = left.width(FillPortion(3));
 
@@ -255,21 +254,6 @@ impl App {
         } else {
             self.playback.volume
         };
-        let queue_target = if self.nav.screen == Screen::Queue {
-            Screen::Library(self.nav.current_node.clone())
-        } else {
-            Screen::Queue
-        };
-        let theater_target = if self.nav.screen == Screen::Theater {
-            Screen::Library(self.nav.current_node.clone())
-        } else {
-            Screen::Theater
-        };
-        let devices_target = if self.nav.screen == Screen::Devices {
-            Screen::Library(self.nav.current_node.clone())
-        } else {
-            Screen::Devices
-        };
 
         let radio_on = self.radio.active.is_some();
         let radio_msg = if radio_on {
@@ -309,7 +293,7 @@ impl App {
                 ))
                 .style(theme::icon_button)
                 .padding([5, 7])
-                .on_press(Message::SwitchScreen(queue_target)),
+                .on_press(Message::ToggleScreen(Screen::Queue)),
             )
             .push(
                 button(icons::toggle_icon(
@@ -337,7 +321,7 @@ impl App {
                 ))
                 .style(theme::icon_button)
                 .padding([5, 7])
-                .on_press(Message::SwitchScreen(theater_target)),
+                .on_press(Message::ToggleScreen(Screen::Theater)),
             )
             .push(
                 button(icons::toggle_icon(
@@ -349,7 +333,7 @@ impl App {
                 ))
                 .style(theme::icon_button)
                 .padding([5, 7])
-                .on_press(Message::SwitchScreen(devices_target)),
+                .on_press(Message::ToggleScreen(Screen::Devices)),
             );
 
         if let Some(sleep) = self.snapshot.as_ref().and_then(|s| s.sleep.as_ref()) {
@@ -406,5 +390,329 @@ impl App {
             .center_y(size)
             .style(theme::placeholder_art)
             .into()
+    }
+}
+
+struct HugTrailing<'a, Message, Theme, Renderer> {
+    children: [Element<'a, Message, Theme, Renderer>; 2],
+    spacing: f32,
+}
+
+fn hug_trailing<'a, Message: 'a>(
+    leading: impl Into<Element<'a, Message>>,
+    trailing: impl Into<Element<'a, Message>>,
+    spacing: f32,
+) -> Element<'a, Message> {
+    Element::new(HugTrailing {
+        children: [leading.into(), trailing.into()],
+        spacing,
+    })
+}
+
+fn leading_max_width(max_w: f32, trailing_w: f32, spacing: f32) -> f32 {
+    (max_w - trailing_w - spacing).max(0.0)
+}
+
+fn hug_layout(max_w: f32, leading: Size, trailing: Size, spacing: f32) -> (Point, Point, Size) {
+    let height = leading.height.max(trailing.height);
+    let leading_pos = Point::new(0.0, ((height - leading.height) / 2.0).max(0.0));
+    let trailing_x = (leading.width + spacing).min((max_w - trailing.width).max(0.0));
+    let trailing_pos = Point::new(trailing_x, ((height - trailing.height) / 2.0).max(0.0));
+    let natural = Size::new(trailing_x + trailing.width, height);
+    (leading_pos, trailing_pos, natural)
+}
+
+fn leading_clip(bounds: Rectangle, trailing_x: f32, viewport: &Rectangle) -> Option<Rectangle> {
+    let limit = Rectangle {
+        x: bounds.x,
+        y: bounds.y,
+        width: (trailing_x - bounds.x).max(0.0),
+        height: bounds.height,
+    };
+    viewport.intersection(&limit)
+}
+
+impl<Message, Theme, Renderer> Widget<Message, Theme, Renderer>
+    for HugTrailing<'_, Message, Theme, Renderer>
+where
+    Renderer: iced::advanced::Renderer,
+{
+    fn children(&self) -> Vec<Tree> {
+        self.children.iter().map(Tree::new).collect()
+    }
+
+    fn diff(&self, tree: &mut Tree) {
+        tree.diff_children(&self.children);
+    }
+
+    fn size(&self) -> Size<Length> {
+        Size::new(Length::Fill, Length::Shrink)
+    }
+
+    fn layout(
+        &mut self,
+        tree: &mut Tree,
+        renderer: &Renderer,
+        limits: &layout::Limits,
+    ) -> layout::Node {
+        let max = limits.max();
+        let trailing_limits = layout::Limits::new(Size::ZERO, max);
+        let mut trailing_node = self.children[1].as_widget_mut().layout(
+            &mut tree.children[1],
+            renderer,
+            &trailing_limits,
+        );
+
+        let lead_max = leading_max_width(max.width, trailing_node.size().width, self.spacing);
+        let leading_limits = layout::Limits::new(Size::ZERO, Size::new(lead_max, max.height));
+        let mut leading_node = self.children[0].as_widget_mut().layout(
+            &mut tree.children[0],
+            renderer,
+            &leading_limits,
+        );
+
+        let (leading_pos, trailing_pos, natural) = hug_layout(
+            max.width,
+            leading_node.size(),
+            trailing_node.size(),
+            self.spacing,
+        );
+        leading_node.move_to_mut(leading_pos);
+        trailing_node.move_to_mut(trailing_pos);
+
+        layout::Node::with_children(
+            limits.resolve(Length::Fill, Length::Shrink, natural),
+            vec![leading_node, trailing_node],
+        )
+    }
+
+    fn operate(
+        &mut self,
+        tree: &mut Tree,
+        layout: Layout<'_>,
+        renderer: &Renderer,
+        operation: &mut dyn Operation,
+    ) {
+        for ((child, child_tree), child_layout) in self
+            .children
+            .iter_mut()
+            .zip(&mut tree.children)
+            .zip(layout.children())
+        {
+            child
+                .as_widget_mut()
+                .operate(child_tree, child_layout, renderer, operation);
+        }
+    }
+
+    fn update(
+        &mut self,
+        tree: &mut Tree,
+        event: &Event,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        renderer: &Renderer,
+        clipboard: &mut dyn Clipboard,
+        shell: &mut Shell<'_, Message>,
+        viewport: &Rectangle,
+    ) {
+        let bounds = layout.bounds();
+        let mut layouts = layout.children();
+        let (Some(l0), Some(l1)) = (layouts.next(), layouts.next()) else {
+            return;
+        };
+        let trailing_x = l1.bounds().x;
+        let lead_cursor = if cursor.position().is_some_and(|p| p.x < trailing_x) {
+            cursor
+        } else {
+            mouse::Cursor::Unavailable
+        };
+        let lead_viewport = leading_clip(bounds, trailing_x, viewport).unwrap_or(Rectangle {
+            width: 0.0,
+            height: 0.0,
+            ..bounds
+        });
+        let [leading, trailing] = &mut self.children;
+        let [t0, t1] = tree.children.as_mut_slice() else {
+            return;
+        };
+        leading.as_widget_mut().update(
+            t0,
+            event,
+            l0,
+            lead_cursor,
+            renderer,
+            clipboard,
+            shell,
+            &lead_viewport,
+        );
+        trailing
+            .as_widget_mut()
+            .update(t1, event, l1, cursor, renderer, clipboard, shell, viewport);
+    }
+
+    fn draw(
+        &self,
+        tree: &Tree,
+        renderer: &mut Renderer,
+        theme: &Theme,
+        style: &renderer::Style,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        viewport: &Rectangle,
+    ) {
+        let bounds = layout.bounds();
+        let mut layouts = layout.children();
+        let (Some(l0), Some(l1)) = (layouts.next(), layouts.next()) else {
+            return;
+        };
+        if let Some(clip) = leading_clip(bounds, l1.bounds().x, viewport) {
+            let lead_cursor = if cursor.position().is_some_and(|p| p.x < l1.bounds().x) {
+                cursor
+            } else {
+                mouse::Cursor::Unavailable
+            };
+            self.children[0].as_widget().draw(
+                &tree.children[0],
+                renderer,
+                theme,
+                style,
+                l0,
+                lead_cursor,
+                &clip,
+            );
+        }
+        self.children[1].as_widget().draw(
+            &tree.children[1],
+            renderer,
+            theme,
+            style,
+            l1,
+            cursor,
+            viewport,
+        );
+    }
+
+    fn mouse_interaction(
+        &self,
+        tree: &Tree,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        viewport: &Rectangle,
+        renderer: &Renderer,
+    ) -> mouse::Interaction {
+        let bounds = layout.bounds();
+        let mut layouts = layout.children();
+        let (Some(l0), Some(l1)) = (layouts.next(), layouts.next()) else {
+            return mouse::Interaction::None;
+        };
+        let trailing = self.children[1].as_widget().mouse_interaction(
+            &tree.children[1],
+            l1,
+            cursor,
+            viewport,
+            renderer,
+        );
+        if trailing != mouse::Interaction::None {
+            return trailing;
+        }
+        if let Some(clip) = leading_clip(bounds, l1.bounds().x, viewport)
+            && cursor.position().is_some_and(|p| p.x < l1.bounds().x)
+        {
+            return self.children[0].as_widget().mouse_interaction(
+                &tree.children[0],
+                l0,
+                cursor,
+                &clip,
+                renderer,
+            );
+        }
+        mouse::Interaction::None
+    }
+
+    fn overlay<'b>(
+        &'b mut self,
+        tree: &'b mut Tree,
+        layout: Layout<'b>,
+        renderer: &Renderer,
+        viewport: &Rectangle,
+        translation: Vector,
+    ) -> Option<overlay::Element<'b, Message, Theme, Renderer>> {
+        let [leading, trailing] = &mut self.children;
+        let [t0, t1] = tree.children.as_mut_slice() else {
+            return None;
+        };
+        let mut layouts = layout.children();
+        let l0 = layouts.next()?;
+        let l1 = layouts.next()?;
+        leading
+            .as_widget_mut()
+            .overlay(t0, l0, renderer, viewport, translation)
+            .or_else(move || {
+                trailing
+                    .as_widget_mut()
+                    .overlay(t1, l1, renderer, viewport, translation)
+            })
+    }
+}
+
+impl<'a, Message, Theme, Renderer> From<HugTrailing<'a, Message, Theme, Renderer>>
+    for Element<'a, Message, Theme, Renderer>
+where
+    Message: 'a,
+    Theme: 'a,
+    Renderer: iced::advanced::Renderer + 'a,
+{
+    fn from(widget: HugTrailing<'a, Message, Theme, Renderer>) -> Self {
+        Element::new(widget)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn heart_hugs_short_metadata_with_trailing_space_left_empty() {
+        let max_w = 300.0;
+        let trailing = Size::new(28.0, 28.0);
+        let spacing = 8.0;
+        assert_eq!(leading_max_width(max_w, trailing.width, spacing), 264.0);
+
+        let leading = Size::new(140.0, 34.0);
+        let (lead_pos, trail_pos, natural) = hug_layout(max_w, leading, trailing, spacing);
+        assert_eq!(lead_pos, Point::new(0.0, 0.0));
+        assert_eq!(trail_pos, Point::new(148.0, 3.0));
+        assert_eq!(natural, Size::new(176.0, 34.0));
+    }
+
+    #[test]
+    fn heart_stays_inside_right_edge_when_metadata_fills_or_overflows() {
+        let max_w = 240.0;
+        let trailing = Size::new(28.0, 28.0);
+        let spacing = 8.0;
+        let lead_max = leading_max_width(max_w, trailing.width, spacing);
+        assert_eq!(lead_max, 204.0);
+
+        let (_, trail_pos, natural) =
+            hug_layout(max_w, Size::new(lead_max, 34.0), trailing, spacing);
+        assert_eq!(trail_pos.x, max_w - trailing.width);
+        assert_eq!(natural.width, max_w);
+
+        let (_, clamped_pos, clamped_natural) =
+            hug_layout(max_w, Size::new(320.0, 34.0), trailing, spacing);
+        assert_eq!(clamped_pos.x, max_w - trailing.width);
+        assert_eq!(clamped_natural.width, max_w);
+    }
+
+    #[test]
+    fn clamps_cleanly_when_bar_is_narrower_than_heart() {
+        let max_w = 20.0;
+        let trailing = Size::new(28.0, 28.0);
+        assert_eq!(leading_max_width(max_w, trailing.width, 8.0), 0.0);
+
+        let (lead_pos, trail_pos, _) = hug_layout(max_w, Size::new(0.0, 20.0), trailing, 8.0);
+        assert_eq!(lead_pos, Point::new(0.0, 4.0));
+        assert_eq!(trail_pos, Point::new(0.0, 0.0));
     }
 }

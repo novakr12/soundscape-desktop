@@ -53,9 +53,11 @@ jobs:
       - name: Validate packaging scripts and version consistency
         run: |
           python3 -m py_compile flatpak/cargo-sources.py flatpak/release-notes.py
-          bash -n scripts/check-native-window.sh flatpak/install-native-local.sh flatpak/icon-color.sh
+          bash -n scripts/check-native-window.sh flatpak/install-native-local.sh flatpak/icon-color.sh flatpak/icon-color-native.sh
           version="$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["package"]["version"])')"
+          native_version="$(python3 -c 'import tomllib; print(tomllib.load(open("native-ui/Cargo.toml", "rb"))["package"]["version"])')"
           python3 flatpak/release-notes.py "v$version" > /dev/null
+          python3 flatpak/release-notes.py "native-v$native_version" > /dev/null
 
   flatpak:
     name: Flatpak
@@ -188,8 +190,11 @@ jobs:
         shell: pwsh
         run: |
           & "windows\bundle-gstreamer.ps1" -GstRoot $env:GSTREAMER_1_0_ROOT_MSVC_X86_64 -BuildDir "target\release" -OutDir "dist\windows\soundscape-desktop"
-          if (-not (Test-Path "dist\windows\soundscape-desktop\soundscape-native.exe")) {
-            throw "Expected bundled soundscape-native.exe in dist\windows\soundscape-desktop"
+          if (-not (Test-Path "dist\windows\soundscape-desktop\soundscape-desktop.exe")) {
+            throw "Expected soundscape-desktop.exe in dist\windows\soundscape-desktop"
+          }
+          if (Test-Path "dist\windows\soundscape-desktop\soundscape-native.exe") {
+            throw "Desktop bundle unexpectedly contains soundscape-native.exe"
           }
           Compress-Archive -Path "dist\windows\soundscape-desktop" -DestinationPath "dist\windows\soundscape-desktop-ci-x86_64-portable.zip" -Force
           $iscc = (Get-Command iscc -ErrorAction SilentlyContinue).Source

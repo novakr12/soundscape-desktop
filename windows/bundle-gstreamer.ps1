@@ -20,10 +20,9 @@ if (-not (Test-Path $gstBin) -or -not (Test-Path $gstPluginsSrc)) {
 $desktopExe = Join-Path $BuildDir "soundscape-desktop.exe"
 $windowExe = Join-Path $BuildDir "soundscape-window.exe"
 $nativeExe = Join-Path $BuildDir "soundscape-native.exe"
-$hasNative = Test-Path $nativeExe
 
 if ($NativeOnly) {
-    if (-not $hasNative) {
+    if (-not (Test-Path $nativeExe)) {
         throw "Expected built executable in '$BuildDir': $nativeExe"
     }
 } elseif (-not (Test-Path $desktopExe) -or -not (Test-Path $windowExe)) {
@@ -42,9 +41,6 @@ if ($NativeOnly) {
 } else {
     Copy-Item -Force $desktopExe (Join-Path $OutDir "soundscape-desktop.exe")
     Copy-Item -Force $windowExe (Join-Path $OutDir "soundscape-window.exe")
-    if ($hasNative) {
-        Copy-Item -Force $nativeExe (Join-Path $OutDir "soundscape-native.exe")
-    }
 }
 
 $requiredPlugins = @(

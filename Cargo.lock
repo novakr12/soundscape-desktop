@@ -9039,7 +9039,7 @@ dependencies = [
 
 [[package]]
 name = "soundscape-native"
-version = "0.17.2"
+version = "0.1.1"
 dependencies = [
  "iced",
  "image",

@@ -19,7 +19,7 @@ DefaultGroupName=Soundscape Desktop
 PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
-AppMutex=Local\io.github.novakr12.SoundscapeDesktop,Local\io.github.novakr12.SoundscapeNative
+AppMutex=Local\io.github.novakr12.SoundscapeDesktop
 CloseApplications=force
 SetupIconFile=..\icons\icon.ico
 UninstallDisplayIcon={app}\soundscape-desktop.exe
@@ -37,9 +37,7 @@ Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs 
 
 [Icons]
 Name: "{autoprograms}\Soundscape Desktop"; Filename: "{app}\soundscape-desktop.exe"; AppUserModelID: "io.github.novakr12.SoundscapeDesktop"
-Name: "{autoprograms}\Soundscape Native"; Filename: "{app}\soundscape-native.exe"; AppUserModelID: "io.github.novakr12.SoundscapeNative"
 Name: "{autodesktop}\Soundscape Desktop"; Filename: "{app}\soundscape-desktop.exe"; Tasks: desktopicon; AppUserModelID: "io.github.novakr12.SoundscapeDesktop"
-Name: "{autodesktop}\Soundscape Native"; Filename: "{app}\soundscape-native.exe"; Tasks: desktopicon; AppUserModelID: "io.github.novakr12.SoundscapeNative"
 
 [Run]
 Filename: "{app}\soundscape-desktop.exe"; Description: "Launch Soundscape Desktop"; Flags: nowait postinstall skipifsilent

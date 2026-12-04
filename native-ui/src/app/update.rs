@@ -44,6 +44,7 @@ impl App {
                 }
             }
             Message::SwitchScreen(screen) => self.navigate_to(screen, true),
+            Message::ToggleScreen(screen) => self.toggle_screen(screen),
             Message::NavBack => {
                 if let Some(target) = pop_back(
                     &mut self.nav.back,

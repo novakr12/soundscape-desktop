@@ -34,36 +34,20 @@
   <content_rating type="oars-1.1" />
 
   <releases>
-    <release version="0.17.2" date="2026-12-03">
+    <release version="0.1.1" date="2026-12-04">
       <description>
         <ul>
-          <li>Persist visualizer style, bounciness, bar count, and mute state across restarts</li>
-          <li>Add live SSE remote command and device state syncing so remote seeks and controls stay responsive without snapping back</li>
-          <li>Unify sleep timer state and remote commands, and center queue handoff around the current track</li>
+          <li>Toggling Queue, Theater, or Devices a second time (plus Theater's close button and shortcuts) returns to your previous screen instead of booting back to Library, without refetching already-loaded pages</li>
         </ul>
       </description>
     </release>
-    <release version="0.17.1" date="2026-12-03">
+    <release version="0.1.0" date="2026-12-04">
       <description>
         <ul>
-          <li>Set the Wayland application ID, StartupWMClass, and MPRIS desktop entry so the Soundscape icon displays properly in Linux taskbars and media widgets</li>
-          <li>Embed the app icon in the Windows binary and add Start Menu and Desktop shortcuts for Soundscape Native</li>
-          <li>Reduce native memory usage by trimming unused GPU drivers and lowering the in-memory cover cache limit</li>
-        </ul>
-      </description>
-    </release>
-    <release version="0.17.0" date="2026-12-02">
-      <description>
-        <ul>
-          <li>Add drag-and-drop queue reordering, a Clear queue action, and whole-album queuing</li>
-          <li>Add song and artist radio with continuous background refill and an autoplay toggle</li>
-        </ul>
-      </description>
-    </release>
-    <release version="0.16.3" date="2026-12-02">
-      <description>
-        <ul>
-          <li>Initial release of the native iced + tiny-skia Soundscape desktop player</li>
+          <li>First standalone release of Soundscape Native (Linux Flatpak and Windows installer/portable zip)</li>
+          <li>Low-RAM native Rust player with gapless GStreamer playback, 10-band equalizer, ReplayGain, crossfade, waveform seekbar, live FFT visualizer, synced lyrics, queue drag-and-drop, and radio</li>
+          <li>Live SSE remote device sync, MPRIS/SMTC controls, system tray, Discord Rich Presence, and accent-colored launcher icon script (icon-color-native.sh)</li>
+          <li>Keep the favourite heart button right after song metadata in the player bar and remove the duplicate album/playlist title next to Back</li>
         </ul>
       </description>
     </release>

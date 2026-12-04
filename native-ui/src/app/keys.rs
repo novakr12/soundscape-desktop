@@ -68,12 +68,7 @@ impl App {
                     return self.update(Message::OpenFinder);
                 }
                 keyboard::Key::Character("t") | keyboard::Key::Character("f") if !ctrl && !alt => {
-                    let target = if self.nav.screen == Screen::Theater {
-                        Screen::Library(self.nav.current_node.clone())
-                    } else {
-                        Screen::Theater
-                    };
-                    return self.navigate_to(target, true);
+                    return self.toggle_screen(Screen::Theater);
                 }
                 keyboard::Key::Character("l") if !ctrl && !alt => {
                     if self.nav.screen == Screen::Theater {
@@ -83,12 +78,7 @@ impl App {
                     return self.navigate_to(Screen::Theater, true);
                 }
                 keyboard::Key::Character("q") if !ctrl && !alt => {
-                    let target = if self.nav.screen == Screen::Queue {
-                        Screen::Library(self.nav.current_node.clone())
-                    } else {
-                        Screen::Queue
-                    };
-                    return self.navigate_to(target, true);
+                    return self.toggle_screen(Screen::Queue);
                 }
                 keyboard::Key::Character("s") if !ctrl && !alt => {
                     return self.update(Message::ToggleShuffle);
@@ -109,8 +99,7 @@ impl App {
                     if self.window.fullscreen {
                         return self.update(Message::ToggleFullscreen);
                     } else if self.nav.screen == Screen::Theater {
-                        return self
-                            .navigate_to(Screen::Library(self.nav.current_node.clone()), true);
+                        return self.leave_screen();
                     }
                 }
                 keyboard::Key::Named(key::Named::Space) => {

@@ -180,6 +180,7 @@ pub enum Message {
     ScaleFactorChanged(f32),
     CloseRequested(window::Id),
     SwitchScreen(Screen),
+    ToggleScreen(Screen),
     NavBack,
     NavForward,
     NavHome,
@@ -604,6 +605,21 @@ impl App {
         theme::rgb(self.config.icon_accent.unwrap_or(DEFAULT_ACCENT))
     }
 
+    pub(super) fn leave_screen(&mut self) -> Task<Message> {
+        if !self.nav.back.is_empty() {
+            return self.update(Message::NavBack);
+        }
+        self.navigate_to(Screen::Library(self.nav.current_node.clone()), true)
+    }
+
+    pub(super) fn toggle_screen(&mut self, target: Screen) -> Task<Message> {
+        if self.nav.screen == target {
+            self.leave_screen()
+        } else {
+            self.navigate_to(target, true)
+        }
+    }
+
     pub(super) fn navigate_to(&mut self, next: Screen, record: bool) -> Task<Message> {
         if record {
             push_history(
@@ -621,7 +637,7 @@ impl App {
     pub(super) fn open_screen(&mut self, screen: Screen) -> Task<Message> {
         self.finder.open = false;
         match screen {
-            Screen::Library(node) if self.shows_loaded_shuffle(&node) => Task::none(),
+            Screen::Library(node) if self.shows_loaded_library(&node) => Task::none(),
             Screen::Library(node) => self.fetch_node(node),
             Screen::Queue => self.fetch_missing_queue_covers(),
             Screen::Devices => self.update(Message::RefreshDevices),
@@ -676,11 +692,11 @@ impl App {
         }
     }
 
-    fn shows_loaded_shuffle(&self, node: &str) -> bool {
-        node == SHUFFLE_NODE
-            && self.nav.current_node == SHUFFLE_NODE
+    fn shows_loaded_library(&self, node: &str) -> bool {
+        self.nav.current_node == node
             && !self.nav.play_shuffle_when_loaded
             && !self.nav.page_loading
+            && self.nav.page_error.is_none()
             && self.nav.page.is_some()
     }
 

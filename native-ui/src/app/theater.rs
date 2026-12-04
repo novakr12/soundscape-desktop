@@ -74,9 +74,7 @@ impl App {
                 button(icons::icon(Icon::Close, 18.0, theme.palette().text))
                     .style(theme::icon_button)
                     .padding([6, 8])
-                    .on_press(Message::SwitchScreen(Screen::Library(
-                        self.nav.current_node.clone(),
-                    ))),
+                    .on_press(Message::ToggleScreen(Screen::Theater)),
             );
 
         let Some(snapshot) = &self.snapshot else {

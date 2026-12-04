@@ -22,7 +22,7 @@ Download `soundscape-desktop-<version>-x86_64.flatpak` from [Releases](https://g
 flatpak install --user soundscape-desktop-<version>-x86_64.flatpak
 ```
 
-On first launch, enter your Soundscape server address, log in, and approve the connection. To match the Flatpak launcher icon to your accent color, download [`flatpak/icon-color.sh`](flatpak/icon-color.sh) and run `bash icon-color.sh <color|#rrggbb>` (`green` resets).
+On first launch, enter your Soundscape server address, log in, and approve the connection. To match the Flatpak launcher icon to your accent color, download [`flatpak/icon-color.sh`](flatpak/icon-color.sh) and run `bash icon-color.sh <color|#rrggbb>` (`green` resets) — or use [`flatpak/icon-color-native.sh`](flatpak/icon-color-native.sh) for Soundscape Native.
 
 ## Shortcuts
 
@@ -59,7 +59,8 @@ flatpak-builder --user --install-deps-from=flathub --install --force-clean flatp
 
 ## Releasing
 
-Bump `version` in `Cargo.toml`, `core/Cargo.toml`, `protocol/Cargo.toml`, and `window/Cargo.toml`, run `cargo update -w`, prepend a `<release>` entry in `flatpak/io.github.novakr12.SoundscapeDesktop.metainfo.xml`, and push a matching `v<version>` tag.
+- **Soundscape Desktop (`v<version>`)**: Bump `version` in `Cargo.toml`, `core/Cargo.toml`, `protocol/Cargo.toml`, and `window/Cargo.toml`, run `cargo update -w`, prepend a `<release>` entry in `flatpak/io.github.novakr12.SoundscapeDesktop.metainfo.xml`, and push a matching `v<version>` tag.
+- **Soundscape Native (`native-v<version>`)**: Bump `version` in `native-ui/Cargo.toml` (and default `AppVersion` in `windows/soundscape-native.iss`), run `cargo update -w`, prepend a `<release>` entry in `flatpak/io.github.novakr12.SoundscapeNative.metainfo.xml`, and push a matching `native-v<version>` tag.
 
 ## License
 

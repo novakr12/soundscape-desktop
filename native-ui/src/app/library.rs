@@ -118,8 +118,9 @@ impl App {
                     .style(theme::ghost_button)
                     .on_press(Message::LoadNode(back_node.into())),
             );
+        } else {
+            header = header.push(text(title).size(22).width(Fill));
         }
-        header = header.push(text(title).size(22).width(Fill));
         if is_album_grid
             && !self.nav.page_loading
             && let Some(page) = &self.nav.page

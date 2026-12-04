@@ -66,7 +66,7 @@ def main():
         f"flatpak install --user soundscape-native-{version}-x86_64.flatpak",
         "```",
         "",
-        f"On Windows, download `soundscape-desktop-{version}-x86_64-setup.exe` or `soundscape-desktop-{version}-x86_64-portable.zip`.",
+        f"On Windows, download `soundscape-desktop-{version}-x86_64-setup.exe` / `-portable.zip` or standalone `soundscape-native-{version}-x86_64-setup.exe` / `-portable.zip`.",
         "",
         "You need a Soundscape server new enough to have desktop app support.",
     ]

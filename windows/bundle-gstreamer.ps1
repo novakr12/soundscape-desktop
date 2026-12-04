@@ -1,7 +1,8 @@
 param(
     [string]$GstRoot = $env:GSTREAMER_1_0_ROOT_MSVC_X86_64,
     [string]$BuildDir = "target\release",
-    [string]$OutDir = "dist\windows\soundscape-desktop"
+    [string]$OutDir = "dist\windows\soundscape-desktop",
+    [switch]$NativeOnly
 )
 
 $ErrorActionPreference = "Stop"
@@ -18,7 +19,14 @@ if (-not (Test-Path $gstBin) -or -not (Test-Path $gstPluginsSrc)) {
 
 $desktopExe = Join-Path $BuildDir "soundscape-desktop.exe"
 $windowExe = Join-Path $BuildDir "soundscape-window.exe"
-if (-not (Test-Path $desktopExe) -or -not (Test-Path $windowExe)) {
+$nativeExe = Join-Path $BuildDir "soundscape-native.exe"
+$hasNative = Test-Path $nativeExe
+
+if ($NativeOnly) {
+    if (-not $hasNative) {
+        throw "Expected built executable in '$BuildDir': $nativeExe"
+    }
+} elseif (-not (Test-Path $desktopExe) -or -not (Test-Path $windowExe)) {
     throw "Expected built executables in '$BuildDir'"
 }
 
@@ -29,13 +37,14 @@ $pluginsOut = Join-Path $OutDir "gstreamer-plugins"
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
 New-Item -ItemType Directory -Force -Path $pluginsOut | Out-Null
 
-Copy-Item -Force $desktopExe (Join-Path $OutDir "soundscape-desktop.exe")
-Copy-Item -Force $windowExe (Join-Path $OutDir "soundscape-window.exe")
-
-$nativeExe = Join-Path $BuildDir "soundscape-native.exe"
-$hasNative = Test-Path $nativeExe
-if ($hasNative) {
+if ($NativeOnly) {
     Copy-Item -Force $nativeExe (Join-Path $OutDir "soundscape-native.exe")
+} else {
+    Copy-Item -Force $desktopExe (Join-Path $OutDir "soundscape-desktop.exe")
+    Copy-Item -Force $windowExe (Join-Path $OutDir "soundscape-window.exe")
+    if ($hasNative) {
+        Copy-Item -Force $nativeExe (Join-Path $OutDir "soundscape-native.exe")
+    }
 }
 
 $requiredPlugins = @(
@@ -225,10 +234,14 @@ function Get-PeImports {
 $queue = [System.Collections.Generic.Queue[string]]::new()
 $copied = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
 
-$queue.Enqueue((Join-Path $OutDir "soundscape-desktop.exe"))
-$queue.Enqueue((Join-Path $OutDir "soundscape-window.exe"))
-if ($hasNative) {
+if ($NativeOnly) {
     $queue.Enqueue((Join-Path $OutDir "soundscape-native.exe"))
+} else {
+    $queue.Enqueue((Join-Path $OutDir "soundscape-desktop.exe"))
+    $queue.Enqueue((Join-Path $OutDir "soundscape-window.exe"))
+    if ($hasNative) {
+        $queue.Enqueue((Join-Path $OutDir "soundscape-native.exe"))
+    }
 }
 foreach ($plugin in Get-ChildItem -Path $pluginsOut -Filter "*.dll") {
     $queue.Enqueue($plugin.FullName)

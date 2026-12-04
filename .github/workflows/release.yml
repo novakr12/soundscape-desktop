@@ -179,12 +179,24 @@ jobs:
           if ($LASTEXITCODE -ne 0) {
             throw "ISCC failed with exit code $LASTEXITCODE"
           }
+          & "windows\bundle-gstreamer.ps1" -GstRoot $env:GSTREAMER_1_0_ROOT_MSVC_X86_64 -BuildDir "target\release" -OutDir "dist\windows\soundscape-native" -NativeOnly
+          if (-not (Test-Path "dist\windows\soundscape-native\soundscape-native.exe")) {
+            throw "Expected standalone soundscape-native.exe in dist\windows\soundscape-native"
+          }
+          $nativeZip = "dist\windows\soundscape-native-$version-x86_64-portable.zip"
+          Compress-Archive -Path "dist\windows\soundscape-native" -DestinationPath $nativeZip -Force
+          & $iscc "/DAppVersion=$version" "/DSourceDir=..\dist\windows\soundscape-native" "/DOutputDir=..\dist\windows" "windows\soundscape-native.iss"
+          if ($LASTEXITCODE -ne 0) {
+            throw "ISCC failed for soundscape-native.iss with exit code $LASTEXITCODE"
+          }
       - uses: actions/upload-artifact@v7
         with:
           name: windows-artifacts
           path: |
             dist/windows/soundscape-desktop-*-x86_64-setup.exe
             dist/windows/soundscape-desktop-*-x86_64-portable.zip
+            dist/windows/soundscape-native-*-x86_64-setup.exe
+            dist/windows/soundscape-native-*-x86_64-portable.zip
           if-no-files-found: error
 
   publish:

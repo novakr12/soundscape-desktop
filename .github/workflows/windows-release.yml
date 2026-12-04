@@ -138,8 +138,20 @@ jobs:
           if ($LASTEXITCODE -ne 0) {
             throw "ISCC failed with exit code $LASTEXITCODE"
           }
+          & "windows\bundle-gstreamer.ps1" -GstRoot $env:GSTREAMER_1_0_ROOT_MSVC_X86_64 -BuildDir "target\release" -OutDir "dist\windows\soundscape-native" -NativeOnly
+          if (-not (Test-Path "dist\windows\soundscape-native\soundscape-native.exe")) {
+            throw "Expected standalone soundscape-native.exe in dist\windows\soundscape-native"
+          }
+          $nativeZipName = "soundscape-native-$version-x86_64-portable.zip"
+          $nativeExeName = "soundscape-native-$version-x86_64-setup.exe"
+          $nativeZip = Join-Path "dist\windows" $nativeZipName
+          Compress-Archive -Path "dist\windows\soundscape-native" -DestinationPath $nativeZip -Force
+          & $iscc "/DAppVersion=$version" "/DSourceDir=..\dist\windows\soundscape-native" "/DOutputDir=..\dist\windows" "windows\soundscape-native.iss"
+          if ($LASTEXITCODE -ne 0) {
+            throw "ISCC failed for soundscape-native.iss with exit code $LASTEXITCODE"
+          }
           $sumsPath = Join-Path (Resolve-Path "dist\windows").Path "SHA256SUMS"
-          $lines = foreach ($name in @($exeName, $zipName)) {
+          $lines = foreach ($name in @($exeName, $zipName, $nativeExeName, $nativeZipName)) {
             $filePath = Join-Path "dist\windows" $name
             if (-not (Test-Path $filePath)) {
               throw "Missing packaged artifact: $filePath"
@@ -154,6 +166,8 @@ jobs:
           path: |
             dist/windows/soundscape-desktop-*-x86_64-setup.exe
             dist/windows/soundscape-desktop-*-x86_64-portable.zip
+            dist/windows/soundscape-native-*-x86_64-setup.exe
+            dist/windows/soundscape-native-*-x86_64-portable.zip
             dist/windows/SHA256SUMS
           if-no-files-found: error
 
@@ -177,7 +191,7 @@ jobs:
         run: |
           (cd downloads && sha256sum -c SHA256SUMS)
           cat windows/release-notes.md > release-notes.md
-          printf '\n## Install\n\n- **Installer (recommended):** Download `soundscape-desktop-%s-x86_64-setup.exe` and run it (supports automatic updates).\n- **Portable:** Download `soundscape-desktop-%s-x86_64-portable.zip`, extract it, and run `soundscape-desktop.exe`.\n\nYou need a Soundscape server new enough to have desktop app support.\n' "$VERSION" "$VERSION" >> release-notes.md
+          printf '\n## Install\n\n- **Desktop + Native installer (recommended):** Download `soundscape-desktop-%s-x86_64-setup.exe` and run it (supports automatic updates).\n- **Desktop + Native portable:** Download `soundscape-desktop-%s-x86_64-portable.zip`, extract it, and run `soundscape-desktop.exe` (or `soundscape-native.exe`).\n- **Standalone Native installer:** Download `soundscape-native-%s-x86_64-setup.exe` and run it.\n- **Standalone Native portable:** Download `soundscape-native-%s-x86_64-portable.zip`, extract it, and run `soundscape-native.exe`.\n\nYou need a Soundscape server new enough to have desktop app support.\n' "$VERSION" "$VERSION" "$VERSION" "$VERSION" >> release-notes.md
       - name: Create the GitHub pre-release
         env:
           GH_TOKEN: ${{ github.token }}

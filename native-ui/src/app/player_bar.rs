@@ -11,12 +11,80 @@ use iced::advanced::widget::{Operation, Tree, Widget};
 use iced::advanced::{Clipboard, Shell};
 use iced::mouse;
 use iced::overlay;
-use iced::widget::{button, canvas, column, container, image, row, slider, space, text};
+use iced::widget::{Row, button, canvas, column, container, image, row, slider, space, text};
 use iced::{
     Alignment, Color, ContentFit, Element, Event, Fill, Length, Length::FillPortion, Point,
     Rectangle, Size, Vector,
 };
 use soundscape_core::native::Player;
+
+const SIDEBAR_WIDTH: f32 = 209.0;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct BarLayout {
+    stacked_right: bool,
+    right_fill: bool,
+    show_visualizer: bool,
+    slider_width: u32,
+    section_spacing: u32,
+    transport_spacing: u32,
+    left_portion: u16,
+    center_portion: u16,
+}
+
+impl BarLayout {
+    fn for_window(window_width: f32, has_sleep: bool) -> Self {
+        let bar_width = (window_width - SIDEBAR_WIDTH).max(0.0);
+        let wide_threshold = if has_sleep { 1420.0 } else { 1100.0 };
+        let single_row_threshold = if has_sleep { 1010.0 } else { 910.0 };
+
+        if bar_width >= wide_threshold {
+            Self {
+                stacked_right: false,
+                right_fill: true,
+                show_visualizer: true,
+                slider_width: 92,
+                section_spacing: 16,
+                transport_spacing: 10,
+                left_portion: 3,
+                center_portion: 4,
+            }
+        } else if bar_width >= single_row_threshold {
+            Self {
+                stacked_right: false,
+                right_fill: false,
+                show_visualizer: true,
+                slider_width: 92,
+                section_spacing: 16,
+                transport_spacing: 10,
+                left_portion: 3,
+                center_portion: 4,
+            }
+        } else if bar_width < 640.0 {
+            Self {
+                stacked_right: true,
+                right_fill: false,
+                show_visualizer: false,
+                slider_width: 80,
+                section_spacing: 10,
+                transport_spacing: 6,
+                left_portion: 2,
+                center_portion: 3,
+            }
+        } else {
+            Self {
+                stacked_right: true,
+                right_fill: false,
+                show_visualizer: true,
+                slider_width: 92,
+                section_spacing: 14,
+                transport_spacing: 10,
+                left_portion: 3,
+                center_portion: 4,
+            }
+        }
+    }
+}
 
 impl App {
     pub(super) fn view_player_bar(&self) -> Element<'_, Message> {
@@ -57,6 +125,9 @@ impl App {
                 )
             };
 
+        let sleep = self.snapshot.as_ref().and_then(|s| s.sleep.as_ref());
+        let layout = BarLayout::for_window(self.window.width, sleep.is_some());
+
         let mut left = row![
             button(self.cover_thumb(cover, 48.0))
                 .style(theme::ghost_button)
@@ -66,7 +137,7 @@ impl App {
         .spacing(10)
         .align_y(Alignment::Center);
 
-        if self.playback.visualizer.on {
+        if self.playback.visualizer.on && layout.show_visualizer {
             left = left.push(
                 canvas(VisualizerCanvas {
                     feed: self.player.as_ref().map(Player::spectrum_feed),
@@ -164,7 +235,7 @@ impl App {
                 .padding([6, 6]);
             left = left.push(hug_trailing(meta, heart, 8.0));
         }
-        let left = left.width(FillPortion(3));
+        let left = left.width(FillPortion(layout.left_portion));
 
         let nav_fg = if self.player.is_some() { fg } else { muted };
         let play_pause_btn = button(
@@ -217,7 +288,7 @@ impl App {
             .padding([5, 7])
             .on_press_maybe(self.player.as_ref().map(|_| Message::CycleRepeat)),
         ]
-        .spacing(10)
+        .spacing(layout.transport_spacing)
         .align_y(Alignment::Center);
 
         let progress = match duration {
@@ -243,12 +314,9 @@ impl App {
 
         let center = column![transport_buttons, seek_row]
             .spacing(4)
-            .width(FillPortion(4))
+            .width(FillPortion(layout.center_portion))
             .align_x(Alignment::Center);
 
-        let mut right = row![space::horizontal().width(Fill)]
-            .spacing(4)
-            .align_y(Alignment::Center);
         let shown_volume = if self.playback.muted {
             0.0
         } else {
@@ -270,101 +338,126 @@ impl App {
             })
         };
 
-        right = right
-            .push(
-                button(icons::toggle_icon(
-                    Icon::Radio,
-                    17.0,
-                    radio_on,
-                    accent,
-                    muted,
-                ))
-                .style(theme::icon_button)
-                .padding([5, 7])
-                .on_press_maybe(radio_msg),
-            )
-            .push(
-                button(icons::toggle_icon(
-                    Icon::Queue,
-                    17.0,
-                    self.nav.screen == Screen::Queue,
-                    accent,
-                    muted,
-                ))
-                .style(theme::icon_button)
-                .padding([5, 7])
-                .on_press(Message::ToggleScreen(Screen::Queue)),
-            )
-            .push(
-                button(icons::toggle_icon(
-                    Icon::Lyrics,
-                    17.0,
-                    self.lyrics_on_screen(),
-                    accent,
-                    muted,
-                ))
-                .style(theme::icon_button)
-                .padding([5, 7])
-                .on_press(if self.nav.screen == Screen::Theater {
-                    Message::ToggleTheaterLyrics
-                } else {
-                    Message::ToggleLyricsPanel
-                }),
-            )
-            .push(
-                button(icons::toggle_icon(
-                    Icon::Expand,
-                    17.0,
-                    self.nav.screen == Screen::Theater,
-                    accent,
-                    muted,
-                ))
-                .style(theme::icon_button)
-                .padding([5, 7])
-                .on_press(Message::ToggleScreen(Screen::Theater)),
-            )
-            .push(
-                button(icons::toggle_icon(
-                    Icon::Devices,
-                    17.0,
-                    self.nav.screen == Screen::Devices || other_devices > 0,
-                    accent,
-                    muted,
-                ))
-                .style(theme::icon_button)
-                .padding([5, 7])
-                .on_press(Message::ToggleScreen(Screen::Devices)),
-            );
+        let action_padding = if layout.stacked_right { [4, 6] } else { [5, 7] };
+        let action_buttons = vec![
+            button(icons::toggle_icon(
+                Icon::Radio,
+                17.0,
+                radio_on,
+                accent,
+                muted,
+            ))
+            .style(theme::icon_button)
+            .padding(action_padding)
+            .on_press_maybe(radio_msg)
+            .into(),
+            button(icons::toggle_icon(
+                Icon::Queue,
+                17.0,
+                self.nav.screen == Screen::Queue,
+                accent,
+                muted,
+            ))
+            .style(theme::icon_button)
+            .padding(action_padding)
+            .on_press(Message::ToggleScreen(Screen::Queue))
+            .into(),
+            button(icons::toggle_icon(
+                Icon::Lyrics,
+                17.0,
+                self.lyrics_on_screen(),
+                accent,
+                muted,
+            ))
+            .style(theme::icon_button)
+            .padding(action_padding)
+            .on_press(if self.nav.screen == Screen::Theater {
+                Message::ToggleTheaterLyrics
+            } else {
+                Message::ToggleLyricsPanel
+            })
+            .into(),
+            button(icons::toggle_icon(
+                Icon::Expand,
+                17.0,
+                self.nav.screen == Screen::Theater,
+                accent,
+                muted,
+            ))
+            .style(theme::icon_button)
+            .padding(action_padding)
+            .on_press(Message::ToggleScreen(Screen::Theater))
+            .into(),
+            button(icons::toggle_icon(
+                Icon::Devices,
+                17.0,
+                self.nav.screen == Screen::Devices || other_devices > 0,
+                accent,
+                muted,
+            ))
+            .style(theme::icon_button)
+            .padding(action_padding)
+            .on_press(Message::ToggleScreen(Screen::Devices))
+            .into(),
+        ];
 
-        if let Some(sleep) = self.snapshot.as_ref().and_then(|s| s.sleep.as_ref()) {
-            right = right.push(
+        let speaker_padding = if layout.stacked_right { [4, 6] } else { [6, 7] };
+        let mut volume_items: Vec<Element<'_, Message>> = Vec::new();
+        if let Some(sleep) = sleep {
+            volume_items.push(
                 container(text(format_sleep_badge(sleep)).size(11))
                     .padding([3, 8])
-                    .style(theme::pill),
+                    .style(theme::pill)
+                    .into(),
             );
         }
+        volume_items.push(
+            button(icons::icon(
+                icons::speaker_icon(self.playback.muted, self.playback.volume),
+                17.0,
+                muted,
+            ))
+            .style(theme::icon_button)
+            .padding(speaker_padding)
+            .on_press(Message::ToggleMute)
+            .into(),
+        );
+        volume_items.push(
+            slider(0.0..=1.0, shown_volume, Message::VolumeChanged)
+                .step(0.02)
+                .width(layout.slider_width)
+                .into(),
+        );
 
-        right = right
-            .push(
-                button(icons::icon(
-                    icons::speaker_icon(self.playback.muted, self.playback.volume),
-                    17.0,
-                    muted,
-                ))
-                .style(theme::icon_button)
-                .padding([6, 7])
-                .on_press(Message::ToggleMute),
-            )
-            .push(
-                slider(0.0..=1.0, shown_volume, Message::VolumeChanged)
-                    .step(0.02)
-                    .width(92),
-            )
-            .width(FillPortion(3));
+        let right: Element<'_, Message> = if layout.stacked_right {
+            let actions_row = Row::with_children(action_buttons)
+                .spacing(2)
+                .align_y(Alignment::Center);
+            let volume_row = Row::with_children(volume_items)
+                .spacing(4)
+                .align_y(Alignment::Center);
+            column![actions_row, volume_row]
+                .spacing(4)
+                .align_x(Alignment::End)
+                .into()
+        } else {
+            let mut row_items = Vec::new();
+            row_items.push(space::horizontal().width(Fill).into());
+            row_items.extend(action_buttons);
+            row_items.extend(volume_items);
+            let single = Row::with_children(row_items)
+                .spacing(4)
+                .align_y(Alignment::Center);
+            if layout.right_fill {
+                single.width(FillPortion(3)).into()
+            } else {
+                single.into()
+            }
+        };
 
         container(
             row![left, center, right]
-                .spacing(16)
+                .spacing(layout.section_spacing)
                 .align_y(Alignment::Center),
         )
         .width(Fill)
@@ -714,5 +807,47 @@ mod tests {
         let (lead_pos, trail_pos, _) = hug_layout(max_w, Size::new(0.0, 20.0), trailing, 8.0);
         assert_eq!(lead_pos, Point::new(0.0, 4.0));
         assert_eq!(trail_pos, Point::new(0.0, 0.0));
+    }
+
+    #[test]
+    fn bar_layout_adapts_across_window_widths() {
+        let min_win = BarLayout::for_window(760.0, false);
+        assert!(min_win.stacked_right);
+        assert!(!min_win.right_fill);
+        assert!(!min_win.show_visualizer);
+        assert_eq!(min_win.slider_width, 80);
+
+        let half = BarLayout::for_window(960.0, false);
+        assert!(half.stacked_right);
+        assert!(!half.right_fill);
+        assert!(half.show_visualizer);
+        assert_eq!(half.slider_width, 92);
+
+        let default_win = BarLayout::for_window(1100.0, false);
+        assert!(default_win.stacked_right);
+        assert!(!default_win.right_fill);
+        assert!(default_win.show_visualizer);
+
+        let medium = BarLayout::for_window(1200.0, false);
+        assert!(!medium.stacked_right);
+        assert!(!medium.right_fill);
+        assert_eq!(medium.slider_width, 92);
+
+        let wide = BarLayout::for_window(1440.0, false);
+        assert!(!wide.stacked_right);
+        assert!(wide.right_fill);
+        assert!(wide.show_visualizer);
+
+        let medium_sleep = BarLayout::for_window(1200.0, true);
+        assert!(medium_sleep.stacked_right);
+        assert!(!medium_sleep.right_fill);
+
+        let wide_sleep = BarLayout::for_window(1440.0, true);
+        assert!(!wide_sleep.stacked_right);
+        assert!(!wide_sleep.right_fill);
+
+        let ultrawide_sleep = BarLayout::for_window(1920.0, true);
+        assert!(!ultrawide_sleep.stacked_right);
+        assert!(ultrawide_sleep.right_fill);
     }
 }

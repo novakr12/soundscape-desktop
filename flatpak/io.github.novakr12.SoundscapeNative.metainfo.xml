@@ -34,6 +34,16 @@
   <content_rating type="oars-1.1" />
 
   <releases>
+    <release version="0.1.2" date="2026-12-05">
+      <description>
+        <ul>
+          <li>Add a "This app" section in Settings showing the installed version and a "Check for updates" button</li>
+          <li>Responsive player bar layout so the speaker button and volume slider stay visible and usable on narrower windows</li>
+          <li>Fix Discord Rich Presence by exposing discord-ipc-0..9 and Flatpak Vesktop in the Flatpak sandbox and connecting to all active Discord IPC sockets</li>
+          <li>Make icon-color-native.sh prefer installed Flatpaks over stale local launchers and make install-native-local.sh always rebuild</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.1.1" date="2026-12-04">
       <description>
         <ul>

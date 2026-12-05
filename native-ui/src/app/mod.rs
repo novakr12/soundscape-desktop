@@ -52,6 +52,20 @@ use std::sync::Arc;
 use url::Url;
 
 pub(super) const SHUFFLE_NODE: &str = "shuffle";
+pub(super) const NATIVE_VERSION: &str = env!("CARGO_PKG_VERSION");
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(super) enum UpdateCheckState {
+    #[default]
+    Idle,
+    Checking,
+    UpToDate,
+    Available {
+        version: String,
+        url: String,
+    },
+    Error(String),
+}
 pub(super) const SLEEP_CHOICES: [SleepChoice; 6] = [
     SleepChoice::Off,
     SleepChoice::AfterSong,
@@ -293,6 +307,9 @@ pub enum Message {
     TodayLoaded(Option<Today>),
     FriendsLoaded(Vec<Friend>),
     PlayFriend(Friend),
+    CheckForUpdates,
+    UpdateChecked(soundscape_core::updates::NativeUpdateCheck),
+    OpenUpdateDownload(String),
     Disconnect,
 }
 
@@ -325,6 +342,7 @@ pub struct App {
     brand_logo: Option<image::Handle>,
     scrobble_status: ExternalScrobbleStatus,
     autostart_error: Option<String>,
+    update_check: UpdateCheckState,
     desktop: DesktopBridge,
 }
 
@@ -468,6 +486,7 @@ impl App {
             brand_logo,
             scrobble_status: ExternalScrobbleStatus::default(),
             autostart_error: None,
+            update_check: UpdateCheckState::Idle,
             desktop,
             in_keyring,
             server: server.clone(),

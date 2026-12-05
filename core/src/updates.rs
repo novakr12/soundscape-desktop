@@ -11,8 +11,37 @@ const LATEST: &str = "https://api.github.com/repos/novakr12/soundscape-desktop/r
 #[cfg(target_os = "windows")]
 const RELEASES: &str =
     "https://api.github.com/repos/novakr12/soundscape-desktop/releases?per_page=10";
+pub const NATIVE_RELEASES_API: &str =
+    "https://api.github.com/repos/novakr12/soundscape-desktop/releases?per_page=20";
+pub const NATIVE_DOWNLOADS: &str = "https://github.com/novakr12/soundscape-desktop/releases";
 pub const DOWNLOADS: &str = "https://github.com/novakr12/soundscape-desktop/releases/latest";
 pub const CURRENT: &str = soundscape_protocol::VERSION;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CheckStatus {
+    Checking,
+    UpToDate,
+    Available,
+    Error,
+}
+
+impl CheckStatus {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Checking => "checking",
+            Self::UpToDate => "up-to-date",
+            Self::Available => "available",
+            Self::Error => "error",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum NativeUpdateCheck {
+    UpToDate,
+    Available { version: String, url: String },
+    Error(String),
+}
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 pub struct Asset {
@@ -185,6 +214,64 @@ pub fn select_windows_release(releases: &[Release]) -> Option<(Release, String)>
     best
 }
 
+pub fn native_version_of(release: &Release) -> Option<String> {
+    if release.draft || release.prerelease {
+        return None;
+    }
+    let tag = release.tag_name.trim();
+    let rest = tag
+        .strip_prefix("native-v")
+        .or_else(|| tag.strip_prefix("native-V"))?;
+    parts(rest)?;
+    Some(rest.to_string())
+}
+
+pub fn select_native_release(releases: &[Release]) -> Option<(Release, String)> {
+    let mut best: Option<(Release, String)> = None;
+    for release in releases {
+        let Some(version) = native_version_of(release) else {
+            continue;
+        };
+        let replace = match &best {
+            None => true,
+            Some((_, current)) => newer(current, &version),
+        };
+        if replace {
+            best = Some((release.clone(), version));
+        }
+    }
+    best
+}
+
+pub async fn check_native(current: &str) -> NativeUpdateCheck {
+    let Ok(response) = crate::server::client()
+        .get(NATIVE_RELEASES_API)
+        .timeout(Duration::from_secs(10))
+        .header("accept", "application/vnd.github+json")
+        .send()
+        .await
+    else {
+        return NativeUpdateCheck::Error("Couldn't check for updates.".into());
+    };
+    let Ok(ok) = response.error_for_status() else {
+        return NativeUpdateCheck::Error("Couldn't check for updates.".into());
+    };
+    let Ok(releases) = ok.json::<Vec<Release>>().await else {
+        return NativeUpdateCheck::Error("Couldn't check for updates.".into());
+    };
+    if let Some((release, version)) = select_native_release(&releases) {
+        if newer(current, &version) {
+            return NativeUpdateCheck::Available {
+                version,
+                url: release_page_url(&release)
+                    .map(|url| url.to_string())
+                    .unwrap_or_else(|| NATIVE_DOWNLOADS.to_string()),
+            };
+        }
+    }
+    NativeUpdateCheck::UpToDate
+}
+
 pub fn release_page_url(release: &Release) -> Option<Url> {
     let raw = release.html_url.as_deref()?;
     let url = Url::parse(raw).ok()?;
@@ -269,6 +356,8 @@ pub async fn check(app: &AppHandle) {
     if state.set_update(Some(version.clone())) {
         crate::tray::refresh(app);
     }
+    state.set_update_status(Some(CheckStatus::Available));
+    crate::settings_page::wake();
     let config = state.config();
     if !should_tell(
         &version,
@@ -288,6 +377,34 @@ pub async fn check(app: &AppHandle) {
     {
         state.update(|config| config.told_update = Some(version));
     }
+}
+
+pub async fn check_now(app: &AppHandle) {
+    let state = app.state::<AppState>();
+    state.set_update_status(Some(CheckStatus::Checking));
+    crate::settings_page::wake();
+    let Some(release) = latest().await else {
+        state.set_update_status(Some(CheckStatus::Error));
+        crate::settings_page::wake();
+        return;
+    };
+    match release_version(&release) {
+        Some(version) if newer(CURRENT, &version) => {
+            #[cfg(target_os = "windows")]
+            windows_updater::remember_page(release_page_url(&release));
+            if state.set_update(Some(version)) {
+                crate::tray::refresh(app);
+            }
+            state.set_update_status(Some(CheckStatus::Available));
+        }
+        _ => {
+            if state.set_update(None) {
+                crate::tray::refresh(app);
+            }
+            state.set_update_status(Some(CheckStatus::UpToDate));
+        }
+    }
+    crate::settings_page::wake();
 }
 
 fn open_downloads_page(app: &AppHandle) {
@@ -718,5 +835,35 @@ mod tests {
             Some("https://evil.example.com/soundscape-desktop/releases/tag/windows-v0.0.1"),
         );
         assert_eq!(release_page_url(&untrusted_url), None);
+    }
+
+    #[test]
+    fn picks_the_newest_native_release() {
+        let mk = |tag: &str, draft: bool, prerelease: bool| Release {
+            tag_name: tag.into(),
+            draft,
+            prerelease,
+            html_url: Some(format!(
+                "https://github.com/novakr12/soundscape-desktop/releases/tag/{tag}"
+            )),
+            assets: Vec::new(),
+        };
+        let desktop = mk("v0.17.2", false, false);
+        let win = mk("windows-v0.0.7", false, true);
+        let draft = mk("native-v0.2.0", true, false);
+        let pre = mk("native-v0.3.0", false, true);
+        let n010 = mk("native-v0.1.0", false, false);
+        let n012 = mk("native-v0.1.2", false, false);
+
+        assert_eq!(native_version_of(&desktop), None);
+        assert_eq!(native_version_of(&win), None);
+        assert_eq!(native_version_of(&draft), None);
+        assert_eq!(native_version_of(&pre), None);
+        assert_eq!(native_version_of(&n012).as_deref(), Some("0.1.2"));
+        assert_eq!(
+            select_native_release(&[desktop, win, draft, pre, n010, n012])
+                .map(|(r, v)| (r.tag_name, v)),
+            Some(("native-v0.1.2".into(), "0.1.2".into()))
+        );
     }
 }

@@ -1,7 +1,7 @@
 use crate::host::{AppHandle, Manager};
 use crate::AppState;
 use serde_json::{json, Value};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::net::{IpAddr, Ipv4Addr};
 use std::path::PathBuf;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -165,6 +165,7 @@ pub fn socket_paths(runtime: Option<&str>, temp: Option<&str>) -> Vec<PathBuf> {
     if let Some(runtime) = runtime {
         let runtime = PathBuf::from(runtime);
         bases.push(runtime.join("app/com.discordapp.Discord"));
+        bases.push(runtime.join("app/dev.vencord.Vesktop"));
         bases.push(runtime.join("snap.discord"));
         bases.push(runtime.clone());
     }
@@ -352,38 +353,81 @@ type Stream = UnixStream;
 #[cfg(windows)]
 type Stream = tokio::net::windows::named_pipe::NamedPipeClient;
 
+struct Connection {
+    key: String,
+    stream: Stream,
+    synced: bool,
+}
+
 #[cfg(unix)]
-async fn connect(app_id: &str) -> Option<Stream> {
-    let runtime = std::env::var("XDG_RUNTIME_DIR").ok();
-    let temp = std::env::var("TMPDIR").ok();
-    for path in socket_paths(runtime.as_deref(), temp.as_deref()) {
-        let Ok(mut stream) = UnixStream::connect(&path).await else {
+async fn connect_new_paths(
+    app_id: &str,
+    paths: &[PathBuf],
+    existing: &[Connection],
+) -> Vec<Connection> {
+    let mut seen: HashSet<String> = existing.iter().map(|c| c.key.clone()).collect();
+    let mut fresh = Vec::new();
+    for path in paths {
+        if !path.exists() {
+            continue;
+        }
+        let key = std::fs::canonicalize(path)
+            .unwrap_or_else(|_| path.clone())
+            .to_string_lossy()
+            .into_owned();
+        if seen.contains(&key) {
+            continue;
+        }
+        let Ok(mut stream) = UnixStream::connect(path).await else {
             continue;
         };
         let hello = frame(HANDSHAKE, &json!({ "v": 1, "client_id": app_id }));
         let wrote = timeout(Duration::from_secs(5), stream.write_all(&hello)).await;
         if matches!(wrote, Ok(Ok(()))) && read_frame(&mut stream).await.is_ok() {
-            return Some(stream);
+            seen.insert(key.clone());
+            fresh.push(Connection {
+                key,
+                stream,
+                synced: false,
+            });
         }
     }
-    None
+    fresh
+}
+
+#[cfg(unix)]
+async fn connect_new(app_id: &str, existing: &[Connection]) -> Vec<Connection> {
+    let runtime = std::env::var("XDG_RUNTIME_DIR").ok();
+    let temp = std::env::var("TMPDIR").ok();
+    let paths = socket_paths(runtime.as_deref(), temp.as_deref());
+    connect_new_paths(app_id, &paths, existing).await
 }
 
 #[cfg(windows)]
-async fn connect(app_id: &str) -> Option<Stream> {
+async fn connect_new(app_id: &str, existing: &[Connection]) -> Vec<Connection> {
     use tokio::net::windows::named_pipe::ClientOptions;
 
+    let mut seen: HashSet<String> = existing.iter().map(|c| c.key.clone()).collect();
+    let mut fresh = Vec::new();
     for path in pipe_paths() {
-        let Ok(mut stream) = ClientOptions::new().open(path) else {
+        if seen.contains(&path) {
+            continue;
+        }
+        let Ok(mut stream) = ClientOptions::new().open(&path) else {
             continue;
         };
         let hello = frame(HANDSHAKE, &json!({ "v": 1, "client_id": app_id }));
         let wrote = timeout(Duration::from_secs(5), stream.write_all(&hello)).await;
         if matches!(wrote, Ok(Ok(()))) && read_frame(&mut stream).await.is_ok() {
-            return Some(stream);
+            seen.insert(path.clone());
+            fresh.push(Connection {
+                key: path,
+                stream,
+                synced: false,
+            });
         }
     }
-    None
+    fresh
 }
 
 fn now_ms() -> u64 {
@@ -415,14 +459,18 @@ where
     C: Fn() -> Option<(url::Url, String)> + Send + Sync,
     P: Fn() -> Option<Playing> + Send + Sync,
 {
-    let mut stream: Option<(String, Stream)> = None;
+    let mut active_app_id: Option<String> = None;
+    let mut connections: Vec<Connection> = Vec::new();
     let mut shown: Option<Option<Shown>> = None;
+    let mut last_scan: Option<std::time::Instant> = None;
     let mut looked: HashMap<Song, Cached> = HashMap::new();
     let mut nonce = 0u64;
     loop {
         let Some(app_id) = wanted_fn() else {
-            stream = None;
+            active_app_id = None;
+            connections.clear();
             shown = None;
+            last_scan = None;
             if !looked.is_empty() {
                 looked.clear();
                 looked.shrink_to_fit();
@@ -430,19 +478,19 @@ where
             sleep(EVERY).await;
             continue;
         };
-        if stream.as_ref().is_some_and(|(id, _)| *id != app_id) {
-            stream = None;
+        if active_app_id.as_deref() != Some(app_id.as_str()) {
+            active_app_id = Some(app_id.clone());
+            connections.clear();
+            shown = None;
+            last_scan = None;
         }
-        if stream.is_none() {
-            match connect(&app_id).await {
-                Some(connected) => {
-                    stream = Some((app_id.clone(), connected));
-                    shown = None;
-                }
-                None => {
-                    sleep(RETRY_AFTER).await;
-                    continue;
-                }
+        if connections.is_empty() || last_scan.is_none_or(|at| at.elapsed() >= RETRY_AFTER) {
+            connections.extend(connect_new(&app_id, &connections).await);
+            last_scan = Some(std::time::Instant::now());
+            if connections.is_empty() {
+                shown = None;
+                sleep(RETRY_AFTER).await;
+                continue;
             }
         }
         let next = match current_fn() {
@@ -463,22 +511,28 @@ where
             None => true,
             Some(before) => needs_update(before.as_ref(), next.as_ref()),
         };
-        if changed {
-            nonce += 1;
-            let message = frame(FRAME, &activity(next.as_ref(), std::process::id(), nonce));
-            let sent = match stream.as_mut() {
-                Some((_, socket)) => {
-                    let wrote = timeout(Duration::from_secs(5), socket.write_all(&message)).await;
-                    matches!(wrote, Ok(Ok(()))) && read_frame(socket).await.is_ok()
+        let mut alive = Vec::with_capacity(connections.len());
+        for mut conn in connections.drain(..) {
+            if changed || !conn.synced {
+                nonce += 1;
+                let message = frame(FRAME, &activity(next.as_ref(), std::process::id(), nonce));
+                let wrote = timeout(Duration::from_secs(5), conn.stream.write_all(&message)).await;
+                if matches!(wrote, Ok(Ok(()))) && read_frame(&mut conn.stream).await.is_ok() {
+                    conn.synced = true;
+                    alive.push(conn);
                 }
-                None => false,
-            };
-            if sent {
-                shown = Some(next);
             } else {
-                stream = None;
-                continue;
+                alive.push(conn);
             }
+        }
+        connections = alive;
+        if connections.is_empty() {
+            shown = None;
+            last_scan = None;
+            continue;
+        }
+        if changed || shown.is_none() {
+            shown = Some(next);
         }
         sleep(EVERY).await;
     }
@@ -503,10 +557,13 @@ mod tests {
             paths[0],
             PathBuf::from("/run/user/1000/app/com.discordapp.Discord/discord-ipc-0")
         );
+        assert!(paths.contains(&PathBuf::from(
+            "/run/user/1000/app/dev.vencord.Vesktop/discord-ipc-0"
+        )));
         assert!(paths.contains(&PathBuf::from("/run/user/1000/discord-ipc-0")));
         assert!(paths.contains(&PathBuf::from("/run/user/1000/snap.discord/discord-ipc-3")));
         assert_eq!(paths.last(), Some(&PathBuf::from("/tmp/discord-ipc-9")));
-        assert_eq!(paths.len(), 40);
+        assert_eq!(paths.len(), 50);
         let pipes = pipe_paths();
         assert_eq!(pipes[0], r"\\.\pipe\discord-ipc-0");
         assert_eq!(
@@ -514,6 +571,64 @@ mod tests {
             Some(r"\\.\pipe\discord-ipc-9")
         );
         assert_eq!(pipes.len(), 10);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn connects_to_all_live_sockets_and_skips_eof_and_duplicates() {
+        use tokio::net::UnixListener;
+
+        let dir =
+            std::env::temp_dir().join(format!("soundscape-discord-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let p0 = dir.join("discord-ipc-0");
+        let p1 = dir.join("discord-ipc-1");
+        let p2 = dir.join("discord-ipc-2");
+        let p3 = dir.join("discord-ipc-3");
+
+        crate::host::async_runtime::block_on(async {
+            let l0 = UnixListener::bind(&p0).unwrap();
+            let l1 = UnixListener::bind(&p1).unwrap();
+            let l2 = UnixListener::bind(&p2).unwrap();
+            std::os::unix::fs::symlink(&p2, &p3).unwrap();
+
+            let s0 = tokio::spawn(async move {
+                if let Ok((stream, _)) = l0.accept().await {
+                    drop(stream);
+                }
+            });
+            let spawn_ok = |listener: UnixListener| {
+                tokio::spawn(async move {
+                    if let Ok((mut stream, _)) = listener.accept().await {
+                        let _ = read_frame(&mut stream).await;
+                        let reply = frame(FRAME, &json!({ "cmd": "DISPATCH" }));
+                        let _ = stream.write_all(&reply).await;
+                        tokio::time::sleep(Duration::from_millis(200)).await;
+                    }
+                })
+            };
+            let s1 = spawn_ok(l1);
+            let s2 = spawn_ok(l2);
+
+            let paths = vec![p0.clone(), p1.clone(), p2.clone(), p3.clone()];
+            let found = connect_new_paths("1234567890123456789", &paths, &[]).await;
+            assert_eq!(found.len(), 2);
+            assert!(found
+                .iter()
+                .any(|c| c.key == std::fs::canonicalize(&p1).unwrap().to_string_lossy()));
+            assert!(found
+                .iter()
+                .any(|c| c.key == std::fs::canonicalize(&p2).unwrap().to_string_lossy()));
+
+            let extra = connect_new_paths("1234567890123456789", &paths, &found).await;
+            assert!(extra.is_empty());
+
+            let _ = tokio::join!(s0, s1, s2);
+        });
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

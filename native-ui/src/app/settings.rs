@@ -1,5 +1,5 @@
 use crate::app::format::scrobble_waiting_label;
-use crate::app::{App, Message, SLEEP_CHOICES, SleepChoice};
+use crate::app::{App, Message, NATIVE_VERSION, SLEEP_CHOICES, SleepChoice, UpdateCheckState};
 use crate::smooth_scroll::smooth_scroll;
 use crate::theme::{self, DEFAULT_ACCENT};
 use iced::widget::{
@@ -415,6 +415,64 @@ impl App {
         .padding(16)
         .style(theme::card);
 
+        let version_line = match &self.update_check {
+            UpdateCheckState::Idle => format!("Soundscape Native v{NATIVE_VERSION}"),
+            UpdateCheckState::Checking => {
+                format!("Soundscape Native v{NATIVE_VERSION} · Checking for updates…")
+            }
+            UpdateCheckState::UpToDate => {
+                format!("Soundscape Native v{NATIVE_VERSION} · You're up to date.")
+            }
+            UpdateCheckState::Available { version, .. } => {
+                format!("Soundscape Native v{NATIVE_VERSION} · Version {version} is out.")
+            }
+            UpdateCheckState::Error(err) => {
+                format!("Soundscape Native v{NATIVE_VERSION} · {err}")
+            }
+        };
+        let mut this_app_actions = row![].spacing(8).align_y(Alignment::Center);
+        if let UpdateCheckState::Available { url, .. } = &self.update_check {
+            this_app_actions = this_app_actions.push(
+                button(text("Download").size(13))
+                    .style(theme::play_pill)
+                    .padding([8, 14])
+                    .on_press(Message::OpenUpdateDownload(url.clone())),
+            );
+        }
+        let check_btn = if matches!(self.update_check, UpdateCheckState::Checking) {
+            button(text("Checking…").size(13))
+                .style(theme::subtle_button)
+                .padding([8, 14])
+        } else {
+            button(text("Check for updates").size(13))
+                .style(theme::subtle_button)
+                .padding([8, 14])
+                .on_press(Message::CheckForUpdates)
+        };
+        this_app_actions = this_app_actions.push(check_btn);
+
+        let this_app_card = container(
+            row![
+                column![
+                    text("This app").size(15),
+                    text(version_line).size(12).color(
+                        if matches!(self.update_check, UpdateCheckState::Error(_)) {
+                            theme.palette().danger
+                        } else {
+                            muted
+                        },
+                    ),
+                ]
+                .spacing(2)
+                .width(Fill),
+                this_app_actions,
+            ]
+            .spacing(12)
+            .align_y(Alignment::Center),
+        )
+        .padding(16)
+        .style(theme::card);
+
         smooth_scroll(
             scrollable(
                 column![
@@ -425,6 +483,7 @@ impl App {
                     eq_card,
                     discord_card,
                     account_card,
+                    this_app_card,
                 ]
                 .spacing(14),
             )

@@ -60,6 +60,7 @@ pub struct SettingsView {
     pub fixes: Vec<FixView>,
     pub version: String,
     pub update: Option<String>,
+    pub update_status: Option<String>,
 }
 
 pub fn players(
@@ -170,6 +171,7 @@ pub fn view(app: &AppHandle) -> SettingsView {
             .collect(),
         version: crate::updates::CURRENT.to_string(),
         update: state.update_available(),
+        update_status: state.update_status().map(|s| s.as_str().to_string()),
     }
 }
 

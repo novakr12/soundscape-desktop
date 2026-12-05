@@ -52,6 +52,7 @@ pub enum Command {
     SignOut,
     SendNow,
     TestNotification,
+    CheckUpdate,
     Download,
     Window,
     Restart,
@@ -185,6 +186,19 @@ async fn perform(app: &AppHandle, command: Command) -> Result<(), String> {
         }
         Command::SendNow => settings::send_now(app.clone()).await.map(|_| ()),
         Command::TestNotification => settings::test_notification(app.clone()).await,
+        Command::CheckUpdate => {
+            if app.state::<AppState>().update_status()
+                != Some(crate::updates::CheckStatus::Checking)
+            {
+                app.state::<AppState>()
+                    .set_update_status(Some(crate::updates::CheckStatus::Checking));
+                let app = app.clone();
+                crate::host::async_runtime::spawn(async move {
+                    crate::updates::check_now(&app).await;
+                });
+            }
+            Ok(())
+        }
         Command::Download => {
             crate::updates::open_downloads(app);
             Ok(())
@@ -252,6 +266,7 @@ mod tests {
             json!({ "do": "pause" }),
             json!({ "do": "send-now" }),
             json!({ "do": "test-notification" }),
+            json!({ "do": "check-update" }),
             json!({ "do": "download" }),
             json!({ "do": "window" }),
             json!({ "do": "restart" }),
@@ -281,6 +296,7 @@ mod tests {
                 Command::Pause,
                 Command::SendNow,
                 Command::TestNotification,
+                Command::CheckUpdate,
                 Command::Download,
                 Command::Window,
                 Command::Restart,

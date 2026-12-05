@@ -1,7 +1,9 @@
 use crate::api::{self, LibraryItem};
 use crate::app::chrome::brand_logo;
 use crate::app::format::{now_seed, pop_back, pop_forward, push_history};
-use crate::app::{App, Message, SHUFFLE_NODE, Screen, SleepChoice};
+use crate::app::{
+    App, Message, NATIVE_VERSION, SHUFFLE_NODE, Screen, SleepChoice, UpdateCheckState,
+};
 use crate::theme::DEFAULT_ACCENT;
 use iced::widget::operation;
 use iced::{Task, window};
@@ -549,6 +551,37 @@ impl App {
                 Task::none()
             }
             Message::PlayFriend(friend) => self.on_play_friend(friend),
+            Message::CheckForUpdates => {
+                if matches!(self.update_check, UpdateCheckState::Checking) {
+                    return Task::none();
+                }
+                self.update_check = UpdateCheckState::Checking;
+                Task::perform(
+                    soundscape_core::updates::check_native(NATIVE_VERSION),
+                    Message::UpdateChecked,
+                )
+            }
+            Message::UpdateChecked(result) => {
+                self.update_check = match result {
+                    soundscape_core::updates::NativeUpdateCheck::UpToDate => {
+                        UpdateCheckState::UpToDate
+                    }
+                    soundscape_core::updates::NativeUpdateCheck::Available { version, url } => {
+                        UpdateCheckState::Available { version, url }
+                    }
+                    soundscape_core::updates::NativeUpdateCheck::Error(err) => {
+                        UpdateCheckState::Error(err)
+                    }
+                };
+                Task::none()
+            }
+            Message::OpenUpdateDownload(url) => {
+                if let Err(err) = soundscape_core::host::open_url(&url) {
+                    self.update_check =
+                        UpdateCheckState::Error(format!("Couldn't open browser: {err}"));
+                }
+                Task::none()
+            }
             Message::Disconnect => self.on_disconnect(),
         }
     }

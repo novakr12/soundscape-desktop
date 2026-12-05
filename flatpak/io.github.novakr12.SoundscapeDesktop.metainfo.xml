@@ -98,6 +98,15 @@
   </supports>
 
   <releases>
+    <release version="0.17.3" date="2026-12-05">
+      <description>
+        <ul>
+          <li>Add a "Check for updates" button and live update status in Settings under This app</li>
+          <li>Fix Discord Rich Presence by exposing discord-ipc-0..9 and Flatpak Vesktop in the Flatpak sandbox and connecting to all active Discord IPC sockets</li>
+          <li>Separate Soundscape Native into its own standalone release pipeline (native-v*)</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.17.2" date="2026-12-03">
       <description>
         <ul>

@@ -22,6 +22,7 @@ pub struct AppState {
     pub(crate) mini: Mutex<Option<mini::Source>>,
     pub(crate) preview: Mutex<Option<media::Preview>>,
     pub(crate) update: Mutex<Option<String>>,
+    pub(crate) update_status: Mutex<Option<crate::updates::CheckStatus>>,
     pub(crate) native: Mutex<Option<native::Player>>,
 }
 
@@ -43,6 +44,7 @@ impl AppState {
             mini: Mutex::new(None),
             preview: Mutex::new(None),
             update: Mutex::new(None),
+            update_status: Mutex::new(None),
             native: Mutex::new(None),
         }
     }
@@ -181,6 +183,14 @@ impl AppState {
         }
         *current = version;
         true
+    }
+
+    pub fn update_status(&self) -> Option<crate::updates::CheckStatus> {
+        *self.update_status.locked()
+    }
+
+    pub fn set_update_status(&self, status: Option<crate::updates::CheckStatus>) {
+        *self.update_status.locked() = status;
     }
 
     pub fn today(&self) -> Option<today::Today> {

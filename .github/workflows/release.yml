@@ -111,7 +111,7 @@ jobs:
           "$gstRoot\bin" >> $env:GITHUB_PATH
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      - run: cargo build --bin soundscape-desktop --bin soundscape-window --release --locked
+      - run: cargo build -p soundscape-desktop -p soundscape-window --release --locked
       - name: Package portable zip and installer
         shell: pwsh
         run: |

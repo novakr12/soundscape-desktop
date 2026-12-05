@@ -1,5 +1,5 @@
 use crate::app::format::{format_today_card, screen_title, scrobble_waiting_label};
-use crate::app::{App, Message, Screen};
+use crate::app::{App, Message, NATIVE_VERSION, Screen};
 use crate::icons::{self, Icon};
 use crate::one_line::one_line;
 use crate::theme;
@@ -123,9 +123,16 @@ impl App {
                     text("scape").size(17).font(theme::BOLD_FONT).color(accent),
                 ]
                 .spacing(0),
-                text(self.config.user.as_deref().unwrap_or("Native Player"))
-                    .size(11)
-                    .color(muted),
+                row![
+                    one_line(self.config.user.as_deref().unwrap_or("Native Player"))
+                        .size(11)
+                        .color(muted),
+                    text(format!("v{NATIVE_VERSION}"))
+                        .size(11)
+                        .color(Color { a: 0.75, ..muted }),
+                ]
+                .spacing(8)
+                .align_y(Alignment::Center),
             ]
             .spacing(1),
         );

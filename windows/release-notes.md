@@ -1,5 +1,6 @@
-Windows preview release (`0.0.8`). Linux builds are on `0.17.3`; Windows runs as a pre-release line while Windows packaging and runtime polish mature.
+Windows preview release (`0.0.9`). Linux builds are on `0.17.4`; Windows runs as a pre-release line while Windows packaging and runtime polish mature.
 
+- Dispatched `soundscape-native-ready` when the native bridge initializes so settings and player UI detect it reliably
 - Added a "Check for updates" button and live update status in Settings → This app
 - Fixed Discord Rich Presence by connecting to all active Discord IPC sockets simultaneously
 - Separated Soundscape Native into its own standalone `native-v*` release pipeline

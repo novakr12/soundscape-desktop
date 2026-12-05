@@ -80,9 +80,12 @@ impl Shell {
             self.scripts.remove_script(old);
         }
         if let Some(code) = script.clone() {
-            let fresh = Rc::new(UserScript::new(code, None));
+            let fresh = Rc::new(UserScript::new(code.clone(), None));
             self.scripts.add_script(fresh.clone());
             *self.native_script.borrow_mut() = Some(fresh);
+            if let Some(webview) = self.webview() {
+                webview.evaluate_javascript(code, |_| {});
+            }
         }
         *self.native_code.borrow_mut() = script;
     }

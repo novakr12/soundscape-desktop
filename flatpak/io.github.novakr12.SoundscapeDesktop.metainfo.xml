@@ -98,6 +98,14 @@
   </supports>
 
   <releases>
+    <release version="0.17.4" date="2026-12-05">
+      <description>
+        <ul>
+          <li>Dispatch soundscape-native-ready when the native bridge initializes and evaluate it immediately on the active webview</li>
+          <li>Fix desktop release builds for the soundscape-window workspace package and make release publishing idempotent</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.17.3" date="2026-12-05">
       <description>
         <ul>

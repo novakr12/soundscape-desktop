@@ -16,7 +16,7 @@ pub fn volume_script(volume: f64) -> String {
 pub fn page_script(id: &str, name: &str) -> String {
     format!(
         r#"(() => {{
-  if (window.top !== window) return;
+  if (window.top !== window || window.soundscapeNative) return;
   window.soundscapeDeviceId = {};
   window.soundscapeDeviceName = {};
   window.soundscapeDeviceHeld = true;
@@ -71,6 +71,7 @@ pub fn page_script(id: &str, name: &str) -> String {
     else console.log(prefix + sent);
   }};
   window.soundscapeNative = {{ postMessage: post }};
+  window.dispatchEvent(new Event("soundscape-native-ready"));
   window.addEventListener("soundscape:player-options", () => post(JSON.stringify({{ do: "hello" }})));
 }})();"#,
         Value::from(id),

@@ -399,6 +399,7 @@ fn gives_the_page_a_way_to_reach_the_player() {
     assert!(script.contains("window.soundscapeNativeQueueSave = true;"));
     assert!(script.contains("window.soundscapeNativeFullscreen = true;"));
     assert!(script.contains("window.soundscapeNativeEq = true;"));
+    assert!(script.contains("soundscape-native-ready"));
     assert!(script.contains("equalizer"));
     assert!(script.contains("soundscape:player-options"));
     assert!(script.contains("soundscape-volume"));

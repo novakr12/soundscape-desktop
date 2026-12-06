@@ -16,7 +16,7 @@ png = "0.18"
 soundscape-protocol = { path = "../protocol" }
 
 [target.'cfg(target_os = "linux")'.dependencies]
-zbus = { version = "5", default-features = false, features = ["tokio"] }
+zbus = { version = "6", default-features = false, features = ["tokio"] }
 ksni = { version = "0.3", default-features = false, features = ["tokio"] }
 oo7 = { version = "0.6", default-features = false, features = ["tokio", "native_crypto"] }
 futures-util = "0.3"

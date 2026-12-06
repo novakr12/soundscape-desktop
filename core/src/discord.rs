@@ -4,6 +4,7 @@ use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::net::{IpAddr, Ipv4Addr};
 use std::path::PathBuf;
+use std::sync::OnceLock;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 #[cfg(unix)]
@@ -11,10 +12,35 @@ use tokio::net::UnixStream;
 use tokio::time::{sleep, timeout};
 
 const EVERY: Duration = Duration::from_secs(3);
-const RETRY_AFTER: Duration = Duration::from_secs(30);
+const RETRY_AFTER: Duration = Duration::from_secs(10);
 const HANDSHAKE: u32 = 0;
 const FRAME: u32 = 1;
 const LONGEST_TEXT: usize = 128;
+
+fn debug_enabled() -> bool {
+    std::env::var("SOUNDSCAPE_DEBUG")
+        .ok()
+        .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+}
+
+pub fn rpc_pid_for(actual: u32, salt: u32) -> u32 {
+    if actual > 2 {
+        actual
+    } else {
+        10_000 + (salt % 90_000)
+    }
+}
+
+fn rpc_pid() -> u32 {
+    static PID: OnceLock<u32> = OnceLock::new();
+    *PID.get_or_init(|| {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.subsec_nanos())
+            .unwrap_or(1);
+        rpc_pid_for(std::process::id(), nanos)
+    })
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Song {
@@ -326,7 +352,7 @@ async fn look_up(
     looked
 }
 
-async fn read_frame<R: tokio::io::AsyncRead + Unpin>(stream: &mut R) -> std::io::Result<()> {
+async fn read_frame<R: tokio::io::AsyncRead + Unpin>(stream: &mut R) -> std::io::Result<String> {
     let mut header = [0u8; 8];
     timeout(Duration::from_secs(5), stream.read_exact(&mut header))
         .await
@@ -344,7 +370,7 @@ async fn read_frame<R: tokio::io::AsyncRead + Unpin>(stream: &mut R) -> std::io:
     timeout(Duration::from_secs(5), stream.read_exact(&mut body))
         .await
         .map_err(|_| std::io::Error::new(std::io::ErrorKind::TimedOut, "Discord body timeout"))??;
-    Ok(())
+    Ok(String::from_utf8_lossy(&body).into_owned())
 }
 
 #[cfg(unix)]
@@ -367,6 +393,7 @@ async fn connect_new_paths(
 ) -> Vec<Connection> {
     let mut seen: HashSet<String> = existing.iter().map(|c| c.key.clone()).collect();
     let mut fresh = Vec::new();
+    let dbg = debug_enabled();
     for path in paths {
         if !path.exists() {
             continue;
@@ -378,18 +405,35 @@ async fn connect_new_paths(
         if seen.contains(&key) {
             continue;
         }
-        let Ok(mut stream) = UnixStream::connect(path).await else {
-            continue;
+        let mut stream = match UnixStream::connect(path).await {
+            Ok(stream) => stream,
+            Err(err) => {
+                if dbg {
+                    eprintln!("discord: failed connecting to {}: {err}", path.display());
+                }
+                continue;
+            }
         };
         let hello = frame(HANDSHAKE, &json!({ "v": 1, "client_id": app_id }));
         let wrote = timeout(Duration::from_secs(5), stream.write_all(&hello)).await;
-        if matches!(wrote, Ok(Ok(()))) && read_frame(&mut stream).await.is_ok() {
-            seen.insert(key.clone());
-            fresh.push(Connection {
-                key,
-                stream,
-                synced: false,
-            });
+        match (wrote, read_frame(&mut stream).await) {
+            (Ok(Ok(())), Ok(reply)) => {
+                if dbg {
+                    eprintln!("discord: connected to {key} as pid {}: {reply}", rpc_pid());
+                }
+                seen.insert(key.clone());
+                fresh.push(Connection {
+                    key,
+                    stream,
+                    synced: false,
+                });
+            }
+            (write_res, read_res) if dbg => {
+                eprintln!(
+                    "discord: handshake failed on {key} (write={write_res:?}, read={read_res:?})"
+                );
+            }
+            _ => {}
         }
     }
     fresh
@@ -409,6 +453,7 @@ async fn connect_new(app_id: &str, existing: &[Connection]) -> Vec<Connection> {
 
     let mut seen: HashSet<String> = existing.iter().map(|c| c.key.clone()).collect();
     let mut fresh = Vec::new();
+    let dbg = debug_enabled();
     for path in pipe_paths() {
         if seen.contains(&path) {
             continue;
@@ -418,13 +463,24 @@ async fn connect_new(app_id: &str, existing: &[Connection]) -> Vec<Connection> {
         };
         let hello = frame(HANDSHAKE, &json!({ "v": 1, "client_id": app_id }));
         let wrote = timeout(Duration::from_secs(5), stream.write_all(&hello)).await;
-        if matches!(wrote, Ok(Ok(()))) && read_frame(&mut stream).await.is_ok() {
-            seen.insert(path.clone());
-            fresh.push(Connection {
-                key: path,
-                stream,
-                synced: false,
-            });
+        match (wrote, read_frame(&mut stream).await) {
+            (Ok(Ok(())), Ok(reply)) => {
+                if dbg {
+                    eprintln!("discord: connected to {path} as pid {}: {reply}", rpc_pid());
+                }
+                seen.insert(path.clone());
+                fresh.push(Connection {
+                    key: path,
+                    stream,
+                    synced: false,
+                });
+            }
+            (write_res, read_res) if dbg => {
+                eprintln!(
+                    "discord: handshake failed on {path} (write={write_res:?}, read={read_res:?})"
+                );
+            }
+            _ => {}
         }
     }
     fresh
@@ -453,6 +509,26 @@ pub async fn run(app: AppHandle) {
     .await;
 }
 
+async fn clear_and_disconnect(connections: &mut Vec<Connection>, pid: u32, nonce: &mut u64) {
+    if connections.is_empty() {
+        return;
+    }
+    if debug_enabled() {
+        eprintln!(
+            "discord: clearing & disconnecting ({} socket(s))",
+            connections.len()
+        );
+    }
+    for mut conn in connections.drain(..) {
+        *nonce += 1;
+        let clear = frame(FRAME, &activity(None, pid, *nonce));
+        let wrote = timeout(Duration::from_secs(2), conn.stream.write_all(&clear)).await;
+        if matches!(wrote, Ok(Ok(()))) {
+            let _ = read_frame(&mut conn.stream).await;
+        }
+    }
+}
+
 pub async fn run_with<W, C, P>(wanted_fn: W, credentials_fn: C, current_fn: P)
 where
     W: Fn() -> Option<String> + Send + Sync,
@@ -465,10 +541,12 @@ where
     let mut last_scan: Option<std::time::Instant> = None;
     let mut looked: HashMap<Song, Cached> = HashMap::new();
     let mut nonce = 0u64;
+    let pid = rpc_pid();
+    let dbg = debug_enabled();
     loop {
         let Some(app_id) = wanted_fn() else {
+            clear_and_disconnect(&mut connections, pid, &mut nonce).await;
             active_app_id = None;
-            connections.clear();
             shown = None;
             last_scan = None;
             if !looked.is_empty() {
@@ -480,33 +558,41 @@ where
         };
         if active_app_id.as_deref() != Some(app_id.as_str()) {
             active_app_id = Some(app_id.clone());
-            connections.clear();
+            clear_and_disconnect(&mut connections, pid, &mut nonce).await;
             shown = None;
             last_scan = None;
         }
+        let Some(playing) = current_fn() else {
+            clear_and_disconnect(&mut connections, pid, &mut nonce).await;
+            shown = None;
+            last_scan = None;
+            sleep(EVERY).await;
+            continue;
+        };
         if connections.is_empty() || last_scan.is_none_or(|at| at.elapsed() >= RETRY_AFTER) {
             connections.extend(connect_new(&app_id, &connections).await);
             last_scan = Some(std::time::Instant::now());
             if connections.is_empty() {
                 shown = None;
+                if dbg {
+                    eprintln!(
+                        "discord: no IPC sockets ready; retrying in {}s",
+                        RETRY_AFTER.as_secs()
+                    );
+                }
                 sleep(RETRY_AFTER).await;
                 continue;
             }
         }
-        let next = match current_fn() {
-            Some(playing) => {
-                let (start_ms, end_ms) = timing(now_ms(), playing.position, playing.length);
-                let found = look_up(credentials_fn(), &playing, &mut looked).await;
-                Some(Shown {
-                    album: album_label(playing.song.album.as_deref(), found.album.as_deref()),
-                    image: found.image,
-                    song: playing.song,
-                    start_ms,
-                    end_ms,
-                })
-            }
-            None => None,
-        };
+        let (start_ms, end_ms) = timing(now_ms(), playing.position, playing.length);
+        let found = look_up(credentials_fn(), &playing, &mut looked).await;
+        let next = Some(Shown {
+            album: album_label(playing.song.album.as_deref(), found.album.as_deref()),
+            image: found.image,
+            song: playing.song,
+            start_ms,
+            end_ms,
+        });
         let changed = match &shown {
             None => true,
             Some(before) => needs_update(before.as_ref(), next.as_ref()),
@@ -515,11 +601,27 @@ where
         for mut conn in connections.drain(..) {
             if changed || !conn.synced {
                 nonce += 1;
-                let message = frame(FRAME, &activity(next.as_ref(), std::process::id(), nonce));
+                let message = frame(FRAME, &activity(next.as_ref(), pid, nonce));
                 let wrote = timeout(Duration::from_secs(5), conn.stream.write_all(&message)).await;
-                if matches!(wrote, Ok(Ok(()))) && read_frame(&mut conn.stream).await.is_ok() {
-                    conn.synced = true;
-                    alive.push(conn);
+                if matches!(wrote, Ok(Ok(()))) {
+                    match read_frame(&mut conn.stream).await {
+                        Ok(reply) => {
+                            if dbg {
+                                eprintln!("discord: SET_ACTIVITY on {}: {reply}", conn.key);
+                            }
+                            conn.synced = true;
+                            alive.push(conn);
+                        }
+                        Err(err) if dbg => {
+                            eprintln!("discord: SET_ACTIVITY read failed on {}: {err}", conn.key);
+                        }
+                        Err(_) => {}
+                    }
+                } else if dbg {
+                    eprintln!(
+                        "discord: SET_ACTIVITY write failed on {}: {wrote:?}",
+                        conn.key
+                    );
                 }
             } else {
                 alive.push(conn);
@@ -541,6 +643,18 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn picks_non_colliding_rpc_pid_in_namespaces() {
+        assert_eq!(rpc_pid_for(12_345, 999), 12_345);
+        assert_eq!(rpc_pid_for(3, 999), 3);
+        let p1 = rpc_pid_for(2, 123_456);
+        let p2 = rpc_pid_for(2, 654_321);
+        assert!((10_000..100_000).contains(&p1));
+        assert!((10_000..100_000).contains(&p2));
+        assert_ne!(p1, p2);
+        assert!((10_000..100_000).contains(&rpc_pid_for(1, 0)));
+    }
 
     #[test]
     fn checks_the_application_id() {
@@ -814,5 +928,32 @@ mod tests {
             ..first.clone()
         };
         assert!(needs_update(Some(&first), Some(&album_found)));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn clears_activity_when_disconnecting_on_idle() {
+        crate::host::async_runtime::block_on(async {
+            let (client, mut server) = UnixStream::pair().unwrap();
+            let mut connections = vec![Connection {
+                key: "test".into(),
+                stream: client,
+                synced: true,
+            }];
+            let mut nonce = 4;
+            let reader = tokio::spawn(async move {
+                let body = read_frame(&mut server).await.unwrap();
+                let reply = frame(FRAME, &json!({ "cmd": "SET_ACTIVITY" }));
+                let _ = server.write_all(&reply).await;
+                body
+            });
+            clear_and_disconnect(&mut connections, 42_000, &mut nonce).await;
+            assert!(connections.is_empty());
+            assert_eq!(nonce, 5);
+            let sent: Value = serde_json::from_str(&reader.await.unwrap()).unwrap();
+            assert_eq!(sent["cmd"], "SET_ACTIVITY");
+            assert_eq!(sent["args"]["pid"], 42_000);
+            assert!(sent["args"]["activity"].is_null());
+        });
     }
 }

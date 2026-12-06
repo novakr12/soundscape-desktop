@@ -98,6 +98,13 @@
   </supports>
 
   <releases>
+    <release version="0.17.5" date="2026-12-06">
+      <description>
+        <ul>
+          <li>Disconnect from Discord IPC when idle and use a non-colliding PID inside Flatpak PID namespaces so Soundscape Desktop and Soundscape Native do not conflict in Discord/Vesktop Rich Presence, with faster 10s reconnect retries and SOUNDSCAPE_DEBUG=1 diagnostics</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.17.4" date="2026-12-05">
       <description>
         <ul>

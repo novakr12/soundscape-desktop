@@ -1,5 +1,6 @@
-Windows preview release (`0.0.9`). Linux builds are on `0.17.4`; Windows runs as a pre-release line while Windows packaging and runtime polish mature.
+Windows preview release (`0.0.10`). Linux builds are on `0.17.5`; Windows runs as a pre-release line while Windows packaging and runtime polish mature.
 
+- Disconnect from Discord IPC when idle so Soundscape Desktop and Soundscape Native do not conflict in Discord Rich Presence, with faster 10s reconnect retries and `SOUNDSCAPE_DEBUG=1` diagnostics
 - Dispatched `soundscape-native-ready` when the native bridge initializes so settings and player UI detect it reliably
 - Added a "Check for updates" button and live update status in Settings → This app
 - Fixed Discord Rich Presence by connecting to all active Discord IPC sockets simultaneously

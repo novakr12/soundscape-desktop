@@ -153,6 +153,11 @@ impl App {
         self.status_error = None;
         self.setup.error = None;
         self.signed_out = false;
+        self.extras.waveform_track_id = None;
+        self.extras.waveform_peaks = None;
+        self.extras.loved_track_id = None;
+        self.extras.loved = false;
+        self.lyrics.generation = self.lyrics.generation.wrapping_add(1);
         self.lyrics.track_id = None;
         self.lyrics.state = LyricsState::Idle;
         self.lyrics.last_idx = None;

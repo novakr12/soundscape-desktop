@@ -222,14 +222,14 @@ impl App {
             Message::NextTrack => {
                 self.send_command(Command::Next);
                 self.sync_player_state();
-                let mut tasks = self.refresh_current_track_meta();
+                let mut tasks = self.ensure_current_track_meta();
                 tasks.push(self.schedule_device_report());
                 Task::batch(tasks)
             }
             Message::PreviousTrack => {
                 self.send_command(Command::Previous);
                 self.sync_player_state();
-                let mut tasks = self.refresh_current_track_meta();
+                let mut tasks = self.ensure_current_track_meta();
                 tasks.push(self.schedule_device_report());
                 Task::batch(tasks)
             }
@@ -267,19 +267,36 @@ impl App {
                 self.schedule_device_report()
             }
             Message::WaveformLoaded(track_id, peaks) => {
-                if self.extras.waveform_track_id.as_deref() == Some(track_id.as_str()) {
+                if self.extras.waveform_track_id.as_deref() == Some(track_id.as_str())
+                    && self
+                        .snapshot
+                        .as_ref()
+                        .is_some_and(|s| s.track.track_id == track_id)
+                {
                     self.extras.waveform_peaks = peaks;
                 }
                 Task::none()
             }
-            Message::LyricsLoaded(track_id, lyrics_state) => {
-                if self.lyrics.track_id.as_deref() == Some(track_id.as_str()) {
+            Message::LyricsLoaded(generation, track_id, lyrics_state) => {
+                if super::playback::should_apply_lyrics(
+                    self.lyrics.generation,
+                    self.lyrics.track_id.as_deref(),
+                    self.snapshot.as_ref().map(|s| s.track.track_id.as_str()),
+                    generation,
+                    &track_id,
+                ) {
                     self.lyrics.state = lyrics_state;
+                    self.lyrics.last_idx = None;
                 }
                 Task::none()
             }
             Message::LovedLoaded(track_id, loved) => {
-                if self.extras.loved_track_id.as_deref() == Some(track_id.as_str()) {
+                if self.extras.loved_track_id.as_deref() == Some(track_id.as_str())
+                    && self
+                        .snapshot
+                        .as_ref()
+                        .is_some_and(|s| s.track.track_id == track_id)
+                {
                     self.extras.loved = loved.unwrap_or(false);
                 }
                 Task::none()
@@ -331,7 +348,9 @@ impl App {
                     return Task::none();
                 }
                 self.sync_player_state();
-                self.send_device_report()
+                let mut tasks = self.ensure_current_track_meta();
+                tasks.push(self.send_device_report());
+                Task::batch(tasks)
             }
             Message::DeviceReportDone(result) => {
                 if let Err(err) = result
@@ -383,7 +402,7 @@ impl App {
                 self.send_command(Command::JumpAt(index));
                 self.sync_player_state();
                 self.persist_queue();
-                let mut tasks = self.refresh_current_track_meta();
+                let mut tasks = self.ensure_current_track_meta();
                 tasks.push(self.schedule_device_report());
                 Task::batch(tasks)
             }

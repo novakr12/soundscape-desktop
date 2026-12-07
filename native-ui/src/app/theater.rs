@@ -18,13 +18,7 @@ impl App {
             SleepChoice::from_snapshot(self.snapshot.as_ref().and_then(|s| s.sleep.as_ref()));
         let sleep_options: Vec<SleepChoice> = SLEEP_CHOICES.to_vec();
 
-        let subtitle = self
-            .snapshot
-            .as_ref()
-            .and_then(|s| s.track.album.as_deref())
-            .filter(|album| !album.is_empty())
-            .unwrap_or("Now playing");
-        let mut top_bar = row![one_line(subtitle).size(13).color(muted).width(Fill)]
+        let mut top_bar = row![space().width(Fill)]
             .spacing(8)
             .align_y(Alignment::Center);
 

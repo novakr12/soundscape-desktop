@@ -1,3 +1,4 @@
+use crate::theme::surface_color;
 use iced::advanced::layout::{self, Layout};
 use iced::advanced::renderer::{self, Quad};
 use iced::advanced::widget::{Operation, Tree, Widget, tree};
@@ -5,7 +6,9 @@ use iced::advanced::{Clipboard, Shell};
 use iced::keyboard::{self, key};
 use iced::mouse;
 use iced::overlay;
-use iced::{Background, Border, Color, Element, Event, Length, Point, Rectangle, Size, Vector};
+use iced::{
+    Background, Border, Color, Element, Event, Length, Point, Rectangle, Shadow, Size, Vector,
+};
 
 const DRAG_THRESHOLD_PX: f32 = 6.0;
 const GRIP_HOTZONE_PX: f32 = 36.0;
@@ -29,6 +32,51 @@ pub fn target_index_for_slot(from: usize, slot: usize, len: usize) -> usize {
     }
     let raw = if slot > from { slot - 1 } else { slot };
     raw.min(len - 1)
+}
+
+pub fn row_shift_y(index: usize, from: usize, target: usize, dragged_step: f32) -> f32 {
+    if index == from || target == from {
+        return 0.0;
+    }
+    if target > from && index > from && index <= target {
+        -dragged_step
+    } else if target < from && index >= target && index < from {
+        dragged_step
+    } else {
+        0.0
+    }
+}
+
+pub fn placeholder_bounds(rows: &[Rectangle], from: usize, target: usize) -> Option<Rectangle> {
+    let from_rect = *rows.get(from)?;
+    let target_rect = *rows.get(target)?;
+    let y = if target == from {
+        from_rect.y
+    } else if target < from {
+        target_rect.y
+    } else {
+        target_rect.y + target_rect.height - from_rect.height
+    };
+    Some(Rectangle { y, ..from_rect })
+}
+
+pub fn drag_offset_y(
+    from_rect: Rectangle,
+    list_bounds: Rectangle,
+    start_y: f32,
+    current_y: f32,
+) -> f32 {
+    let raw_top = from_rect.y + (current_y - start_y);
+    let max_top = (list_bounds.y + list_bounds.height - from_rect.height).max(list_bounds.y);
+    let clamped_top = raw_top.clamp(list_bounds.y, max_top);
+    clamped_top - from_rect.y
+}
+
+fn pointer_pos(cursor: mouse::Cursor, fallback: Point) -> Point {
+    match cursor {
+        mouse::Cursor::Available(pos) | mouse::Cursor::Levitating(pos) => pos,
+        mouse::Cursor::Unavailable => fallback,
+    }
 }
 
 #[derive(Debug, Default)]
@@ -79,8 +127,8 @@ impl<'a, Message, Theme, Renderer> DragList<'a, Message, Theme, Renderer> {
     }
 }
 
-impl<'a, Message, Theme, Renderer> Widget<Message, Theme, Renderer>
-    for DragList<'a, Message, Theme, Renderer>
+impl<'a, Message, Renderer> Widget<Message, iced::Theme, Renderer>
+    for DragList<'a, Message, iced::Theme, Renderer>
 where
     Renderer: iced::advanced::Renderer,
 {
@@ -126,7 +174,7 @@ where
         &self,
         tree: &Tree,
         renderer: &mut Renderer,
-        theme: &Theme,
+        theme: &iced::Theme,
         style: &renderer::Style,
         layout: Layout<'_>,
         cursor: mouse::Cursor,
@@ -136,21 +184,44 @@ where
         let active = state
             .candidate
             .filter(|c| c.activated && c.from < self.items.len());
-        let child_cursor = if active.is_some() {
-            mouse::Cursor::Unavailable
-        } else {
-            cursor
+        let Some(drag) = active else {
+            for ((item, child_tree), child_layout) in self
+                .items
+                .iter()
+                .zip(tree.children.iter())
+                .zip(layout.children())
+            {
+                item.as_widget().draw(
+                    child_tree,
+                    renderer,
+                    theme,
+                    style,
+                    child_layout,
+                    cursor,
+                    viewport,
+                );
+            }
+            return;
         };
 
-        if let Some(drag) = active
-            && let Some(row_layout) = layout.children().nth(drag.from)
-        {
+        let child_cursor = mouse::Cursor::Unavailable;
+        let row_rects: Vec<Rectangle> = layout.children().map(|l| l.bounds()).collect();
+        let target = target_index_for_slot(drag.from, drag.slot, self.items.len());
+        let from_rect = row_rects[drag.from];
+        let dragged_step = from_rect.height + self.spacing;
+
+        if let Some(slot_bounds) = placeholder_bounds(&row_rects, drag.from, target) {
+            let (fill_alpha, border_alpha) = if target != drag.from {
+                (0.08, 0.55)
+            } else {
+                (0.04, 0.25)
+            };
             renderer.fill_quad(
                 Quad {
-                    bounds: row_layout.bounds(),
+                    bounds: slot_bounds,
                     border: Border {
                         color: Color {
-                            a: 0.45,
+                            a: border_alpha,
                             ..self.accent
                         },
                         width: 1.5,
@@ -159,59 +230,107 @@ where
                     ..Quad::default()
                 },
                 Background::Color(Color {
-                    a: 0.10,
+                    a: fill_alpha,
                     ..self.accent
                 }),
             );
         }
 
-        for ((item, child_tree), child_layout) in self
+        for (i, ((item, child_tree), child_layout)) in self
             .items
             .iter()
             .zip(tree.children.iter())
             .zip(layout.children())
+            .enumerate()
         {
-            item.as_widget().draw(
-                child_tree,
-                renderer,
-                theme,
-                style,
-                child_layout,
-                child_cursor,
-                viewport,
-            );
-        }
-
-        if let Some(drag) = active
-            && drag.slot != drag.from
-            && drag.slot != drag.from + 1
-        {
-            let row_rects: Vec<Rectangle> = layout.children().map(|l| l.bounds()).collect();
-            if !row_rects.is_empty() {
-                let bar_y = if drag.slot < row_rects.len() {
-                    row_rects[drag.slot].y - self.spacing * 0.5 - 1.5
-                } else {
-                    let last = row_rects[row_rects.len() - 1];
-                    last.y + last.height + 1.5
+            if i == drag.from {
+                continue;
+            }
+            let shift = row_shift_y(i, drag.from, target, dragged_step);
+            if shift != 0.0 {
+                let shifted_viewport = Rectangle {
+                    y: viewport.y - shift,
+                    ..*viewport
                 };
-                let bar_bounds = Rectangle {
-                    x: layout.bounds().x,
-                    y: bar_y.max(layout.bounds().y),
-                    width: layout.bounds().width,
-                    height: 3.0,
-                };
-                renderer.fill_quad(
-                    Quad {
-                        bounds: bar_bounds,
-                        border: Border {
-                            radius: 2.0.into(),
-                            ..Border::default()
-                        },
-                        ..Quad::default()
-                    },
-                    Background::Color(self.accent),
+                renderer.with_translation(Vector::new(0.0, shift), |renderer| {
+                    item.as_widget().draw(
+                        child_tree,
+                        renderer,
+                        theme,
+                        style,
+                        child_layout,
+                        child_cursor,
+                        &shifted_viewport,
+                    );
+                });
+            } else {
+                item.as_widget().draw(
+                    child_tree,
+                    renderer,
+                    theme,
+                    style,
+                    child_layout,
+                    child_cursor,
+                    viewport,
                 );
             }
+        }
+
+        if let Some(dragged_layout) = layout.children().nth(drag.from) {
+            let drag_dy = drag_offset_y(from_rect, layout.bounds(), drag.start_y, drag.current_y);
+            let shifted_viewport = Rectangle {
+                y: viewport.y - drag_dy,
+                ..*viewport
+            };
+            let dragged_item = &self.items[drag.from];
+            let dragged_tree = &tree.children[drag.from];
+            let surface = surface_color(theme);
+            let accent = self.accent;
+
+            renderer.with_layer(*viewport, |renderer| {
+                renderer.with_translation(Vector::new(0.0, drag_dy), |renderer| {
+                    renderer.fill_quad(
+                        Quad {
+                            bounds: from_rect,
+                            border: Border {
+                                radius: 6.0.into(),
+                                ..Border::default()
+                            },
+                            shadow: Shadow {
+                                color: Color {
+                                    a: 0.35,
+                                    ..Color::BLACK
+                                },
+                                offset: Vector::new(0.0, 6.0),
+                                blur_radius: 14.0,
+                            },
+                            ..Quad::default()
+                        },
+                        Background::Color(surface),
+                    );
+                    dragged_item.as_widget().draw(
+                        dragged_tree,
+                        renderer,
+                        theme,
+                        style,
+                        dragged_layout,
+                        child_cursor,
+                        &shifted_viewport,
+                    );
+                    renderer.fill_quad(
+                        Quad {
+                            bounds: from_rect,
+                            border: Border {
+                                color: Color { a: 0.85, ..accent },
+                                width: 1.5,
+                                radius: 6.0.into(),
+                            },
+                            ..Quad::default()
+                        },
+                        Background::Color(Color::TRANSPARENT),
+                    );
+                });
+            });
         }
     }
 
@@ -298,13 +417,14 @@ where
             }
             Event::Mouse(mouse::Event::CursorMoved { position }) => {
                 if let Some(mut drag) = state.candidate {
-                    drag.current_y = position.y;
-                    if !drag.activated && (position.y - drag.start_y).abs() >= DRAG_THRESHOLD_PX {
+                    let pos = pointer_pos(cursor, *position);
+                    drag.current_y = pos.y;
+                    if !drag.activated && (pos.y - drag.start_y).abs() >= DRAG_THRESHOLD_PX {
                         drag.activated = true;
                     }
                     if drag.activated {
                         let rows = Self::row_bounds(layout);
-                        drag.slot = drop_slot_for_y(&rows, position.y);
+                        drag.slot = drop_slot_for_y(&rows, pos.y);
                         state.candidate = Some(drag);
                         shell.capture_event();
                         shell.request_redraw();
@@ -431,7 +551,7 @@ where
         renderer: &Renderer,
         viewport: &Rectangle,
         translation: Vector,
-    ) -> Option<overlay::Element<'b, Message, Theme, Renderer>> {
+    ) -> Option<overlay::Element<'b, Message, iced::Theme, Renderer>> {
         self.items
             .iter_mut()
             .zip(tree.children.iter_mut())
@@ -448,21 +568,23 @@ where
     }
 }
 
-impl<'a, Message, Theme, Renderer> From<DragList<'a, Message, Theme, Renderer>>
-    for Element<'a, Message, Theme, Renderer>
+impl<'a, Message, Renderer> From<DragList<'a, Message, iced::Theme, Renderer>>
+    for Element<'a, Message, iced::Theme, Renderer>
 where
     Message: 'a,
-    Theme: 'a,
     Renderer: iced::advanced::Renderer + 'a,
 {
-    fn from(widget: DragList<'a, Message, Theme, Renderer>) -> Self {
+    fn from(widget: DragList<'a, Message, iced::Theme, Renderer>) -> Self {
         Element::new(widget)
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{drop_slot_for_y, target_index_for_slot};
+    use super::{
+        Rectangle, drag_offset_y, drop_slot_for_y, placeholder_bounds, row_shift_y,
+        target_index_for_slot,
+    };
 
     #[test]
     fn maps_pointer_y_to_insertion_slot_and_target_index() {
@@ -480,5 +602,60 @@ mod tests {
         assert_eq!(target_index_for_slot(1, 4, 4), 3);
         assert_eq!(target_index_for_slot(3, 0, 4), 0);
         assert_eq!(target_index_for_slot(0, 4, 4), 3);
+    }
+
+    #[test]
+    fn shifts_rows_around_dragged_item() {
+        let step = 58.0;
+        // Drag index 1 down to index 3: indices 2 and 3 move up by one step.
+        assert_eq!(row_shift_y(0, 1, 3, step), 0.0);
+        assert_eq!(row_shift_y(1, 1, 3, step), 0.0);
+        assert_eq!(row_shift_y(2, 1, 3, step), -step);
+        assert_eq!(row_shift_y(3, 1, 3, step), -step);
+
+        // Drag index 3 up to index 1: indices 1 and 2 move down by one step.
+        assert_eq!(row_shift_y(0, 3, 1, step), 0.0);
+        assert_eq!(row_shift_y(1, 3, 1, step), step);
+        assert_eq!(row_shift_y(2, 3, 1, step), step);
+        assert_eq!(row_shift_y(3, 3, 1, step), 0.0);
+
+        // Staying in place shifts nothing.
+        for i in 0..4 {
+            assert_eq!(row_shift_y(i, 2, 2, step), 0.0);
+        }
+    }
+
+    #[test]
+    fn places_drop_placeholder_for_equal_and_variable_heights() {
+        let rows = [
+            Rectangle::new([0.0, 0.0].into(), [300.0, 40.0].into()),
+            Rectangle::new([0.0, 48.0].into(), [300.0, 50.0].into()),
+            Rectangle::new([0.0, 106.0].into(), [300.0, 60.0].into()),
+        ];
+
+        // Staying at original index keeps original bounds.
+        assert_eq!(placeholder_bounds(&rows, 1, 1), Some(rows[1]));
+
+        // Moving up aligns top edge to target row's top edge.
+        assert_eq!(
+            placeholder_bounds(&rows, 1, 0),
+            Some(Rectangle::new([0.0, 0.0].into(), [300.0, 50.0].into()))
+        );
+
+        // Moving down aligns bottom edge to target row's bottom edge.
+        assert_eq!(
+            placeholder_bounds(&rows, 0, 2),
+            Some(Rectangle::new([0.0, 126.0].into(), [300.0, 40.0].into()))
+        );
+    }
+
+    #[test]
+    fn clamps_drag_offset_within_list_bounds() {
+        let list = Rectangle::new([0.0, 100.0].into(), [300.0, 224.0].into());
+        let row1 = Rectangle::new([0.0, 158.0].into(), [300.0, 50.0].into());
+
+        assert_eq!(drag_offset_y(row1, list, 180.0, 210.0), 30.0);
+        assert_eq!(drag_offset_y(row1, list, 180.0, 20.0), -58.0);
+        assert_eq!(drag_offset_y(row1, list, 180.0, 500.0), 116.0);
     }
 }

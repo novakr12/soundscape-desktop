@@ -160,7 +160,14 @@ impl App {
                 .push(space().height(line_size * 0.5))
                 .push(text(label).size(12).color(muted));
         }
-        smooth_scroll(scrollable(body).id(Self::lyrics_scroll_id()).height(Fill))
+        smooth_scroll(
+            scrollable(body)
+                .id(Self::lyrics_scroll_id())
+                .direction(scrollable::Direction::Vertical(
+                    scrollable::Scrollbar::default().spacing(10),
+                ))
+                .height(Fill),
+        )
     }
 }
 

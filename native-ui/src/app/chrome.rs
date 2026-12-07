@@ -123,16 +123,12 @@ impl App {
                     text("scape").size(17).font(theme::BOLD_FONT).color(accent),
                 ]
                 .spacing(0),
-                row![
-                    one_line(self.config.user.as_deref().unwrap_or("Native Player"))
-                        .size(11)
-                        .color(muted),
-                    text(format!("v{NATIVE_VERSION}"))
-                        .size(11)
-                        .color(Color { a: 0.75, ..muted }),
-                ]
-                .spacing(8)
-                .align_y(Alignment::Center),
+                text(format!("v{NATIVE_VERSION}"))
+                    .size(11)
+                    .color(Color { a: 0.75, ..muted }),
+                one_line(self.config.user.as_deref().unwrap_or("Native Player"))
+                    .size(11)
+                    .color(muted),
             ]
             .spacing(1),
         );

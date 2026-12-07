@@ -247,7 +247,7 @@ pub enum Message {
     VolumeChanged(f64),
     ToggleMute,
     WaveformLoaded(String, Option<Vec<u8>>),
-    LyricsLoaded(String, LyricsState),
+    LyricsLoaded(u64, String, LyricsState),
     LovedLoaded(String, Option<bool>),
     ToggleLove,
     LoveSaved(String, Result<bool, ApiError>),
@@ -437,6 +437,7 @@ impl App {
                 loved: false,
             },
             lyrics: LyricsViewState {
+                generation: 0,
                 track_id: None,
                 state: LyricsState::Idle,
                 last_idx: None,

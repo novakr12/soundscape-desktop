@@ -38,6 +38,7 @@ pub(super) struct FinderState {
 }
 
 pub(super) struct LyricsViewState {
+    pub generation: u64,
     pub track_id: Option<String>,
     pub state: LyricsState,
     pub last_idx: Option<usize>,

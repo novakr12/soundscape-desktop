@@ -34,6 +34,16 @@
   <content_rating type="oars-1.1" />
 
   <releases>
+    <release version="0.1.4" date="2026-12-07">
+      <description>
+        <ul>
+          <li>Show the dragged song moving live under the cursor with shifting rows, drop placeholder, and scroll-aligned pointer tracking when reordering the Queue</li>
+          <li>Fix lyrics (and track metadata) getting stuck on an older song when skipping tracks rapidly, and snap the lyrics view back to the top on track change</li>
+          <li>Add spacing between lyrics and the vertical scrollbar in the Lyrics panel and Theater mode</li>
+          <li>Place the version directly under the Soundscape logo above the username in the sidebar, and remove the redundant top-left title label in Theater mode</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.1.3" date="2026-12-06">
       <description>
         <ul>

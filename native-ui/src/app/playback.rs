@@ -2,6 +2,7 @@ use crate::api::{self, ApiError, HandedTrack, LyricsState, RemoteCommand};
 use crate::app::lyrics::lyrics_scroll_offset;
 use crate::app::{App, Message, Screen};
 use crate::desktop::DesktopAction;
+use iced::widget::operation;
 use iced::{Task, window};
 use soundscape_core::host::async_runtime;
 use soundscape_core::media::Preview;
@@ -9,6 +10,32 @@ use soundscape_core::native::{self, Command, Handover, Player, SleepRequest, Tra
 use soundscape_core::submit::{self, Listen};
 use soundscape_core::{keyring, native_link, scrobble};
 use std::sync::Arc;
+
+pub(super) fn track_meta_stale(
+    current_track_id: Option<&str>,
+    lyrics_track_id: Option<&str>,
+    waveform_track_id: Option<&str>,
+    loved_track_id: Option<&str>,
+) -> bool {
+    let Some(current) = current_track_id else {
+        return false;
+    };
+    lyrics_track_id != Some(current)
+        || waveform_track_id != Some(current)
+        || loved_track_id != Some(current)
+}
+
+pub(super) fn should_apply_lyrics(
+    current_gen: u64,
+    expected_track_id: Option<&str>,
+    snapshot_track_id: Option<&str>,
+    response_gen: u64,
+    response_track_id: &str,
+) -> bool {
+    response_gen == current_gen
+        && expected_track_id == Some(response_track_id)
+        && snapshot_track_id == Some(response_track_id)
+}
 
 impl App {
     pub(super) fn on_play_tracks(
@@ -77,11 +104,13 @@ impl App {
         self.extras.waveform_peaks = None;
         self.extras.loved_track_id = None;
         self.extras.loved = false;
+        self.lyrics.generation = self.lyrics.generation.wrapping_add(1);
         self.lyrics.track_id = None;
         self.lyrics.state = LyricsState::Idle;
         self.lyrics.last_idx = None;
         self.lyrics.scroll_current = 0.0;
         self.lyrics.scroll_target = 0.0;
+        self.lyrics.last_frame = None;
         self.covers.pin(None);
         native_link::clear_saved_queue(&self.dir);
         self.schedule_device_report()
@@ -136,14 +165,10 @@ impl App {
         }
 
         if let Some(player) = &self.player {
-            let prev_track = self.snapshot.as_ref().map(|s| s.track.track_id.clone());
             self.snapshot = player.snapshot();
             self.queue_tracks = player.queue_tracks();
             self.queue_position = player.queue_position();
-            let next_track = self.snapshot.as_ref().map(|s| s.track.track_id.clone());
-            if next_track.is_some() && next_track != prev_track {
-                tasks.extend(self.refresh_current_track_meta());
-            }
+            tasks.extend(self.ensure_current_track_meta());
             self.save_counter = self.save_counter.wrapping_add(1);
             if self.save_counter.is_multiple_of(30) {
                 self.persist_queue();
@@ -525,6 +550,20 @@ impl App {
         Task::none()
     }
 
+    pub(super) fn ensure_current_track_meta(&mut self) -> Vec<Task<Message>> {
+        let stale = track_meta_stale(
+            self.snapshot.as_ref().map(|s| s.track.track_id.as_str()),
+            self.lyrics.track_id.as_deref(),
+            self.extras.waveform_track_id.as_deref(),
+            self.extras.loved_track_id.as_deref(),
+        );
+        if stale {
+            self.refresh_current_track_meta()
+        } else {
+            Vec::new()
+        }
+    }
+
     pub(super) fn refresh_current_track_meta(&mut self) -> Vec<Task<Message>> {
         let mut tasks = Vec::new();
         let (Some(server_url), Some(tok), Some(snapshot)) = (
@@ -539,11 +578,21 @@ impl App {
         self.extras.waveform_peaks = None;
         self.extras.loved_track_id = Some(track.track_id.clone());
         self.extras.loved = false;
+        self.lyrics.generation = self.lyrics.generation.wrapping_add(1);
+        let lyrics_gen = self.lyrics.generation;
         self.lyrics.track_id = Some(track.track_id.clone());
         self.lyrics.state = LyricsState::Loading;
         self.lyrics.last_idx = None;
         self.lyrics.scroll_current = 0.0;
         self.lyrics.scroll_target = 0.0;
+        self.lyrics.last_frame = None;
+        tasks.push(operation::snap_to(
+            Self::lyrics_scroll_id(),
+            operation::RelativeOffset {
+                x: Some(0.0),
+                y: Some(0.0),
+            },
+        ));
 
         let wf_id = track.track_id.clone();
         let wf_song = track.song_id.clone();
@@ -565,9 +614,9 @@ impl App {
         tasks.push(Task::perform(
             async move {
                 let found = api::fetch_lyrics(&lyrics_server, &lyrics_token, &lyrics_track).await;
-                (lyrics_id, found)
+                (lyrics_gen, lyrics_id, found)
             },
-            |(id, found)| Message::LyricsLoaded(id, found),
+            |(generation, id, found)| Message::LyricsLoaded(generation, id, found),
         ));
 
         let love_id = track.track_id.clone();
@@ -589,5 +638,36 @@ impl App {
             self.covers.pin(None);
         }
         tasks
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{should_apply_lyrics, track_meta_stale};
+
+    #[test]
+    fn detects_stale_track_metadata_against_live_snapshot() {
+        assert!(!track_meta_stale(None, Some("a"), Some("a"), Some("a")));
+        assert!(!track_meta_stale(
+            Some("a"),
+            Some("a"),
+            Some("a"),
+            Some("a")
+        ));
+        assert!(track_meta_stale(Some("b"), Some("a"), Some("b"), Some("b")));
+        assert!(track_meta_stale(Some("b"), Some("b"), Some("a"), Some("b")));
+        assert!(track_meta_stale(Some("b"), Some("b"), Some("b"), Some("a")));
+        assert!(track_meta_stale(Some("a"), None, None, None));
+    }
+
+    #[test]
+    fn rejects_stale_or_mismatched_lyrics_responses() {
+        assert!(should_apply_lyrics(3, Some("b"), Some("b"), 3, "b"));
+        // Response from older track arrives after switching to "b".
+        assert!(!should_apply_lyrics(3, Some("b"), Some("b"), 2, "a"));
+        // Stale response for "a" arrives after rapid A -> B -> A switch.
+        assert!(!should_apply_lyrics(4, Some("a"), Some("a"), 2, "a"));
+        // Snapshot already advanced to "c" before lyrics metadata caught up.
+        assert!(!should_apply_lyrics(3, Some("b"), Some("c"), 3, "b"));
     }
 }

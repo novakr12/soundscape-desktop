@@ -1,8 +1,6 @@
 use super::*;
 
 pub struct DesktopBridge {
-    #[allow(dead_code)]
-    pub(super) tx: Sender<DesktopAction>,
     pub(super) rx: Receiver<DesktopAction>,
     pub(super) discord: Arc<Mutex<DiscordState>>,
     pub(super) scrobbler: Arc<Mutex<ScrobblerSettings>>,
@@ -24,7 +22,6 @@ pub struct DesktopBridge {
 }
 
 impl DesktopBridge {
-    #[allow(clippy::too_many_arguments)]
     #[cfg(target_os = "linux")]
     pub fn start(
         dir: PathBuf,
@@ -127,7 +124,6 @@ impl DesktopBridge {
         });
 
         Self {
-            tx,
             rx,
             discord,
             scrobbler,
@@ -143,7 +139,6 @@ impl DesktopBridge {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
     #[cfg(target_os = "windows")]
     pub fn start(
         dir: PathBuf,
@@ -184,7 +179,6 @@ impl DesktopBridge {
         );
         windows_desktop::start(accent, tx.clone());
         Self {
-            tx,
             rx,
             discord,
             scrobbler,
@@ -195,7 +189,6 @@ impl DesktopBridge {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
     #[cfg(not(any(target_os = "linux", target_os = "windows")))]
     pub fn start(
         dir: PathBuf,
@@ -235,7 +228,6 @@ impl DesktopBridge {
             flush_nudge.clone(),
         );
         Self {
-            tx,
             rx,
             discord,
             scrobbler,

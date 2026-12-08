@@ -160,6 +160,10 @@ impl App {
                 .style(theme::subtle_button)
                 .padding([8, 10])
                 .on_press(Message::EnqueueTrack(track.clone(), false)),
+            button(icons::icon(Icon::PlaylistAdd, 16.0, theme.palette().text))
+                .style(theme::subtle_button)
+                .padding([8, 10])
+                .on_press(Message::OpenPlaylistPicker(track.clone())),
         ]
         .spacing(8)
         .align_y(Alignment::Center);

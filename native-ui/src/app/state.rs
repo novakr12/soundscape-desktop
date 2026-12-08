@@ -1,4 +1,6 @@
-use crate::api::{FinderResponse, LibraryPage, LyricsState, RadioSeed, RemoteDevice};
+use crate::api::{
+    FinderResponse, LibraryPage, LyricsState, PlaylistSummary, RadioSeed, RemoteDevice,
+};
 use crate::app::{AlbumDetail, ArtistDetail, Screen, SongDetail};
 use iced::window;
 use soundscape_core::friends::Friend;
@@ -19,12 +21,32 @@ pub(super) struct NavState {
     pub current_node: String,
     pub play_shuffle_when_loaded: bool,
     pub page: Option<LibraryPage>,
+    pub sidebar_libraries: Vec<(String, String)>,
     pub sidebar_playlists: Vec<(String, String)>,
     pub page_loading: bool,
     pub page_error: Option<String>,
     pub artist_detail: Option<ArtistDetail>,
     pub album_detail: Option<AlbumDetail>,
     pub song_detail: Option<SongDetail>,
+}
+
+#[derive(Default)]
+pub(super) struct PlaylistUiState {
+    pub new_name: String,
+    pub creating: bool,
+    pub picker_track: Option<Track>,
+    pub picker_playlists: Vec<PlaylistSummary>,
+    pub picker_loading: bool,
+    pub picker_new_name: String,
+    pub picker_busy: bool,
+    pub picker_error: Option<String>,
+    pub add_open: bool,
+    pub add_query: String,
+    pub add_results: Vec<Track>,
+    pub add_loading: bool,
+    pub add_gen: u64,
+    pub notice: Option<String>,
+    pub notice_ticks: u8,
 }
 
 pub(super) struct FinderState {

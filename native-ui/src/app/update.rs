@@ -18,7 +18,7 @@ impl App {
         match message {
             Message::LyricScrollFrame(now) => self.on_lyric_frame(now),
             Message::Tick => self.on_tick(),
-            Message::KeyEvent(event) => self.on_key(event),
+            Message::KeyEvent(event, captured) => self.on_key(event, captured),
             Message::ScaleFactorChanged(scale) => {
                 if (scale - self.window.scale_factor).abs() > f32::EPSILON {
                     self.window.scale_factor = scale;
@@ -146,7 +146,61 @@ impl App {
                 self.navigate_to(Screen::Library(node), true)
             }
             Message::LibraryLoaded(node, result) => self.on_library_loaded(node, result),
+            Message::SidebarLibrariesLoaded(result) => self.on_sidebar_libraries_loaded(result),
             Message::SidebarPlaylistsLoaded(result) => self.on_sidebar_playlists_loaded(result),
+            Message::PlaylistNewNameChanged(value) => {
+                self.playlists.new_name = value;
+                Task::none()
+            }
+            Message::CreatePlaylist => self.on_create_playlist(),
+            Message::PlaylistCreated { name, result } => self.on_playlist_created(name, result),
+            Message::OpenPlaylistPicker(track) => self.on_open_playlist_picker(track),
+            Message::ClosePlaylistPicker => {
+                self.close_playlist_picker();
+                Task::none()
+            }
+            Message::PlaylistPickerLoaded(result) => self.on_playlist_picker_loaded(result),
+            Message::PlaylistPickerNewNameChanged(value) => {
+                self.playlists.picker_new_name = value;
+                Task::none()
+            }
+            Message::AddTrackToPlaylist {
+                playlist_id,
+                playlist_name,
+            } => self.on_add_track_to_playlist(playlist_id, playlist_name),
+            Message::CreatePlaylistWithTrack => self.on_create_playlist_with_track(),
+            Message::PlaylistTrackAdded {
+                playlist_name,
+                result,
+            } => self.on_playlist_track_added(playlist_name, result),
+            Message::TogglePlaylistAddSongs => {
+                self.playlists.add_open = !self.playlists.add_open;
+                if !self.playlists.add_open {
+                    self.playlists.add_query.clear();
+                    self.playlists.add_results.clear();
+                    self.playlists.add_loading = false;
+                }
+                Task::none()
+            }
+            Message::PlaylistAddQueryChanged(query) => self.on_playlist_add_query_changed(query),
+            Message::PlaylistAddSearchLoaded { generation, result } => {
+                self.on_playlist_add_search_loaded(generation, result)
+            }
+            Message::AddSongDirectToPlaylist {
+                playlist_id,
+                playlist_name,
+                track,
+            } => self.on_add_song_direct_to_playlist(playlist_id, playlist_name, track),
+            Message::RemoveTrackFromPlaylist {
+                playlist_id,
+                song_index,
+            } => self.on_remove_track_from_playlist(playlist_id, song_index),
+            Message::PlaylistTrackRemoved(result) => self.on_playlist_track_removed(result),
+            Message::DismissPlaylistNotice => {
+                self.playlists.notice = None;
+                self.playlists.notice_ticks = 0;
+                Task::none()
+            }
             Message::CoverLoaded(key, decoded) => self.on_cover_loaded(key, decoded),
             Message::PlayTracks(tracks, position) => self.on_play_tracks(tracks, position),
             Message::EnqueueTrack(track, next) => {

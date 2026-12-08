@@ -64,6 +64,7 @@ impl App {
                 self.nav.screen = Screen::Library("albums:added".into());
                 return Task::batch([
                     self.update(Message::LoadNode("albums:added".into())),
+                    self.fetch_sidebar_libraries(),
                     self.fetch_sidebar_playlists(),
                     self.update(Message::RefreshDevices),
                     self.send_device_report(),
@@ -143,7 +144,9 @@ impl App {
         self.queue_position = 0;
         self.lyrics.last_frame = None;
         self.nav.page = None;
+        self.nav.sidebar_libraries.clear();
         self.nav.sidebar_playlists.clear();
+        self.playlists = Default::default();
         self.nav.back.clear();
         self.nav.forward.clear();
         self.nav.page_loading = false;

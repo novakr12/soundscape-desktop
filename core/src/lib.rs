@@ -3,6 +3,7 @@ pub mod autostart;
 pub mod bus;
 pub mod config;
 pub mod discord;
+mod discord_ws;
 pub mod fixes;
 pub mod font;
 pub mod friends;

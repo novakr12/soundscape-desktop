@@ -27,6 +27,8 @@ impl App {
                 self.signed_out = false;
                 if node == "playlists" {
                     self.nav.sidebar_playlists = playlist_entries(&page);
+                } else if node == "libraries" {
+                    self.nav.sidebar_libraries = playlist_entries(&page);
                 }
                 if node.starts_with("album:") {
                     api::sort_album_items(&mut page.items);
@@ -93,8 +95,10 @@ impl App {
     pub(super) fn view_library(&self) -> Element<'_, Message> {
         let theme = self.theme();
         let muted = theme::muted_color(&theme);
-        let is_detail = self.nav.current_node.starts_with("album:")
-            || self.nav.current_node.starts_with("playlist:");
+        let playlist_id = super::playlists::playlist_id_from_node(&self.nav.current_node);
+        let is_playlist = playlist_id.is_some();
+        let is_folder = self.nav.current_node.starts_with("library:");
+        let is_detail = self.nav.current_node.starts_with("album:") || is_playlist || is_folder;
         let is_album_grid = matches!(
             self.nav.current_node.as_str(),
             "albums:added" | "albums:played" | "albums:album"
@@ -108,8 +112,10 @@ impl App {
 
         let mut header = Row::new().spacing(10).align_y(Alignment::Center);
         if is_detail {
-            let back_node = if self.nav.current_node.starts_with("playlist:") {
+            let back_node = if is_playlist {
                 "playlists"
+            } else if is_folder {
+                "libraries"
             } else {
                 "albums:added"
             };
@@ -163,12 +169,14 @@ impl App {
                         .size(14)
                         .color(muted),
                 );
-            } else if page.items.is_empty() {
-                body = body.push(text("Nothing in this view.").size(14).color(muted));
             } else {
                 let song_pool = page_songs(page);
 
-                if is_detail && !song_pool.is_empty() {
+                if self.nav.current_node == "playlists" {
+                    body = body.push(self.view_playlist_create_bar());
+                }
+
+                if is_detail && (!song_pool.is_empty() || is_playlist) {
                     let hero_cover = song_pool.iter().find_map(|t| t.cover.as_deref());
                     let total_seconds: f64 = song_pool
                         .iter()
@@ -207,36 +215,58 @@ impl App {
                         meta_col = meta_col.push(text(artist).size(14).color(muted));
                     }
                     meta_col = meta_col.push(text(summary).size(13).color(muted));
-                    let queue_label = if self.nav.current_node.starts_with("playlist:") {
+                    let queue_label = if is_playlist {
                         "Queue playlist"
+                    } else if is_folder {
+                        "Queue folder"
                     } else {
                         "Queue album"
                     };
-                    meta_col = meta_col.push(
-                        row![
-                            button(text("▶ Play").size(13))
-                                .style(theme::play_pill)
-                                .padding([8, 18])
-                                .on_press(Message::PlayTracks(Arc::clone(&song_pool), 0)),
-                            button(text("Shuffle").size(13))
+                    let mut hero_actions = Row::new().spacing(8).align_y(Alignment::Center);
+                    if !song_pool.is_empty() {
+                        hero_actions = hero_actions
+                            .push(
+                                button(text("▶ Play").size(13))
+                                    .style(theme::play_pill)
+                                    .padding([8, 18])
+                                    .on_press(Message::PlayTracks(Arc::clone(&song_pool), 0)),
+                            )
+                            .push(
+                                button(text("Shuffle").size(13))
+                                    .style(theme::subtle_button)
+                                    .padding([8, 14])
+                                    .on_press(Message::PlayShuffled(Arc::clone(&song_pool))),
+                            )
+                            .push(
+                                button(
+                                    row![
+                                        icons::icon(Icon::QueueAdd, 15.0, theme.palette().text),
+                                        text(queue_label).size(13),
+                                    ]
+                                    .spacing(6)
+                                    .align_y(Alignment::Center),
+                                )
                                 .style(theme::subtle_button)
                                 .padding([8, 14])
-                                .on_press(Message::PlayShuffled(Arc::clone(&song_pool))),
+                                .on_press(Message::EnqueueTracks(Arc::clone(&song_pool), false)),
+                            );
+                    }
+                    if is_playlist {
+                        hero_actions = hero_actions.push(
                             button(
-                                row![
-                                    icons::icon(Icon::QueueAdd, 15.0, theme.palette().text),
-                                    text(queue_label).size(13),
-                                ]
-                                .spacing(6)
-                                .align_y(Alignment::Center),
+                                text(if self.playlists.add_open {
+                                    "Done adding"
+                                } else {
+                                    "+ Add songs"
+                                })
+                                .size(13),
                             )
                             .style(theme::subtle_button)
                             .padding([8, 14])
-                            .on_press(Message::EnqueueTracks(Arc::clone(&song_pool), false)),
-                        ]
-                        .spacing(8)
-                        .padding([6, 0]),
-                    );
+                            .on_press(Message::TogglePlaylistAddSongs),
+                        );
+                    }
+                    meta_col = meta_col.push(container(hero_actions).padding([6, 0]));
 
                     body = body.push(
                         container(
@@ -247,6 +277,11 @@ impl App {
                         .padding(16)
                         .style(theme::card),
                     );
+                    if let Some(pid) = playlist_id
+                        && self.playlists.add_open
+                    {
+                        body = body.push(self.view_playlist_add_panel(pid, title));
+                    }
                 } else if !song_pool.is_empty() {
                     header = header.push(
                         row![
@@ -263,7 +298,16 @@ impl App {
                     );
                 }
 
-                if is_album_grid
+                if page.items.is_empty() {
+                    let empty_msg = if is_playlist {
+                        "This playlist has no songs yet. Use + Add songs above."
+                    } else if self.nav.current_node == "playlists" {
+                        "No playlists in Navidrome yet. Create one above."
+                    } else {
+                        "Nothing in this view."
+                    };
+                    body = body.push(text(empty_msg).size(14).color(muted));
+                } else if is_album_grid
                     && page
                         .items
                         .iter()
@@ -361,11 +405,12 @@ impl App {
                             LibraryItem::Song { track } => {
                                 let native = track.clone().into_native();
                                 let number = is_detail.then_some(song_idx + 1);
-                                body = body.push(self.view_numbered_track_row(
+                                body = body.push(self.view_track_row_internal(
                                     &native,
                                     number,
                                     Some(song_idx),
                                     &song_pool,
+                                    playlist_id.map(|pid| (pid, song_idx)),
                                 ));
                                 song_idx += 1;
                             }
@@ -384,6 +429,7 @@ impl App {
             ("Recent", "albums:added"),
             ("Most played", "albums:played"),
             ("All albums", "albums:album"),
+            ("Folders", "libraries"),
             ("Playlists", "playlists"),
             ("Shuffle", SHUFFLE_NODE),
         ];
@@ -401,6 +447,21 @@ impl App {
                         .style(theme::nav_button(active))
                         .on_press(Message::LoadNode(node.into())),
                 );
+            }
+            if !self.nav.sidebar_libraries.is_empty() {
+                sub_nav = sub_nav.push(space().height(10));
+                sub_nav =
+                    sub_nav.push(container(text("FOLDERS").size(11).color(muted)).padding([2, 8]));
+                for (node, name) in self.nav.sidebar_libraries.iter().take(24) {
+                    let active = self.nav.current_node == *node;
+                    sub_nav = sub_nav.push(
+                        button(one_line(name.clone()).size(13))
+                            .width(Fill)
+                            .padding([6, 10])
+                            .style(theme::nav_button(active))
+                            .on_press(Message::LoadNode(node.clone())),
+                    );
+                }
             }
             if !self.nav.sidebar_playlists.is_empty() {
                 sub_nav = sub_nav.push(space().height(10));
@@ -462,6 +523,17 @@ impl App {
         number: Option<usize>,
         index: Option<usize>,
         pool: &Arc<[Track]>,
+    ) -> Element<'_, Message> {
+        self.view_track_row_internal(track, number, index, pool, None)
+    }
+
+    fn view_track_row_internal(
+        &self,
+        track: &Track,
+        number: Option<usize>,
+        index: Option<usize>,
+        pool: &Arc<[Track]>,
+        remove_playlist: Option<(&str, usize)>,
     ) -> Element<'_, Message> {
         let theme = self.theme();
         let muted = theme::muted_color(&theme);
@@ -564,7 +636,24 @@ impl App {
                     .style(theme::icon_button)
                     .padding([6, 7])
                     .on_press(Message::EnqueueTrack(track.clone(), false)),
+            )
+            .push(
+                button(icons::icon(Icon::PlaylistAdd, 16.0, muted))
+                    .style(theme::icon_button)
+                    .padding([6, 7])
+                    .on_press(Message::OpenPlaylistPicker(track.clone())),
             );
+        if let Some((pid, song_index)) = remove_playlist {
+            track_row = track_row.push(
+                button(icons::icon(Icon::Close, 14.0, muted))
+                    .style(theme::icon_button)
+                    .padding([6, 7])
+                    .on_press(Message::RemoveTrackFromPlaylist {
+                        playlist_id: pid.to_string(),
+                        song_index,
+                    }),
+            );
+        }
 
         container(track_row)
             .padding([9, 10])

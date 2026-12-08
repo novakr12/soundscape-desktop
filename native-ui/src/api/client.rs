@@ -1,8 +1,9 @@
 use super::types::{
     ApiError, ApiTrack, DeviceSleep, DeviceState, DeviceTrack, DeviceUpNext, DevicesResponse,
-    FinderResponse, LibraryPage, LoveResponse, LyricsResponse, LyricsState, RadioRequest,
-    RadioResponse, RadioSeed, RemoteCommand, RemoteDevice, TakeCommandsResponse,
-    ValidateTokenResponse, WaveformResponse, failure_message, resolve_cover_url,
+    FinderResponse, LibraryPage, LoveResponse, LyricsResponse, LyricsState, PlaylistActionResponse,
+    PlaylistSummary, PlaylistsListResponse, RadioRequest, RadioResponse, RadioSeed, RemoteCommand,
+    RemoteDevice, TakeCommandsResponse, ValidateTokenResponse, WaveformResponse, failure_message,
+    resolve_cover_url,
 };
 use image::imageops::FilterType;
 use soundscape_core::native::{SleepSnapshot, Snapshot, Track};
@@ -340,4 +341,143 @@ pub async fn fetch_radio(
         .into_iter()
         .map(ApiTrack::into_native)
         .collect())
+}
+
+async fn send_playlist_action(
+    request: reqwest::RequestBuilder,
+    token: &str,
+    fallback: &str,
+) -> Result<Option<String>, ApiError> {
+    let response = request
+        .timeout(std::time::Duration::from_secs(15))
+        .header("authorization", format!("Token {token}"))
+        .send()
+        .await
+        .map_err(|_| ApiError::Message("Could not reach the Soundscape server.".into()))?;
+    let status = response.status();
+    if status.as_u16() == 401 || status.as_u16() == 403 {
+        return Err(ApiError::SignedOut);
+    }
+    let parsed: PlaylistActionResponse = response.json().await.map_err(|_| {
+        ApiError::Message(if status.is_success() {
+            "Unexpected response from /api/music/playlist-songs.".into()
+        } else {
+            fallback.into()
+        })
+    })?;
+    if !status.is_success() {
+        return Err(ApiError::Message(
+            parsed.error.unwrap_or_else(|| fallback.into()),
+        ));
+    }
+    Ok(parsed.playlist.and_then(|pl| pl.id))
+}
+
+pub async fn fetch_playlist_summaries(
+    server: &Url,
+    token: &str,
+) -> Result<Vec<PlaylistSummary>, ApiError> {
+    let target = server::address(server, "/api/music/playlist-songs").map_err(ApiError::from)?;
+    let response = server::client()
+        .get(target)
+        .timeout(std::time::Duration::from_secs(15))
+        .header("authorization", format!("Token {token}"))
+        .send()
+        .await
+        .map_err(|_| ApiError::Message("Could not reach the Soundscape server.".into()))?;
+    let status = response.status();
+    if status.as_u16() == 401 || status.as_u16() == 403 {
+        return Err(ApiError::SignedOut);
+    }
+    let parsed: PlaylistsListResponse = response.json().await.map_err(|_| {
+        ApiError::Message("Could not load playlists from the Soundscape server.".into())
+    })?;
+    if !status.is_success() {
+        return Err(ApiError::Message(
+            parsed
+                .error
+                .unwrap_or_else(|| "Could not load playlists.".into()),
+        ));
+    }
+    Ok(parsed.playlists)
+}
+
+pub async fn create_playlist(
+    server: &Url,
+    token: &str,
+    name: &str,
+) -> Result<Option<String>, ApiError> {
+    let target = server::address(server, "/api/music/playlist-songs").map_err(ApiError::from)?;
+    let payload = serde_json::json!({ "name": name });
+    send_playlist_action(
+        server::client().post(target).json(&payload),
+        token,
+        "Couldn't create that playlist.",
+    )
+    .await
+}
+
+pub async fn add_song_to_playlist(
+    server: &Url,
+    token: &str,
+    playlist_id: &str,
+    track: &Track,
+) -> Result<(), ApiError> {
+    let target = server::address(server, "/api/music/playlist-songs").map_err(ApiError::from)?;
+    let mut payload = serde_json::json!({
+        "playlistId": playlist_id,
+        "trackId": track.track_id,
+    });
+    if let Some(song_id) = &track.song_id {
+        payload["songId"] = serde_json::Value::String(song_id.clone());
+    }
+    send_playlist_action(
+        server::client().post(target).json(&payload),
+        token,
+        "Couldn't add that song to the playlist.",
+    )
+    .await?;
+    Ok(())
+}
+
+pub async fn create_playlist_with_song(
+    server: &Url,
+    token: &str,
+    name: &str,
+    track: &Track,
+) -> Result<Option<String>, ApiError> {
+    let target = server::address(server, "/api/music/playlist-songs").map_err(ApiError::from)?;
+    let mut payload = serde_json::json!({
+        "name": name,
+        "trackId": track.track_id,
+    });
+    if let Some(song_id) = &track.song_id {
+        payload["songId"] = serde_json::Value::String(song_id.clone());
+    }
+    send_playlist_action(
+        server::client().post(target).json(&payload),
+        token,
+        "Couldn't create that playlist.",
+    )
+    .await
+}
+
+pub async fn remove_song_from_playlist(
+    server: &Url,
+    token: &str,
+    playlist_id: &str,
+    song_index: usize,
+) -> Result<(), ApiError> {
+    let target = server::address(server, "/api/music/playlist-songs").map_err(ApiError::from)?;
+    let payload = serde_json::json!({
+        "playlistId": playlist_id,
+        "songIndex": song_index,
+    });
+    send_playlist_action(
+        server::client().delete(target).json(&payload),
+        token,
+        "Couldn't remove that song from the playlist.",
+    )
+    .await?;
+    Ok(())
 }

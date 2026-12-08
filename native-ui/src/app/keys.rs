@@ -26,14 +26,15 @@ impl App {
         )
     }
 
-    pub(super) fn on_key(&mut self, event: keyboard::Event) -> Task<Message> {
+    pub(super) fn on_key(&mut self, event: keyboard::Event, captured: bool) -> Task<Message> {
         if self.server.is_none() || self.token.is_none() {
             return Task::none();
         }
         if let keyboard::Event::KeyPressed { key, modifiers, .. } = event {
             let ctrl = modifiers.control() || modifiers.logo();
             let alt = modifiers.alt();
-            if matches!(key.as_ref(), keyboard::Key::Character("k")) && ctrl {
+            if matches!(key.as_ref(), keyboard::Key::Character("p")) && ctrl {
+                self.close_playlist_picker();
                 return self.update(Message::ToggleFinder);
             }
             if self.finder.open {
@@ -61,6 +62,15 @@ impl App {
                     }
                     _ => {}
                 }
+                return Task::none();
+            }
+            if self.playlists.picker_track.is_some() {
+                if matches!(key.as_ref(), keyboard::Key::Named(key::Named::Escape)) {
+                    self.close_playlist_picker();
+                }
+                return Task::none();
+            }
+            if captured {
                 return Task::none();
             }
             match key.as_ref() {

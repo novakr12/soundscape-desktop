@@ -202,6 +202,13 @@ impl App {
         );
         self.scrobble_status = self.desktop.scrobbler_status();
 
+        if self.playlists.notice_ticks > 0 {
+            self.playlists.notice_ticks -= 1;
+            if self.playlists.notice_ticks == 0 {
+                self.playlists.notice = None;
+            }
+        }
+
         if self.server.is_some() && self.token.is_some() && !self.signed_out {
             let next_key = native_link::change_key(self.snapshot.as_ref());
             if self

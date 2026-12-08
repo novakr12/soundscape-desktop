@@ -10,6 +10,7 @@ mod library;
 mod lyrics;
 mod playback;
 mod player_bar;
+mod playlists;
 mod queue;
 mod radio;
 mod settings;
@@ -22,13 +23,13 @@ use devices::{generate_device_id, is_valid_device_id};
 use format::push_history;
 use settings::{BounceChoice, CrossfadeChoice, StyleChoice, saved_crossfade, saved_visualizer};
 use state::{
-    DeviceSyncState, FinderState, LyricsViewState, NavState, PlaybackPrefs, RadioState, SetupState,
-    SocialState, TrackExtras, WindowState,
+    DeviceSyncState, FinderState, LyricsViewState, NavState, PlaybackPrefs, PlaylistUiState,
+    RadioState, SetupState, SocialState, TrackExtras, WindowState,
 };
 
 use crate::api::{
-    self, ApiError, FinderResponse, LibraryPage, LyricsState, RadioSeed, RemoteCommand,
-    RemoteDevice,
+    self, ApiError, FinderResponse, LibraryPage, LyricsState, PlaylistSummary, RadioSeed,
+    RemoteCommand, RemoteDevice,
 };
 use crate::covers::CoverCache;
 use crate::desktop::{DesktopBridge, ExternalScrobbleStatus};
@@ -189,7 +190,7 @@ pub struct SongDetail {
 pub enum Message {
     Tick,
     LyricScrollFrame(std::time::Instant),
-    KeyEvent(keyboard::Event),
+    KeyEvent(keyboard::Event, bool),
     WindowResized(f32, f32),
     ScaleFactorChanged(f32),
     CloseRequested(window::Id),
@@ -229,7 +230,44 @@ pub enum Message {
     SongDetailLoaded(String, Box<Result<SongDetail, ApiError>>),
     LoadNode(String),
     LibraryLoaded(String, Result<LibraryPage, ApiError>),
+    SidebarLibrariesLoaded(Result<LibraryPage, ApiError>),
     SidebarPlaylistsLoaded(Result<LibraryPage, ApiError>),
+    PlaylistNewNameChanged(String),
+    CreatePlaylist,
+    PlaylistCreated {
+        name: String,
+        result: Result<Option<String>, ApiError>,
+    },
+    OpenPlaylistPicker(Track),
+    ClosePlaylistPicker,
+    PlaylistPickerLoaded(Result<Vec<PlaylistSummary>, ApiError>),
+    PlaylistPickerNewNameChanged(String),
+    AddTrackToPlaylist {
+        playlist_id: String,
+        playlist_name: String,
+    },
+    CreatePlaylistWithTrack,
+    PlaylistTrackAdded {
+        playlist_name: String,
+        result: Result<Option<String>, ApiError>,
+    },
+    TogglePlaylistAddSongs,
+    PlaylistAddQueryChanged(String),
+    PlaylistAddSearchLoaded {
+        generation: u64,
+        result: Result<LibraryPage, ApiError>,
+    },
+    AddSongDirectToPlaylist {
+        playlist_id: String,
+        playlist_name: String,
+        track: Track,
+    },
+    RemoveTrackFromPlaylist {
+        playlist_id: String,
+        song_index: usize,
+    },
+    PlaylistTrackRemoved(Result<(), ApiError>),
+    DismissPlaylistNotice,
     CoverLoaded(String, Option<(u32, u32, Vec<u8>)>),
     PlayTracks(Arc<[Track]>, usize),
     PlayShuffled(Arc<[Track]>),
@@ -322,6 +360,7 @@ pub struct App {
     setup: SetupState,
     nav: NavState,
     finder: FinderState,
+    playlists: PlaylistUiState,
     covers: CoverCache,
     cover_queue: VecDeque<String>,
     player: Option<Player>,
@@ -407,6 +446,7 @@ impl App {
                 current_node: "albums:added".into(),
                 play_shuffle_when_loaded: false,
                 page: None,
+                sidebar_libraries: Vec::new(),
                 sidebar_playlists: Vec::new(),
                 page_loading: false,
                 page_error: None,
@@ -423,6 +463,7 @@ impl App {
                 open: false,
                 active: 0,
             },
+            playlists: PlaylistUiState::default(),
             covers: CoverCache::default(),
             cover_queue: VecDeque::new(),
             player: None,
@@ -509,6 +550,12 @@ impl App {
             tasks.push(Task::perform(
                 async move { api::fetch_library(&pl_server, &pl_token, "playlists").await },
                 Message::SidebarPlaylistsLoaded,
+            ));
+            let lib_server = server_url.clone();
+            let lib_token = tok.clone();
+            tasks.push(Task::perform(
+                async move { api::fetch_library(&lib_server, &lib_token, "libraries").await },
+                Message::SidebarLibrariesLoaded,
             ));
             let dev_server = server_url.clone();
             let dev_token = tok.clone();
@@ -724,6 +771,12 @@ impl App {
         let (Some(server_url), Some(tok)) = (self.server.clone(), self.token.clone()) else {
             return Task::none();
         };
+        if self.nav.current_node != node {
+            self.playlists.add_open = false;
+            self.playlists.add_query.clear();
+            self.playlists.add_results.clear();
+            self.playlists.add_loading = false;
+        }
         self.cover_queue.clear();
         self.nav.current_node = node.clone();
         self.nav.screen = Screen::Library(node.clone());
@@ -768,14 +821,17 @@ impl App {
     pub fn subscription(&self) -> Subscription<Message> {
         let mut subs = vec![
             time::every(Duration::from_millis(250)).map(|_| Message::Tick),
-            keyboard::listen().map(Message::KeyEvent),
             window::resize_events()
                 .map(|(_, size)| Message::WindowResized(size.width, size.height)),
             window::close_requests().map(Message::CloseRequested),
-            iced::event::listen_with(|event, _, _| match event {
+            iced::event::listen_with(|event, status, _| match event {
                 iced::Event::Window(window::Event::Rescaled(scale)) => {
                     Some(Message::ScaleFactorChanged(scale))
                 }
+                iced::Event::Keyboard(key_event) => Some(Message::KeyEvent(
+                    key_event,
+                    status == iced::event::Status::Captured,
+                )),
                 _ => None,
             }),
         ];
@@ -836,6 +892,11 @@ impl App {
                 .width(Fill)
                 .height(Fill)
                 .into()
+        } else if self.playlists.picker_track.is_some() {
+            stack![base, self.view_playlist_picker_modal()]
+                .width(Fill)
+                .height(Fill)
+                .into()
         } else {
             base
         }
@@ -855,6 +916,24 @@ impl App {
                 );
             }
             content = content.push(banner);
+        }
+        if let Some(notice) = &self.playlists.notice {
+            let muted = theme::muted_color(&self.theme());
+            content = content.push(
+                container(
+                    row![
+                        text(notice).size(13).width(Fill),
+                        button(text("✕").size(12).color(muted))
+                            .style(theme::ghost_button)
+                            .padding([2, 6])
+                            .on_press(Message::DismissPlaylistNotice),
+                    ]
+                    .spacing(8)
+                    .align_y(Alignment::Center),
+                )
+                .padding([6, 12])
+                .style(theme::card),
+            );
         }
 
         let inner: Element<'_, Message> = match &self.nav.screen {

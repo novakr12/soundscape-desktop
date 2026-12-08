@@ -34,6 +34,16 @@
   <content_rating type="oars-1.1" />
 
   <releases>
+    <release version="0.1.5" date="2026-12-08">
+      <description>
+        <ul>
+          <li>Create playlists, add songs via the playlist picker or inline playlist search, and remove songs from playlists</li>
+          <li>Show Navidrome libraries/folders in the sidebar and Folders view so you can browse, play, queue, or shuffle a single folder</li>
+          <li>Fall back to Discord's local WebSocket RPC (127.0.0.1:6463-6472) when IPC sockets are unavailable, fixing Flatpak Rich Presence when starting before Discord/Vesktop or across restarts</li>
+          <li>Switch quick fuzzy finder shortcut from Ctrl+K to Ctrl+P, avoid firing single-key shortcuts while typing in text inputs, and add spacing between Queue rows and the scrollbar</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.1.4" date="2026-12-07">
       <description>
         <ul>

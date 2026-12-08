@@ -379,10 +379,74 @@ type Stream = UnixStream;
 #[cfg(windows)]
 type Stream = tokio::net::windows::named_pipe::NamedPipeClient;
 
+enum Transport {
+    Ipc(Stream),
+    Ws(crate::discord_ws::WsConnection),
+}
+
+impl Transport {
+    async fn send_activity(
+        &mut self,
+        body: &Value,
+        wait: Duration,
+    ) -> Result<std::io::Result<()>, tokio::time::error::Elapsed> {
+        match self {
+            Transport::Ipc(stream) => {
+                let bytes = frame(FRAME, body);
+                timeout(wait, stream.write_all(&bytes)).await
+            }
+            Transport::Ws(ws) => {
+                let text = body.to_string();
+                timeout(wait, ws.send_text(&text)).await
+            }
+        }
+    }
+
+    async fn read_reply(&mut self) -> std::io::Result<String> {
+        match self {
+            Transport::Ipc(stream) => read_frame(stream).await,
+            Transport::Ws(ws) => ws.read_text().await,
+        }
+    }
+
+    async fn close(self) {
+        match self {
+            Transport::Ipc(_) => {}
+            Transport::Ws(ws) => ws.close().await,
+        }
+    }
+}
+
 struct Connection {
     key: String,
-    stream: Stream,
+    transport: Transport,
     synced: bool,
+}
+
+async fn connect_ws(app_id: &str) -> Option<Connection> {
+    let dbg = debug_enabled();
+    for port in crate::discord_ws::RPC_PORTS {
+        match crate::discord_ws::WsConnection::connect(port, app_id).await {
+            Ok((ws, reply)) => {
+                let key = format!("ws://127.0.0.1:{port}");
+                if dbg {
+                    eprintln!("discord: connected to {key} as pid {}: {reply}", rpc_pid());
+                }
+                return Some(Connection {
+                    key,
+                    transport: Transport::Ws(ws),
+                    synced: false,
+                });
+            }
+            Err(err) if dbg => {
+                if err.kind() != std::io::ErrorKind::ConnectionRefused {
+                    eprintln!("discord: ws://127.0.0.1:{port} failed: {err}");
+                }
+            }
+            Err(_) => {}
+        }
+    }
+    None
 }
 
 #[cfg(unix)]
@@ -424,7 +488,7 @@ async fn connect_new_paths(
                 seen.insert(key.clone());
                 fresh.push(Connection {
                     key,
-                    stream,
+                    transport: Transport::Ipc(stream),
                     synced: false,
                 });
             }
@@ -441,16 +505,34 @@ async fn connect_new_paths(
 
 #[cfg(unix)]
 async fn connect_new(app_id: &str, existing: &[Connection]) -> Vec<Connection> {
+    if existing
+        .iter()
+        .any(|c| matches!(c.transport, Transport::Ws(_)))
+    {
+        return Vec::new();
+    }
     let runtime = std::env::var("XDG_RUNTIME_DIR").ok();
     let temp = std::env::var("TMPDIR").ok();
     let paths = socket_paths(runtime.as_deref(), temp.as_deref());
-    connect_new_paths(app_id, &paths, existing).await
+    let mut fresh = connect_new_paths(app_id, &paths, existing).await;
+    if existing.is_empty() && fresh.is_empty() {
+        if let Some(ws_conn) = connect_ws(app_id).await {
+            fresh.push(ws_conn);
+        }
+    }
+    fresh
 }
 
 #[cfg(windows)]
 async fn connect_new(app_id: &str, existing: &[Connection]) -> Vec<Connection> {
     use tokio::net::windows::named_pipe::ClientOptions;
 
+    if existing
+        .iter()
+        .any(|c| matches!(c.transport, Transport::Ws(_)))
+    {
+        return Vec::new();
+    }
     let mut seen: HashSet<String> = existing.iter().map(|c| c.key.clone()).collect();
     let mut fresh = Vec::new();
     let dbg = debug_enabled();
@@ -471,7 +553,7 @@ async fn connect_new(app_id: &str, existing: &[Connection]) -> Vec<Connection> {
                 seen.insert(path.clone());
                 fresh.push(Connection {
                     key: path,
-                    stream,
+                    transport: Transport::Ipc(stream),
                     synced: false,
                 });
             }
@@ -481,6 +563,11 @@ async fn connect_new(app_id: &str, existing: &[Connection]) -> Vec<Connection> {
                 );
             }
             _ => {}
+        }
+    }
+    if existing.is_empty() && fresh.is_empty() {
+        if let Some(ws_conn) = connect_ws(app_id).await {
+            fresh.push(ws_conn);
         }
     }
     fresh
@@ -521,11 +608,15 @@ async fn clear_and_disconnect(connections: &mut Vec<Connection>, pid: u32, nonce
     }
     for mut conn in connections.drain(..) {
         *nonce += 1;
-        let clear = frame(FRAME, &activity(None, pid, *nonce));
-        let wrote = timeout(Duration::from_secs(2), conn.stream.write_all(&clear)).await;
+        let clear = activity(None, pid, *nonce);
+        let wrote = conn
+            .transport
+            .send_activity(&clear, Duration::from_secs(2))
+            .await;
         if matches!(wrote, Ok(Ok(()))) {
-            let _ = read_frame(&mut conn.stream).await;
+            let _ = conn.transport.read_reply().await;
         }
+        conn.transport.close().await;
     }
 }
 
@@ -601,10 +692,13 @@ where
         for mut conn in connections.drain(..) {
             if changed || !conn.synced {
                 nonce += 1;
-                let message = frame(FRAME, &activity(next.as_ref(), pid, nonce));
-                let wrote = timeout(Duration::from_secs(5), conn.stream.write_all(&message)).await;
+                let message = activity(next.as_ref(), pid, nonce);
+                let wrote = conn
+                    .transport
+                    .send_activity(&message, Duration::from_secs(5))
+                    .await;
                 if matches!(wrote, Ok(Ok(()))) {
-                    match read_frame(&mut conn.stream).await {
+                    match conn.transport.read_reply().await {
                         Ok(reply) => {
                             if dbg {
                                 eprintln!("discord: SET_ACTIVITY on {}: {reply}", conn.key);
@@ -937,7 +1031,7 @@ mod tests {
             let (client, mut server) = UnixStream::pair().unwrap();
             let mut connections = vec![Connection {
                 key: "test".into(),
-                stream: client,
+                transport: Transport::Ipc(client),
                 synced: true,
             }];
             let mut nonce = 4;

@@ -311,6 +311,37 @@ pub(super) struct DevicesResponse {
     pub(super) devices: Vec<RemoteDevice>,
 }
 
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct PlaylistSummary {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub song_count: usize,
+}
+
+#[derive(Debug, Deserialize)]
+pub(super) struct PlaylistsListResponse {
+    #[serde(default)]
+    pub(super) playlists: Vec<PlaylistSummary>,
+    #[serde(default)]
+    pub(super) error: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub(super) struct CreatedPlaylist {
+    #[serde(default)]
+    pub(super) id: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub(super) struct PlaylistActionResponse {
+    #[serde(default)]
+    pub(super) playlist: Option<CreatedPlaylist>,
+    #[serde(default)]
+    pub(super) error: Option<String>,
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct HandedTrack {

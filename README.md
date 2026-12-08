@@ -10,7 +10,7 @@ Desktop apps for [Soundscape](https://github.com/novakr12/soundscape) on Linux a
 ## Features
 
 - **Native background playback**: GStreamer player with gapless playback, ReplayGain, crossfade, 10-band equalizer, sleep timer, waveform seekbar, live FFT visualizer, queue drag-and-drop, radio, and saving queues as Navidrome playlists — keeps playing after closing the window.
-- **Soundscape Native**: standalone CPU-rendered player with Theater view, clickable synced lyrics, quick fuzzy finder (`Ctrl+K` / `/`), dark/light theme sync, and a smaller memory footprint.
+- **Soundscape Native**: standalone CPU-rendered player with Theater view, clickable synced lyrics, quick fuzzy finder (`Ctrl+P` / `/`), dark/light theme sync, and a smaller memory footprint.
 - **Scrobbling & media keys**: scrobbles from external players via MPRIS (Linux) and SMTC (Windows) with offline play queueing (browsers opt-in), plus system media key controls.
 - **Tray & mini player**: live track info, stats, love/skip/fix actions, playlists, friends, and an always-on-top mini player in Soundscape Desktop (GNOME needs the AppIndicator extension).
 - **Desktop integration**: borderless fullscreen (`F11`), native notifications, GNOME/KDE search (Linux), accent-colored icons, in-app update checks, and optional Discord Rich Presence.
@@ -47,7 +47,7 @@ Soundscape Desktop:
 | `Alt+←` / `Alt+→` | Back / forward |
 | `Alt+Home` | Home |
 
-Soundscape Native adds `Ctrl+K` or `/` for the quick finder, `Space` for play/pause, `←` / `→` to seek 5s, `M` to mute, `T` / `F` for Theater, `L` for lyrics, `Q` for Queue, `S` for shuffle, `R` for repeat, and `Alt+←` / `Alt+→` / `Alt+Home` to navigate.
+Soundscape Native adds `Ctrl+P` or `/` for the quick finder, `Space` for play/pause, `←` / `→` to seek 5s, `M` to mute, `T` / `F` for Theater, `L` for lyrics, `Q` for Queue, `S` for shuffle, `R` for repeat, and `Alt+←` / `Alt+→` / `Alt+Home` to navigate.
 
 ## Build from source
 

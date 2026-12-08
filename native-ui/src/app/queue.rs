@@ -159,7 +159,13 @@ impl App {
                 );
             }
 
-            smooth_scroll(scrollable(drag_list(rows, 8.0, accent, Message::QueueMove)).height(Fill))
+            smooth_scroll(
+                scrollable(drag_list(rows, 8.0, accent, Message::QueueMove))
+                    .direction(scrollable::Direction::Vertical(
+                        scrollable::Scrollbar::default().spacing(10),
+                    ))
+                    .height(Fill),
+            )
         };
 
         column![header, body].spacing(14).height(Fill).into()

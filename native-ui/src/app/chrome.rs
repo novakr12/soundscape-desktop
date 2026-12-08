@@ -142,7 +142,7 @@ impl App {
                     if finder_active { accent } else { muted }
                 ),
                 text("Find").size(13).width(Fill),
-                text("Ctrl+K").size(11).color(muted),
+                text("Ctrl+P").size(11).color(muted),
             ]
             .spacing(8)
             .align_y(Alignment::Center),

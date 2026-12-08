@@ -23,6 +23,7 @@ pub enum Icon {
     HeartFilled,
     PlayNext,
     QueueAdd,
+    PlaylistAdd,
     Expand,
     Fullscreen,
     ExitFullscreen,
@@ -453,6 +454,21 @@ impl<Message> Program<Message> for IconCanvas {
                     b.line_to(pt(s, 17.0, 19.2));
                     b.move_to(pt(s, 14.0, 16.2));
                     b.line_to(pt(s, 20.0, 16.2));
+                });
+                frame.stroke(&p, line);
+            }
+            Icon::PlaylistAdd => {
+                let p = Path::new(|b| {
+                    b.move_to(pt(s, 4.0, 6.5));
+                    b.line_to(pt(s, 16.5, 6.5));
+                    b.move_to(pt(s, 4.0, 11.5));
+                    b.line_to(pt(s, 13.0, 11.5));
+                    b.move_to(pt(s, 4.0, 16.5));
+                    b.line_to(pt(s, 11.5, 16.5));
+                    b.move_to(pt(s, 17.5, 12.5));
+                    b.line_to(pt(s, 17.5, 19.5));
+                    b.move_to(pt(s, 14.0, 16.0));
+                    b.line_to(pt(s, 21.0, 16.0));
                 });
                 frame.stroke(&p, line);
             }

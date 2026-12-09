@@ -215,7 +215,8 @@ pub enum Message {
     },
     FinderInputChanged(String),
     FinderSearchRun(String),
-    FinderLoaded(String, Result<(FinderResponse, LibraryPage), ApiError>),
+    FinderLoaded(String, Result<FinderResponse, ApiError>),
+    FinderLibraryLoaded(String, Result<LibraryPage, ApiError>),
     OpenArtist {
         name: String,
         cover: Option<String>,
@@ -461,8 +462,11 @@ impl App {
                 error: None,
                 results: FinderResponse::default(),
                 library: Vec::new(),
+                items: Vec::new(),
                 open: false,
                 active: 0,
+                debounce_task: None,
+                search_task: None,
             },
             playlists: PlaylistUiState::default(),
             covers: CoverCache::default(),
@@ -830,10 +834,11 @@ impl App {
                 iced::Event::Window(window::Event::Rescaled(scale)) => {
                     Some(Message::ScaleFactorChanged(scale))
                 }
-                iced::Event::Keyboard(key_event) => Some(Message::KeyEvent(
-                    key_event,
-                    status == iced::event::Status::Captured,
-                )),
+                iced::Event::Keyboard(key_event) => {
+                    let captured = status == iced::event::Status::Captured;
+                    Self::should_forward_key(&key_event, captured)
+                        .then_some(Message::KeyEvent(key_event, captured))
+                }
                 _ => None,
             }),
         ];

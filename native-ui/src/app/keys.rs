@@ -5,8 +5,28 @@ use iced::widget::operation;
 use soundscape_core::native::Command;
 
 impl App {
+    pub(super) fn should_forward_key(event: &keyboard::Event, captured: bool) -> bool {
+        let keyboard::Event::KeyPressed { key, modifiers, .. } = event else {
+            return false;
+        };
+        if !captured {
+            return true;
+        }
+        let ctrl = modifiers.control() || modifiers.logo();
+        (ctrl && matches!(key.as_ref(), keyboard::Key::Character("p")))
+            || matches!(
+                key.as_ref(),
+                keyboard::Key::Named(
+                    key::Named::Escape
+                        | key::Named::ArrowDown
+                        | key::Named::ArrowUp
+                        | key::Named::Enter,
+                )
+            )
+    }
+
     fn move_finder_selection(&mut self, step: isize) -> Task<Message> {
-        let count = self.current_finder_items().len();
+        let count = self.finder.items.len();
         if count == 0 {
             return Task::none();
         }
@@ -128,5 +148,78 @@ impl App {
             }
         }
         Task::none()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::App;
+    use iced::keyboard::{self, Location, Modifiers, key};
+
+    fn press(k: keyboard::Key, modifiers: Modifiers) -> keyboard::Event {
+        keyboard::Event::KeyPressed {
+            key: k.clone(),
+            modified_key: k,
+            physical_key: key::Physical::Unidentified(key::NativeCode::Unidentified),
+            location: Location::Standard,
+            modifiers,
+            text: None,
+            repeat: false,
+        }
+    }
+
+    #[test]
+    fn filters_key_releases_and_captured_typing_from_subscription() {
+        assert!(!App::should_forward_key(
+            &keyboard::Event::ModifiersChanged(Modifiers::CTRL),
+            false,
+        ));
+        assert!(!App::should_forward_key(
+            &keyboard::Event::KeyReleased {
+                key: keyboard::Key::Character("a".into()),
+                modified_key: keyboard::Key::Character("a".into()),
+                physical_key: key::Physical::Unidentified(key::NativeCode::Unidentified),
+                location: Location::Standard,
+                modifiers: Modifiers::empty(),
+            },
+            true,
+        ));
+
+        // Plain typing while an input captures focus must not wake App::update/view.
+        assert!(!App::should_forward_key(
+            &press(keyboard::Key::Character("a".into()), Modifiers::empty()),
+            true,
+        ));
+        assert!(!App::should_forward_key(
+            &press(keyboard::Key::Character("/".into()), Modifiers::empty()),
+            true,
+        ));
+
+        // Captured finder controls and Ctrl+P pass through.
+        assert!(App::should_forward_key(
+            &press(keyboard::Key::Character("p".into()), Modifiers::CTRL),
+            true,
+        ));
+        for named in [
+            key::Named::Escape,
+            key::Named::ArrowDown,
+            key::Named::ArrowUp,
+            key::Named::Enter,
+        ] {
+            assert!(App::should_forward_key(
+                &press(keyboard::Key::Named(named), Modifiers::empty()),
+                true,
+            ));
+        }
+
+        // Uncaptured shortcuts still reach on_key.
+        assert!(App::should_forward_key(
+            &press(keyboard::Key::Character("/".into()), Modifiers::empty()),
+            false,
+        ));
+        assert!(App::should_forward_key(
+            &press(keyboard::Key::Named(key::Named::Space), Modifiers::empty()),
+            false,
+        ));
     }
 }

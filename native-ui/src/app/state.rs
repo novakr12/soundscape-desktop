@@ -1,6 +1,7 @@
 use crate::api::{
     FinderResponse, LibraryPage, LyricsState, PlaylistSummary, RadioSeed, RemoteDevice,
 };
+use crate::app::finder::FinderEntry;
 use crate::app::{AlbumDetail, ArtistDetail, Screen, SongDetail};
 use iced::window;
 use soundscape_core::friends::Friend;
@@ -55,8 +56,11 @@ pub(super) struct FinderState {
     pub error: Option<String>,
     pub results: FinderResponse,
     pub library: Vec<Track>,
+    pub items: Vec<FinderEntry>,
     pub open: bool,
     pub active: usize,
+    pub debounce_task: Option<iced::task::Handle>,
+    pub search_task: Option<iced::task::Handle>,
 }
 
 pub(super) struct LyricsViewState {

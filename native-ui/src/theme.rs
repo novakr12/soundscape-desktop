@@ -415,20 +415,17 @@ pub fn finder_row_button(active: bool) -> impl Fn(&Theme, button::Status) -> but
         let m = muted_color(theme);
         let hover = matches!(status, button::Status::Hovered | button::Status::Pressed);
         let bg = if active {
-            Color {
+            Some(Background::Color(Color {
                 a: 0.16,
                 ..p.primary
-            }
+            }))
         } else if hover {
-            Color { a: 0.09, ..m }
+            Some(Background::Color(Color { a: 0.09, ..m }))
         } else {
-            Color {
-                a: 0.002,
-                ..p.background
-            }
+            None
         };
         button::Style {
-            background: Some(Background::Color(bg)),
+            background: bg,
             text_color: p.text,
             border: border::rounded(8),
             ..button::Style::default()

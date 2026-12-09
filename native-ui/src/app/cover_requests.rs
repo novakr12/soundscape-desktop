@@ -24,32 +24,13 @@ impl App {
     }
 
     pub(super) fn fetch_missing_finder_covers(&mut self) -> Task<Message> {
-        let mut keys = Vec::new();
-        for a in &self.finder.results.artists {
-            if let Some(c) = &a.cover {
-                keys.push(c.clone());
-            }
-        }
-        for s in &self.finder.results.songs {
-            if let Some(c) = &s.cover {
-                keys.push(c.clone());
-            }
-        }
-        for s in &self.finder.results.library {
-            if let Some(c) = &s.cover {
-                keys.push(c.clone());
-            }
-        }
-        for a in &self.finder.results.albums {
-            if let Some(c) = &a.cover {
-                keys.push(c.clone());
-            }
-        }
-        for t in &self.finder.library {
-            if let Some(c) = &t.cover {
-                keys.push(c.clone());
-            }
-        }
+        let keys: Vec<String> = self
+            .finder
+            .items
+            .iter()
+            .filter_map(|item| item.cover.clone())
+            .take(16)
+            .collect();
         self.request_cover_batch(keys)
     }
 

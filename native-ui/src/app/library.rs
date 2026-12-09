@@ -65,6 +65,9 @@ impl App {
             Ok(page) => {
                 self.signed_out = false;
                 self.nav.sidebar_playlists = playlist_entries(&page);
+                if self.finder.open {
+                    self.rebuild_finder_items();
+                }
             }
             Err(err) => {
                 if err.is_signed_out() {

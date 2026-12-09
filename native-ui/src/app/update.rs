@@ -89,6 +89,7 @@ impl App {
             Message::OpenFinder => {
                 self.finder.open = true;
                 self.finder.active = 0;
+                self.rebuild_finder_items();
                 operation::focus(Self::finder_input_id())
             }
             Message::CloseFinder => {
@@ -107,6 +108,9 @@ impl App {
             Message::FinderInputChanged(value) => self.on_finder_input_changed(value),
             Message::FinderSearchRun(query) => self.on_finder_search_run(query),
             Message::FinderLoaded(query, result) => self.on_finder_loaded(query, result),
+            Message::FinderLibraryLoaded(query, result) => {
+                self.on_finder_library_loaded(query, result)
+            }
             Message::OpenArtist { name, cover } => {
                 let target = Screen::Artist { name: name.clone() };
                 push_history(

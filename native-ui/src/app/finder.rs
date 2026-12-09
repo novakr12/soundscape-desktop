@@ -12,6 +12,9 @@ use soundscape_core::native::Track;
 use std::collections::HashSet;
 use std::sync::Arc;
 
+const FINDER_DEBOUNCE_MS: u64 = 100;
+const MAX_FINDER_LIBRARY_ITEMS: usize = 12;
+
 #[derive(Debug, Clone)]
 pub enum FinderEntryKind {
     Page {
@@ -40,28 +43,44 @@ pub struct FinderEntry {
 }
 
 impl App {
+    pub(super) fn rebuild_finder_items(&mut self) {
+        self.finder.items = build_finder_items(
+            &self.finder.query,
+            &self.finder.results,
+            &self.finder.library,
+            &self.nav.sidebar_playlists,
+        );
+    }
+
     pub(super) fn on_finder_input_changed(&mut self, value: String) -> Task<Message> {
         self.finder.query = value.clone();
         self.finder.open = true;
         self.finder.active = 0;
+        self.finder.debounce_task = None;
+        self.finder.search_task = None;
         let trimmed = value.trim().to_string();
         if trimmed.chars().count() < 2 {
             self.finder.loading = false;
             self.finder.error = None;
             self.finder.results = FinderResponse::default();
             self.finder.library.clear();
+            self.rebuild_finder_items();
             return Task::none();
         }
         self.finder.loading = true;
         self.finder.error = None;
+        self.rebuild_finder_items();
         let delayed = trimmed.clone();
-        Task::perform(
+        let (task, handle) = Task::perform(
             async move {
-                tokio::time::sleep(std::time::Duration::from_millis(140)).await;
+                tokio::time::sleep(std::time::Duration::from_millis(FINDER_DEBOUNCE_MS)).await;
                 delayed
             },
             Message::FinderSearchRun,
         )
+        .abortable();
+        self.finder.debounce_task = Some(handle.abort_on_drop());
+        task
     }
 
     pub(super) fn on_finder_search_run(&mut self, query: String) -> Task<Message> {
@@ -72,48 +91,42 @@ impl App {
             return Task::none();
         };
         self.finder.loading = true;
-        let sent = query.clone();
-        Task::perform(
-            async move {
-                let (finder_res, library_res) = tokio::join!(
-                    api::fetch_finder(&server_url, &tok, &sent),
-                    api::search_library(&server_url, &tok, &sent),
-                );
-                let finder = finder_res?;
-                let lib = library_res.unwrap_or(LibraryPage {
-                    connected: false,
-                    title: sent,
-                    items: Vec::new(),
-                });
-                Ok((finder, lib))
-            },
-            move |res| Message::FinderLoaded(query.clone(), res),
-        )
+        let core_server = server_url.clone();
+        let core_tok = tok.clone();
+        let core_query = query.clone();
+        let core_msg_query = query.clone();
+        let core_task = Task::perform(
+            async move { api::fetch_finder(&core_server, &core_tok, &core_query).await },
+            move |res| Message::FinderLoaded(core_msg_query.clone(), res),
+        );
+
+        let lib_query = query.clone();
+        let lib_task = Task::perform(
+            async move { api::search_library(&server_url, &tok, &lib_query).await },
+            move |res| Message::FinderLibraryLoaded(query.clone(), res),
+        );
+
+        let (task, handle) = Task::batch([core_task, lib_task]).abortable();
+        self.finder.search_task = Some(handle.abort_on_drop());
+        task
     }
 
     pub(super) fn on_finder_loaded(
         &mut self,
         query: String,
-        result: Result<(FinderResponse, LibraryPage), ApiError>,
+        result: Result<FinderResponse, ApiError>,
     ) -> Task<Message> {
         if self.finder.query.trim() != query {
             return Task::none();
         }
         self.finder.loading = false;
         match result {
-            Ok((finder, lib)) => {
+            Ok(finder) => {
                 self.signed_out = false;
                 self.finder.error = None;
                 self.finder.active = 0;
                 self.finder.results = finder;
-                self.finder.library = lib
-                    .items
-                    .into_iter()
-                    .filter_map(|item| match item {
-                        LibraryItem::Song { track } => Some(track.into_native()),
-                        LibraryItem::Folder { .. } => None,
-                    })
-                    .collect();
+                self.rebuild_finder_items();
                 return self.fetch_missing_finder_covers();
             }
             Err(err) => {
@@ -126,6 +139,35 @@ impl App {
         Task::none()
     }
 
+    pub(super) fn on_finder_library_loaded(
+        &mut self,
+        query: String,
+        result: Result<LibraryPage, ApiError>,
+    ) -> Task<Message> {
+        if self.finder.query.trim() != query {
+            return Task::none();
+        }
+        if let Ok(lib) = result {
+            self.finder.library = lib
+                .items
+                .into_iter()
+                .filter_map(|item| match item {
+                    LibraryItem::Song { track } => Some(track.into_native()),
+                    LibraryItem::Folder { .. } => None,
+                })
+                .take(MAX_FINDER_LIBRARY_ITEMS)
+                .collect();
+            self.rebuild_finder_items();
+            if self.finder.items.is_empty() {
+                self.finder.active = 0;
+            } else {
+                self.finder.active = self.finder.active.min(self.finder.items.len() - 1);
+            }
+            return self.fetch_missing_finder_covers();
+        }
+        Task::none()
+    }
+
     pub(super) fn reset_finder(&mut self) {
         self.finder.open = false;
         self.finder.query.clear();
@@ -133,16 +175,10 @@ impl App {
         self.finder.error = None;
         self.finder.results = FinderResponse::default();
         self.finder.library.clear();
+        self.finder.items.clear();
         self.finder.active = 0;
-    }
-
-    pub(super) fn current_finder_items(&self) -> Vec<FinderEntry> {
-        build_finder_items(
-            &self.finder.query,
-            &self.finder.results,
-            &self.finder.library,
-            &self.nav.sidebar_playlists,
-        )
+        self.finder.debounce_task = None;
+        self.finder.search_task = None;
     }
 
     pub(super) fn activate_finder_entry(
@@ -150,8 +186,7 @@ impl App {
         index: usize,
         action: FinderAction,
     ) -> Task<Message> {
-        let items = self.current_finder_items();
-        let Some(entry) = items.get(index).cloned() else {
+        let Some(entry) = self.finder.items.get(index).cloned() else {
             return Task::none();
         };
         match entry.kind {
@@ -222,7 +257,7 @@ impl App {
             .width(Fill)
             .style(theme::hairline);
 
-        let items = self.current_finder_items();
+        let items = &self.finder.items;
         let active_idx = if items.is_empty() {
             0
         } else {

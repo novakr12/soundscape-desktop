@@ -39,6 +39,7 @@
         <ul>
           <li>Center-crop and clip non-square album covers so portrait or landscape artwork never overflows card text</li>
           <li>Reduce Theater mode lyrics lag by removing translucent fills on non-hovered rows, caching waveform geometry, lowering backdrop glow resolution, pacing the visualizer and lyric scroll at 60 Hz, and pausing auto-scroll when scrolling manually</li>
+          <li>Make the Ctrl+P fuzzy finder much snappier by filtering redundant keyboard events, caching entries, aborting stale searches, decoupling fast results from library search, and capping finder cover requests</li>
         </ul>
       </description>
     </release>

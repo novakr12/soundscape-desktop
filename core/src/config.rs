@@ -65,9 +65,9 @@ pub struct Config {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_streak_reminder: Option<String>,
     #[serde(default = "yes", skip_serializing_if = "is_true")]
-    pub yearscape_notification: bool,
+    pub viewpoint_notification: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub last_yearscape: Option<i32>,
+    pub last_viewpoint: Option<i32>,
     #[serde(default = "yes", skip_serializing_if = "is_true")]
     pub update_notice: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -161,8 +161,8 @@ impl Default for Config {
             paused_until: None,
             streak_reminder: false,
             last_streak_reminder: None,
-            yearscape_notification: true,
-            last_yearscape: None,
+            viewpoint_notification: true,
+            last_viewpoint: None,
             update_notice: true,
             told_update: None,
             discord: false,

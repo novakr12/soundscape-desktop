@@ -38,7 +38,7 @@ pub mod tidy;
 pub mod today;
 pub mod tray;
 pub mod updates;
-pub mod yearscape;
+pub mod viewpoint;
 
 use config::Config;
 use host::{async_runtime, AppHandle, Host, Manager};
@@ -79,7 +79,7 @@ pub fn launch(host: Box<dyn Host>, dir: PathBuf) -> AppHandle {
     async_runtime::spawn(music::run(app.clone()));
     async_runtime::spawn(love::run(app.clone()));
     async_runtime::spawn(today::run(app.clone()));
-    async_runtime::spawn(yearscape::run(app.clone()));
+    async_runtime::spawn(viewpoint::run(app.clone()));
     async_runtime::spawn(updates::run(app.clone()));
     async_runtime::spawn(settings_page::run(app.clone()));
     async_runtime::spawn(discord::run(app.clone()));

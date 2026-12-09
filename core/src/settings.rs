@@ -35,7 +35,7 @@ pub struct SettingsView {
     pub notifications: bool,
     pub weekly_recap: bool,
     pub streak_reminder: bool,
-    pub yearscape_notification: bool,
+    pub viewpoint_notification: bool,
     pub update_notice: bool,
     pub discord: bool,
     pub native_player: bool,
@@ -121,7 +121,7 @@ pub fn view(app: &AppHandle) -> SettingsView {
         notifications: config.notifications,
         weekly_recap: config.weekly_recap,
         streak_reminder: config.streak_reminder,
-        yearscape_notification: config.yearscape_notification,
+        viewpoint_notification: config.viewpoint_notification,
         update_notice: config.update_notice,
         discord: config.discord,
         native_player: config.native_player,
@@ -184,8 +184,8 @@ pub async fn set_option(app: AppHandle, name: String, value: bool) -> Result<Set
         "notifications" => {
             state.update(|config| config.notifications = value);
         }
-        "yearscape_notification" => {
-            state.update(|config| config.yearscape_notification = value);
+        "viewpoint_notification" => {
+            state.update(|config| config.viewpoint_notification = value);
         }
         "update_notice" => {
             state.update(|config| config.update_notice = value);

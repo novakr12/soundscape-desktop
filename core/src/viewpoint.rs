@@ -48,7 +48,7 @@ pub fn page(answer: &Ready, year: i32) -> String {
         .url
         .clone()
         .filter(|url| url.starts_with('/') && !url.starts_with("//"))
-        .unwrap_or_else(|| format!("/yearscape?year={year}"))
+        .unwrap_or_else(|| format!("/viewpoint?year={year}"))
 }
 
 pub fn notification(answer: &Ready) -> (String, String) {
@@ -67,7 +67,7 @@ pub fn notification(answer: &Ready) -> (String, String) {
         count => parts.push(format!("{} new artists", thousands(count))),
     }
     (
-        format!("Your {year} Yearscape is ready"),
+        format!("Your {year} Viewpoint is ready"),
         format!(
             "{}. Open Soundscape to see the whole year.",
             parts.join(" · ")
@@ -76,7 +76,7 @@ pub fn notification(answer: &Ready) -> (String, String) {
 }
 
 async fn fetch(server: &Url, token: &str) -> Result<Ready, Failure> {
-    crate::server::get_json(server, token, "/api/yearscape", &[]).await
+    crate::server::get_json(server, token, "/api/viewpoint", &[]).await
 }
 
 pub async fn run(app: AppHandle) {
@@ -92,7 +92,7 @@ pub async fn check(app: &AppHandle) {
     ) else {
         return;
     };
-    if !config.yearscape_notification || state.signed_out() {
+    if !config.viewpoint_notification || state.signed_out() {
         return;
     }
     let Ok(answer) = fetch(&server, &token).await else {
@@ -100,8 +100,8 @@ pub async fn check(app: &AppHandle) {
     };
     let Some(year) = due(
         &answer,
-        config.yearscape_notification,
-        config.last_yearscape,
+        config.viewpoint_notification,
+        config.last_viewpoint,
     ) else {
         return;
     };
@@ -115,7 +115,7 @@ pub async fn check(app: &AppHandle) {
     .await
     .is_ok()
     {
-        state.update(|config| config.last_yearscape = Some(year));
+        state.update(|config| config.last_viewpoint = Some(year));
     }
 }
 
@@ -124,7 +124,7 @@ mod tests {
     use super::*;
 
     fn answer() -> Ready {
-        serde_json::from_str(r#"{"ready":true,"year":2026,"plays":3412,"listeningMs":770400000,"topArtist":"Radiohead","topSong":{"title":"Reckoner","artist":"Radiohead"},"newArtists":31,"url":"/yearscape?year=2026"}"#).unwrap()
+        serde_json::from_str(r#"{"ready":true,"year":2026,"plays":3412,"listeningMs":770400000,"topArtist":"Radiohead","topSong":{"title":"Reckoner","artist":"Radiohead"},"newArtists":31,"url":"/viewpoint?year=2026"}"#).unwrap()
     }
 
     #[test]
@@ -132,7 +132,7 @@ mod tests {
         assert_eq!(
             notification(&answer()),
             (
-                "Your 2026 Yearscape is ready".into(),
+                "Your 2026 Viewpoint is ready".into(),
                 "3,412 plays · 214 h · most played: Radiohead · 31 new artists. Open Soundscape to see the whole year.".into()
             )
         );
@@ -161,10 +161,10 @@ mod tests {
 
     #[test]
     fn opens_the_year_it_tells_you_about() {
-        assert_eq!(page(&answer(), 2026), "/yearscape?year=2026");
+        assert_eq!(page(&answer(), 2026), "/viewpoint?year=2026");
         let far: Ready =
             serde_json::from_str(r#"{"ready":true,"year":2025,"url":"https://evil.example.org/"}"#)
                 .unwrap();
-        assert_eq!(page(&far, 2025), "/yearscape?year=2025");
+        assert_eq!(page(&far, 2025), "/viewpoint?year=2025");
     }
 }

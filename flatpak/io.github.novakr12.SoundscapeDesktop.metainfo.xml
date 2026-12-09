@@ -26,7 +26,7 @@
       <li>Tidies up the names of untagged music files, like "03 - Artist - Song.flac"</li>
       <li>Shows today's plays, listening time and your streak in the tray</li>
       <li>Can remind you in the evening before your listening streak ends</li>
-      <li>Tells you in December when your Yearscape for the year is ready</li>
+      <li>Tells you in December when your Viewpoint for the year is ready</li>
       <li>Has a small mini player that stays on top and controls any music player</li>
       <li>Keeps plays while your server is offline and sends them with their original times later</li>
       <li>Leaves browsers out unless you turn them on, and then counts only songs, with titles like "(Official Video)" cleaned up</li>
@@ -102,6 +102,7 @@
       <description>
         <ul>
           <li>Fall back to Discord's local WebSocket RPC (127.0.0.1:6463-6472) when Unix/named-pipe IPC sockets are unavailable, fixing Rich Presence inside Flatpak when starting before Discord/Vesktop or staying open across restarts</li>
+          <li>Renamed Yearscape to Viewpoint for the December year-in-review notification</li>
         </ul>
       </description>
     </release>

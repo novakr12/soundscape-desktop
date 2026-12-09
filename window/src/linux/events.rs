@@ -137,6 +137,7 @@ impl App {
                 let down = state == ElementState::Pressed;
                 if down {
                     shell.fling.borrow_mut().stop();
+                    shell.glide.borrow_mut().stop();
                 }
                 match pressed {
                     WinitButton::Back if down && webview.can_go_back() => {
@@ -167,6 +168,7 @@ impl App {
                     && matches!(delta, MouseScrollDelta::PixelDelta(..))
                     && !shell.held.get().control_key()
                 {
+                    shell.glide.borrow_mut().stop();
                     let now = std::time::Instant::now();
                     let at = shell.pointer.get();
                     let mut fling = shell.fling.borrow_mut();
@@ -195,10 +197,13 @@ impl App {
                     && !shell.held.get().control_key()
                 {
                     let at = shell.pointer.get();
-                    shell
-                        .glide
-                        .borrow_mut()
-                        .add(-x, -y, (at.x, at.y), std::time::Instant::now());
+                    shell.glide.borrow_mut().add(
+                        -x,
+                        -y,
+                        window.scale_factor(),
+                        (at.x, at.y),
+                        std::time::Instant::now(),
+                    );
                     window.request_redraw();
                     return;
                 }

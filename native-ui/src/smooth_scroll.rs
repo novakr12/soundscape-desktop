@@ -16,6 +16,7 @@ const RAMP_START_PX: f32 = 120.0;
 const RAMP_END_PX: f32 = 480.0;
 const FRAME_INTERVAL: Duration = Duration::from_micros(8_000);
 const HOVER_PAUSE: Duration = Duration::from_millis(150);
+const WHEEL_NOTIFY_INTERVAL: Duration = Duration::from_secs(1);
 
 pub fn duration_ms(distance: f32) -> f32 {
     let share = ((distance.abs() - RAMP_START_PX) / (RAMP_END_PX - RAMP_START_PX)).clamp(0.0, 1.0);
@@ -107,6 +108,7 @@ pub struct GlideState {
     aim: Option<Point>,
     shift_held: bool,
     hover_back_at: Option<Instant>,
+    last_wheel_notify: Option<Instant>,
 }
 
 impl GlideState {
@@ -142,6 +144,17 @@ impl GlideState {
         self.active() || self.hover_back_at.is_some_and(|back| now < back)
     }
 
+    pub fn should_notify_wheel(&mut self, now: Instant) -> bool {
+        if self
+            .last_wheel_notify
+            .is_some_and(|prev| now.saturating_duration_since(prev) < WHEEL_NOTIFY_INTERVAL)
+        {
+            return false;
+        }
+        self.last_wheel_notify = Some(now);
+        true
+    }
+
     pub fn tick(&mut self, now: Instant) -> Option<(f32, f32)> {
         if !self.active() {
             return None;
@@ -157,12 +170,25 @@ pub fn smooth_scroll<'a, Message: 'a>(
     Element::new(SmoothScroll {
         content: content.into(),
         horizontal: false,
+        on_wheel: None,
+    })
+}
+
+pub fn smooth_scroll_with_wheel<'a, Message: 'a>(
+    content: impl Into<Element<'a, Message>>,
+    on_wheel: fn() -> Message,
+) -> Element<'a, Message> {
+    Element::new(SmoothScroll {
+        content: content.into(),
+        horizontal: false,
+        on_wheel: Some(on_wheel),
     })
 }
 
 pub struct SmoothScroll<'a, Message, Theme = iced::Theme, Renderer = iced::Renderer> {
     content: Element<'a, Message, Theme, Renderer>,
     horizontal: bool,
+    on_wheel: Option<fn() -> Message>,
 }
 
 impl<'a, Message, Theme, Renderer> Widget<Message, Theme, Renderer>
@@ -270,7 +296,13 @@ where
                 shell.request_redraw();
             }
             Event::Mouse(mouse::Event::WheelScrolled { delta }) if cursor.is_over(bounds) => {
-                let back = state.pause_hover(Instant::now());
+                let now = Instant::now();
+                if let Some(notify) = self.on_wheel
+                    && state.should_notify_wheel(now)
+                {
+                    shell.publish(notify());
+                }
+                let back = state.pause_hover(now);
                 shell.request_redraw_at(back);
                 match *delta {
                     mouse::ScrollDelta::Lines { x, y } => {
@@ -282,7 +314,7 @@ where
                         };
                         let dy = raw_y * PIXELS_PER_LINE;
                         if dx != 0.0 || dy != 0.0 {
-                            state.add(dx, dy, Instant::now());
+                            state.add(dx, dy, now);
                             state.aim = cursor.position();
                             shell.capture_event();
                             shell.request_redraw();
@@ -497,5 +529,15 @@ mod tests {
         glide.stop();
         assert!(!glide.active());
         assert_eq!(glide.tick(start + Duration::from_millis(60)), None);
+    }
+
+    #[test]
+    fn throttles_wheel_notifications_to_once_per_second() {
+        let mut glide = GlideState::default();
+        let start = Instant::now();
+        assert!(glide.should_notify_wheel(start));
+        assert!(!glide.should_notify_wheel(start + Duration::from_millis(250)));
+        assert!(!glide.should_notify_wheel(start + Duration::from_millis(999)));
+        assert!(glide.should_notify_wheel(start + Duration::from_secs(1)));
     }
 }

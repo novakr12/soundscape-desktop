@@ -67,6 +67,7 @@ pub(super) struct LyricsViewState {
     pub scroll_current: f32,
     pub scroll_target: f32,
     pub last_frame: Option<std::time::Instant>,
+    pub user_scroll_until: Option<std::time::Instant>,
     pub panel_open: bool,
     pub theater_shown: bool,
 }
@@ -110,7 +111,7 @@ pub(super) struct SocialState {
 
 pub(super) struct TrackExtras {
     pub waveform_track_id: Option<String>,
-    pub waveform_peaks: Option<Vec<u8>>,
+    pub waveform_peaks: Option<std::sync::Arc<[u8]>>,
     pub loved_track_id: Option<String>,
     pub loved: bool,
 }

@@ -190,6 +190,7 @@ pub struct SongDetail {
 pub enum Message {
     Tick,
     LyricScrollFrame(std::time::Instant),
+    LyricsUserScrolled,
     KeyEvent(keyboard::Event, bool),
     WindowResized(f32, f32),
     ScaleFactorChanged(f32),
@@ -485,6 +486,7 @@ impl App {
                 scroll_current: 0.0,
                 scroll_target: 0.0,
                 last_frame: None,
+                user_scroll_until: None,
                 panel_open: false,
                 theater_shown: true,
             },
@@ -836,9 +838,10 @@ impl App {
             }),
         ];
         let lyric_scrolling = self.lyrics_on_screen()
-            && (self.lyrics.scroll_current - self.lyrics.scroll_target).abs() > 0.0005;
+            && (self.lyrics.scroll_current - self.lyrics.scroll_target).abs()
+                > lyrics::LYRIC_SCROLL_EPSILON;
         if !self.window.hidden_to_tray && lyric_scrolling {
-            subs.push(time::every(Duration::from_micros(8_000)).map(Message::LyricScrollFrame));
+            subs.push(time::every(Duration::from_millis(16)).map(Message::LyricScrollFrame));
         }
         if let (Some(server), Some(token)) = (&self.server, &self.token)
             && !self.signed_out

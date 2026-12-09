@@ -34,6 +34,14 @@
   <content_rating type="oars-1.1" />
 
   <releases>
+    <release version="0.1.6" date="2026-12-09">
+      <description>
+        <ul>
+          <li>Center-crop and clip non-square album covers so portrait or landscape artwork never overflows card text</li>
+          <li>Reduce Theater mode lyrics lag by removing translucent fills on non-hovered rows, caching waveform geometry, lowering backdrop glow resolution, pacing the visualizer and lyric scroll at 60 Hz, and pausing auto-scroll when scrolling manually</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.1.5" date="2026-12-08">
       <description>
         <ul>

@@ -470,11 +470,16 @@ impl App {
         if let Some(key) = cover
             && let Some(handle) = self.covers.peek(key).cloned()
         {
-            return image(handle)
-                .width(size)
-                .height(size)
-                .content_fit(ContentFit::Cover)
-                .into();
+            return container(
+                image(handle)
+                    .width(size)
+                    .height(size)
+                    .content_fit(ContentFit::Cover),
+            )
+            .width(size)
+            .height(size)
+            .clip(true)
+            .into();
         }
         container(text("♪").size((size * 0.4).round()))
             .width(size)

@@ -17,6 +17,10 @@ impl App {
     pub fn update(&mut self, message: Message) -> Task<Message> {
         match message {
             Message::LyricScrollFrame(now) => self.on_lyric_frame(now),
+            Message::LyricsUserScrolled => {
+                self.on_lyrics_user_scrolled();
+                Task::none()
+            }
             Message::Tick => self.on_tick(),
             Message::KeyEvent(event, captured) => self.on_key(event, captured),
             Message::ScaleFactorChanged(scale) => {
@@ -288,6 +292,7 @@ impl App {
                 Task::batch(tasks)
             }
             Message::SeekTo(seconds) => {
+                self.lyrics.user_scroll_until = None;
                 self.send_command(Command::SeekTo(seconds.max(0.0)));
                 self.sync_player_state();
                 self.schedule_device_report()
@@ -327,7 +332,7 @@ impl App {
                         .as_ref()
                         .is_some_and(|s| s.track.track_id == track_id)
                 {
-                    self.extras.waveform_peaks = peaks;
+                    self.extras.waveform_peaks = peaks.map(Arc::from);
                 }
                 Task::none()
             }
@@ -371,11 +376,13 @@ impl App {
             Message::ToggleTheaterLyrics => {
                 self.lyrics.theater_shown = !self.lyrics.theater_shown;
                 self.lyrics.last_idx = None;
+                self.lyrics.user_scroll_until = None;
                 Task::none()
             }
             Message::ToggleLyricsPanel => {
                 self.lyrics.panel_open = !self.lyrics.panel_open;
                 self.lyrics.last_idx = None;
+                self.lyrics.user_scroll_until = None;
                 Task::none()
             }
             Message::RefreshDevices => self.on_refresh_devices(),

@@ -1,7 +1,7 @@
 use crate::api::{self, LyricsState};
 use crate::app::{App, Message};
 use crate::icons::{self, Icon};
-use crate::smooth_scroll::smooth_scroll;
+use crate::smooth_scroll::smooth_scroll_with_wheel;
 use crate::theme;
 use iced::widget::{
     Column, button, column, container, opaque, operation, row, scrollable, space, stack, text,
@@ -11,25 +11,28 @@ use iced::{Alignment, Color, Element, Fill, Task};
 const LYRICS_PANEL_WIDTH: f32 = 340.0;
 const LYRICS_DOCK_MIN_WIDTH: f32 = 1120.0;
 const LYRICS_FLOAT_MAX_HEIGHT: f32 = 512.0;
+pub(super) const LYRIC_SCROLL_EPSILON: f32 = 0.002;
+const MANUAL_SCROLL_PAUSE: std::time::Duration = std::time::Duration::from_secs(4);
 
 impl App {
     pub(super) fn on_lyric_frame(&mut self, now: std::time::Instant) -> Task<Message> {
-        let dt = self.lyrics.last_frame.map_or(1.0 / 125.0, |prev| {
+        let dt = self.lyrics.last_frame.map_or(1.0 / 60.0, |prev| {
             now.saturating_duration_since(prev).as_secs_f32()
         });
         self.lyrics.last_frame = Some(now);
         if self.lyrics_on_screen()
-            && (self.lyrics.scroll_current - self.lyrics.scroll_target).abs() > 0.0005
+            && (self.lyrics.scroll_current - self.lyrics.scroll_target).abs() > LYRIC_SCROLL_EPSILON
         {
             let alpha = 1.0 - (-dt.clamp(0.001, 0.05) * 12.0).exp();
             let next = self.lyrics.scroll_current
                 + (self.lyrics.scroll_target - self.lyrics.scroll_current) * alpha;
-            self.lyrics.scroll_current = if (self.lyrics.scroll_target - next).abs() <= 0.0005 {
-                self.lyrics.last_frame = None;
-                self.lyrics.scroll_target
-            } else {
-                next
-            };
+            self.lyrics.scroll_current =
+                if (self.lyrics.scroll_target - next).abs() <= LYRIC_SCROLL_EPSILON {
+                    self.lyrics.last_frame = None;
+                    self.lyrics.scroll_target
+                } else {
+                    next
+                };
             return operation::snap_to(
                 Self::lyrics_scroll_id(),
                 operation::RelativeOffset {
@@ -40,6 +43,12 @@ impl App {
         }
         self.lyrics.last_frame = None;
         Task::none()
+    }
+
+    pub(super) fn on_lyrics_user_scrolled(&mut self) {
+        self.lyrics.scroll_current = self.lyrics.scroll_target;
+        self.lyrics.last_frame = None;
+        self.lyrics.user_scroll_until = Some(std::time::Instant::now() + MANUAL_SCROLL_PAUSE);
     }
 
     pub(super) fn view_main_with_lyrics(&self) -> Element<'_, Message> {
@@ -160,13 +169,14 @@ impl App {
                 .push(space().height(line_size * 0.5))
                 .push(text(label).size(12).color(muted));
         }
-        smooth_scroll(
+        smooth_scroll_with_wheel(
             scrollable(body)
                 .id(Self::lyrics_scroll_id())
                 .direction(scrollable::Direction::Vertical(
                     scrollable::Scrollbar::default().spacing(10),
                 ))
                 .height(Fill),
+            || Message::LyricsUserScrolled,
         )
     }
 }

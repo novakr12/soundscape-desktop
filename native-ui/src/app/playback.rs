@@ -111,6 +111,7 @@ impl App {
         self.lyrics.scroll_current = 0.0;
         self.lyrics.scroll_target = 0.0;
         self.lyrics.last_frame = None;
+        self.lyrics.user_scroll_until = None;
         self.covers.pin(None);
         native_link::clear_saved_queue(&self.dir);
         self.schedule_device_report()
@@ -183,6 +184,10 @@ impl App {
         }
 
         if self.lyrics_on_screen()
+            && !self
+                .lyrics
+                .user_scroll_until
+                .is_some_and(|until| std::time::Instant::now() < until)
             && let Some(snapshot) = &self.snapshot
             && let LyricsState::Found(lyrics) = &self.lyrics.state
             && lyrics.synced
@@ -593,6 +598,7 @@ impl App {
         self.lyrics.scroll_current = 0.0;
         self.lyrics.scroll_target = 0.0;
         self.lyrics.last_frame = None;
+        self.lyrics.user_scroll_until = None;
         tasks.push(operation::snap_to(
             Self::lyrics_scroll_id(),
             operation::RelativeOffset {

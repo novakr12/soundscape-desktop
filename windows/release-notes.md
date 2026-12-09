@@ -1,7 +1,7 @@
-Windows preview release (`0.0.11`). Linux builds are on `0.17.6`; Windows runs as a pre-release line while Windows packaging and runtime polish mature.
+Windows preview release (`0.0.12`). Linux builds are on `0.17.7`; Windows runs as a pre-release line while Windows packaging and runtime polish mature.
 
-- Fall back to Discord's local WebSocket RPC (`127.0.0.1:6463-6472`) when named-pipe IPC sockets are unavailable or restart
 - Renamed Yearscape to Viewpoint for the December year-in-review notification
+- Fall back to Discord's local WebSocket RPC (`127.0.0.1:6463-6472`) when named-pipe IPC sockets are unavailable or restart
 - Disconnect from Discord IPC when idle so Soundscape Desktop and Soundscape Native do not conflict in Discord Rich Presence, with faster 10s reconnect retries and `SOUNDSCAPE_DEBUG=1` diagnostics
 - Dispatched `soundscape-native-ready` when the native bridge initializes so settings and player UI detect it reliably
 - Added a "Check for updates" button and live update status in Settings → This app

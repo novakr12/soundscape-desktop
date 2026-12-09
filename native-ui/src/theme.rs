@@ -329,19 +329,11 @@ pub fn icon_button(theme: &Theme, status: button::Status) -> button::Style {
 pub fn lyric_row_button(theme: &Theme, status: button::Status) -> button::Style {
     let p = theme.palette();
     let hover = matches!(status, button::Status::Hovered | button::Status::Pressed);
-    let bg = if hover {
-        Color {
+    button::Style {
+        background: hover.then_some(Background::Color(Color {
             a: 0.10,
             ..muted_color(theme)
-        }
-    } else {
-        Color {
-            a: 0.002,
-            ..p.background
-        }
-    };
-    button::Style {
-        background: Some(Background::Color(bg)),
+        })),
         text_color: p.text,
         border: border::rounded(6),
         ..button::Style::default()

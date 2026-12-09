@@ -148,13 +148,19 @@ pub async fn fetch_cover_rgba(
     }
     let bytes = response.bytes().await.ok()?;
     let decoded = image::load_from_memory(&bytes).ok()?;
-    let scaled = if decoded.width() > COVER_MAX_PX || decoded.height() > COVER_MAX_PX {
-        decoded.resize(COVER_MAX_PX, COVER_MAX_PX, FilterType::Triangle)
-    } else {
+    Some(prepare_cover_rgba(decoded))
+}
+
+pub(super) fn prepare_cover_rgba(decoded: image::DynamicImage) -> (u32, u32, Vec<u8>) {
+    let (w, h) = (decoded.width(), decoded.height());
+    let side = w.min(h).clamp(1, COVER_MAX_PX);
+    let squared = if w == side && h == side {
         decoded
+    } else {
+        decoded.resize_to_fill(side, side, FilterType::Triangle)
     };
-    let rgba = scaled.to_rgba8();
-    Some((rgba.width(), rgba.height(), rgba.into_raw()))
+    let rgba = squared.to_rgba8();
+    (rgba.width(), rgba.height(), rgba.into_raw())
 }
 
 pub async fn fetch_lyrics(server: &Url, token: &str, track: &Track) -> LyricsState {

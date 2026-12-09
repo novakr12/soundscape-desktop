@@ -166,6 +166,7 @@ impl App {
         self.lyrics.last_idx = None;
         self.lyrics.scroll_current = 0.0;
         self.lyrics.scroll_target = 0.0;
+        self.lyrics.user_scroll_until = None;
         self.devices.list.clear();
         self.devices.error = None;
         self.devices.last_report_key = None;

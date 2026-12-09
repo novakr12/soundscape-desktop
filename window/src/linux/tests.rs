@@ -4,11 +4,11 @@ use super::*;
 fn scrolls_a_notch_at_a_time() {
     assert_eq!(
         wheel(MouseScrollDelta::LineDelta(0.0, -1.0), 1.0),
-        (0.0, -76.0)
+        (0.0, -96.0)
     );
     assert_eq!(
         wheel(MouseScrollDelta::LineDelta(0.0, 1.0), 2.0),
-        (0.0, 152.0)
+        (0.0, 192.0)
     );
     assert_eq!(
         wheel(

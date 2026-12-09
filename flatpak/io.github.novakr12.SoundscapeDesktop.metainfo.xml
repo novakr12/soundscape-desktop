@@ -98,11 +98,18 @@
   </supports>
 
   <releases>
+    <release version="0.17.7" date="2026-12-09">
+      <description>
+        <ul>
+          <li>Upgrade smooth mouse-wheel scrolling to Chromium's cubic Hermite ease-in-out curve with 96px notches, HiDPI-aware duration scaling, and immediate stop on click or touchpad scroll</li>
+          <li>Rename Yearscape to Viewpoint for the December year-in-review notification</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.17.6" date="2026-12-08">
       <description>
         <ul>
           <li>Fall back to Discord's local WebSocket RPC (127.0.0.1:6463-6472) when Unix/named-pipe IPC sockets are unavailable, fixing Rich Presence inside Flatpak when starting before Discord/Vesktop or staying open across restarts</li>
-          <li>Renamed Yearscape to Viewpoint for the December year-in-review notification</li>
         </ul>
       </description>
     </release>

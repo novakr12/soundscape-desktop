@@ -355,3 +355,26 @@ fn serializes_radio_requests_and_parses_responses() {
         Some("Connect Navidrome to start a radio")
     );
 }
+
+#[test]
+fn crops_non_square_covers_to_square_without_upscaling() {
+    let make = |w: u32, h: u32| image::DynamicImage::new_rgba8(w, h);
+
+    // Narrow portrait keeps the shorter side (120x120) instead of upscaling to 192.
+    let (w, h, rgba) = super::client::prepare_cover_rgba(make(120, 240));
+    assert_eq!((w, h), (120, 120));
+    assert_eq!(rgba.len(), 120 * 120 * 4);
+
+    // Oversized portrait crops and scales down to COVER_MAX_PX x COVER_MAX_PX (192x192).
+    let (w, h, rgba) = super::client::prepare_cover_rgba(make(400, 600));
+    assert_eq!((w, h), (192, 192));
+    assert_eq!(rgba.len(), 192 * 192 * 4);
+
+    // Landscape crops to square on the shorter side.
+    let (w, h, _) = super::client::prepare_cover_rgba(make(400, 150));
+    assert_eq!((w, h), (150, 150));
+
+    // Square cover within COVER_MAX_PX stays unchanged.
+    let (w, h, _) = super::client::prepare_cover_rgba(make(128, 128));
+    assert_eq!((w, h), (128, 128));
+}

@@ -45,6 +45,7 @@ if ($NativeOnly) {
 
 $requiredPlugins = @(
     "gstcoreelements.dll",
+    "gstapp.dll",
     "gstplayback.dll",
     "gsttypefindfunctions.dll",
     "gstaudioconvert.dll",

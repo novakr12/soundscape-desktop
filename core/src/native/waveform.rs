@@ -383,6 +383,21 @@ mod waveform_tests {
 
     #[test]
     fn decode_audio_peaks_decodes_synthetic_wav() {
+        if gst::init().is_err()
+            || [
+                "appsrc",
+                "decodebin",
+                "wavparse",
+                "audioconvert",
+                "audioresample",
+                "capsfilter",
+                "fakesink",
+            ]
+            .iter()
+            .any(|name| gst::ElementFactory::find(name).is_none())
+        {
+            return;
+        }
         let wav = synthetic_wav(8_000, 8_000);
         let peaks = decode_audio_peaks(wav, Arc::new(AtomicBool::new(false)))
             .expect("synthetic WAV should decode into peaks");

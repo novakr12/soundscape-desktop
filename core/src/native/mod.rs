@@ -11,9 +11,10 @@ mod spectrum;
 #[cfg(test)]
 mod tests;
 mod transitions;
+mod waveform;
 
 use self::{engine::*, pipeline::*};
-pub use self::{equalizer::*, model::*, player::*, queue::*, rules::*, spectrum::*};
+pub use self::{equalizer::*, model::*, player::*, queue::*, rules::*, spectrum::*, waveform::*};
 
 use crate::media::{Preview, UpNext};
 use crate::relay::Relay;

@@ -156,8 +156,7 @@ impl App {
         self.status_error = None;
         self.setup.error = None;
         self.signed_out = false;
-        self.extras.waveform_track_id = None;
-        self.extras.waveform_peaks = None;
+        self.extras.reset_waveform(true);
         self.extras.loved_track_id = None;
         self.extras.loved = false;
         self.lyrics.generation = self.lyrics.generation.wrapping_add(1);

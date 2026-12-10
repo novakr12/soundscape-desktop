@@ -329,16 +329,37 @@ impl App {
                 self.push_settings();
                 self.schedule_device_report()
             }
-            Message::WaveformLoaded(track_id, peaks) => {
-                if self.extras.waveform_track_id.as_deref() == Some(track_id.as_str())
+            Message::WaveformLoaded(generation, track_id, cache_key, peaks) => {
+                let arc_peaks: Option<Arc<[u8]>> = peaks.map(Arc::from);
+                if self.server.is_some() && self.token.is_some() {
+                    self.extras.cache_waveform(cache_key, arc_peaks.clone());
+                }
+                if generation == self.extras.waveform_generation
+                    && self.extras.waveform_track_id.as_deref() == Some(track_id.as_str())
                     && self
                         .snapshot
                         .as_ref()
                         .is_some_and(|s| s.track.track_id == track_id)
                 {
-                    self.extras.waveform_peaks = peaks.map(Arc::from);
+                    self.extras.waveform_peaks = arc_peaks;
+                    self.extras.waveform_loading = false;
+                    self.extras.waveform_task = None;
                 }
                 Task::none()
+            }
+            Message::ToggleWaveform(on) => {
+                self.config.waveform = on;
+                keyring::save(&self.config, &self.dir, self.in_keyring);
+                if on {
+                    self.start_waveform_for_current_track()
+                } else {
+                    self.extras.waveform_generation =
+                        self.extras.waveform_generation.wrapping_add(1);
+                    self.extras.waveform_task = None;
+                    self.extras.waveform_loading = false;
+                    self.extras.waveform_peaks = None;
+                    Task::none()
+                }
             }
             Message::LyricsLoaded(generation, track_id, lyrics_state) => {
                 if super::playback::should_apply_lyrics(

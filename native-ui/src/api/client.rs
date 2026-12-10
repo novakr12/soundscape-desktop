@@ -6,13 +6,29 @@ use super::types::{
     resolve_cover_url,
 };
 use image::imageops::FilterType;
-use soundscape_core::native::{SleepSnapshot, Snapshot, Track};
+use soundscape_core::native::{
+    MAX_WAVEFORM_AUDIO_BYTES, MAX_WAVEFORM_PREVIEW_BYTES, SleepSnapshot, Snapshot, Track,
+    decode_audio_peaks, valid_peaks,
+};
 use soundscape_core::server;
 use soundscape_core::submit::Failure;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 use url::Url;
 
 const COVER_MAX_PX: u32 = 192;
 const IMAGE_TIMEOUT_SECS: u64 = 15;
+const WAVEFORM_DECODE_DELAY_MS: u64 = 180;
+const WAVEFORM_AUDIO_TIMEOUT_SECS: u64 = 60;
+
+struct CancelOnDrop(Arc<AtomicBool>);
+
+impl Drop for CancelOnDrop {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+}
 
 pub async fn validate_connection(server: &Url, token: &str) -> Result<String, String> {
     let mut target = server
@@ -91,7 +107,83 @@ pub async fn fetch_waveform(
     let body: WaveformResponse = server::get_json(server, token, "/api/waveform", &query)
         .await
         .ok()?;
-    body.peaks.filter(|peaks| !peaks.is_empty())
+    if let Some(peaks) = body.peaks.filter(|peaks| valid_peaks(peaks)) {
+        return Some(peaks);
+    }
+
+    let max_bytes = match body.kind.as_deref() {
+        Some("full") => MAX_WAVEFORM_AUDIO_BYTES,
+        Some("preview") => MAX_WAVEFORM_PREVIEW_BYTES,
+        _ => return None,
+    };
+
+    tokio::time::sleep(Duration::from_millis(WAVEFORM_DECODE_DELAY_MS)).await;
+
+    let mut audio_url = server::address(server, "/api/waveform/audio").ok()?;
+    audio_url.query_pairs_mut().extend_pairs(&query);
+    let mut response = server::client()
+        .get(audio_url)
+        .timeout(Duration::from_secs(WAVEFORM_AUDIO_TIMEOUT_SECS))
+        .header("authorization", format!("Token {token}"))
+        .send()
+        .await
+        .ok()?;
+    if !response.status().is_success() {
+        return None;
+    }
+    if response
+        .content_length()
+        .is_some_and(|len| len > max_bytes as u64)
+    {
+        return None;
+    }
+
+    let initial_cap = response
+        .content_length()
+        .and_then(|len| usize::try_from(len).ok())
+        .map_or(0, |len| len.min(max_bytes));
+    let mut audio_bytes = Vec::with_capacity(initial_cap);
+    while let Some(chunk) = response.chunk().await.ok()? {
+        if audio_bytes.len() + chunk.len() > max_bytes {
+            return None;
+        }
+        audio_bytes.extend_from_slice(&chunk);
+    }
+
+    let cancel = Arc::new(AtomicBool::new(false));
+    let _guard = CancelOnDrop(Arc::clone(&cancel));
+    let decode_cancel = Arc::clone(&cancel);
+    let peaks = tokio::task::spawn_blocking(move || decode_audio_peaks(audio_bytes, decode_cancel))
+        .await
+        .ok()
+        .flatten()?;
+
+    if let Ok(post_url) = server::address(server, "/api/waveform") {
+        let mut payload = serde_json::Map::new();
+        payload.insert(
+            "trackId".into(),
+            serde_json::Value::String(track_id.to_string()),
+        );
+        if let Some(id) = song_id {
+            payload.insert("songId".into(), serde_json::Value::String(id.to_string()));
+        }
+        payload.insert(
+            "peaks".into(),
+            serde_json::Value::Array(peaks.iter().map(|&p| serde_json::Value::from(p)).collect()),
+        );
+        let post_token = token.to_string();
+        tokio::spawn(async move {
+            let _ = server::answer(
+                server::client()
+                    .post(post_url)
+                    .json(&serde_json::Value::Object(payload)),
+                &post_token,
+            )
+            .await;
+        });
+    }
+
+    Some(peaks)
 }
 
 pub async fn fetch_loved(server: &Url, token: &str, artist: &str, title: &str) -> Option<bool> {

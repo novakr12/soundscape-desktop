@@ -286,7 +286,8 @@ pub enum Message {
     CycleRepeat,
     VolumeChanged(f64),
     ToggleMute,
-    WaveformLoaded(String, Option<Vec<u8>>),
+    WaveformLoaded(u64, String, String, Option<Vec<u8>>),
+    ToggleWaveform(bool),
     LyricsLoaded(u64, String, LyricsState),
     LovedLoaded(String, Option<bool>),
     ToggleLove,
@@ -476,12 +477,7 @@ impl App {
             queue_tracks: Vec::new(),
             queue_position: 0,
             radio: RadioState::default(),
-            extras: TrackExtras {
-                waveform_track_id: None,
-                waveform_peaks: None,
-                loved_track_id: None,
-                loved: false,
-            },
+            extras: TrackExtras::default(),
             lyrics: LyricsViewState {
                 generation: 0,
                 track_id: None,

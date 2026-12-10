@@ -4,7 +4,10 @@ use iced::widget::canvas::{self, Action, Frame, Geometry, Path, Program};
 use iced::widget::image::Handle;
 use iced::window;
 use iced::{Color, Point, Rectangle, Renderer, Size, Theme};
-use soundscape_core::native::{SpectrumFeed, Style as VisualizerStyle};
+use soundscape_core::native::{
+    SpectrumFeed, Style as VisualizerStyle, WAVEFORM_BARS, WAVEFORM_MAX_PEAK,
+    WAVEFORM_MIN_BAR_FRAC, resample_peaks,
+};
 use std::cell::Cell;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -280,6 +283,8 @@ pub struct WaveformCanvas {
     pub progress: f32,
     pub duration: Option<f64>,
     pub accent: Color,
+    pub enabled: bool,
+    pub loading: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -290,6 +295,8 @@ struct WaveformKey {
     accent: [u8; 4],
     text: [u8; 4],
     hover_px: Option<i32>,
+    enabled: bool,
+    loading: bool,
 }
 
 impl WaveformKey {
@@ -299,6 +306,8 @@ impl WaveformKey {
         accent: Color,
         text: Color,
         hover_px: Option<i32>,
+        enabled: bool,
+        loading: bool,
     ) -> Self {
         Self {
             peaks_ptr: peaks.map_or(0, |s| s.as_ptr() as usize),
@@ -307,8 +316,31 @@ impl WaveformKey {
             accent: color_bytes(accent),
             text: color_bytes(text),
             hover_px,
+            enabled,
+            loading,
         }
     }
+}
+
+fn mix_color(a: Color, b: Color, weight_a: f32) -> Color {
+    let w = weight_a.clamp(0.0, 1.0);
+    let inv = 1.0 - w;
+    Color {
+        r: a.r * w + b.r * inv,
+        g: a.g * w + b.g * inv,
+        b: a.b * w + b.b * inv,
+        a: a.a * w + b.a * inv,
+    }
+}
+
+fn fill_pill(frame: &mut Frame, x: f32, y: f32, w: f32, h: f32, color: Color) {
+    let path = if h <= w + 0.25 {
+        Path::circle(Point::new(x + w * 0.5, y + h * 0.5), (w.min(h)) * 0.5)
+    } else {
+        let radius = (w * 0.5).min(h * 0.5);
+        Path::rounded_rectangle(Point::new(x, y), Size::new(w, h), radius.into())
+    };
+    frame.fill(&path, color);
 }
 
 fn color_bytes(c: Color) -> [u8; 4] {
@@ -400,6 +432,8 @@ impl Program<Message> for WaveformCanvas {
             self.accent,
             text_color,
             hover_pos.map(|p| p.x.round() as i32),
+            self.enabled,
+            self.loading,
         );
         if state.drawn.replace(Some(key)) != Some(key) {
             state.cache.clear();
@@ -418,41 +452,87 @@ impl Program<Message> for WaveformCanvas {
             };
             let progress = self.progress.clamp(0.0, 1.0);
             let inner_h = (h - 4.0).max(1.0);
+            let hover_frac = hover_pos
+                .filter(|_| self.duration.is_some_and(|d| d > 0.0))
+                .map(|p| (p.x / w).clamp(0.0, 1.0));
 
-            if let Some(peaks) = &self.peaks
+            if self.enabled
+                && let Some(peaks) = &self.peaks
                 && !peaks.is_empty()
             {
-                let bars = ((w / 4.0) as usize).clamp(16, 120);
+                let bars = ((w / 5.0).floor() as usize).clamp(32, WAVEFORM_BARS);
+                let resampled = resample_peaks(peaks, bars);
                 let step = w / bars as f32;
-                let bar_w = (step * 0.65).clamp(1.5, 3.5);
-                let max_peak = f32::from(*peaks.iter().max().unwrap_or(&100)).max(1.0);
-                for i in 0..bars {
-                    let idx = (i * peaks.len()) / bars;
-                    let norm = (f32::from(peaks[idx]) / max_peak).clamp(0.12, 1.0);
+                let bar_w = (step - 2.0).max(1.5);
+                let max_peak = f32::from(WAVEFORM_MAX_PEAK);
+                for (i, &peak) in resampled.iter().enumerate() {
+                    let norm = WAVEFORM_MIN_BAR_FRAC
+                        + (f32::from(peak) / max_peak) * (1.0 - WAVEFORM_MIN_BAR_FRAC);
                     let bar_h = (norm * inner_h).clamp(2.0, inner_h);
-                    let x = i as f32 * step;
+                    let x = i as f32 * step + (step - bar_w) * 0.5;
                     let y = (h - bar_h) * 0.5;
                     let frac = (i as f32 + 0.5) / bars as f32;
-                    let color = if frac <= progress { self.accent } else { muted };
-                    frame.fill_rectangle(Point::new(x, y), Size::new(bar_w, bar_h), color);
+                    let color = match hover_frac {
+                        Some(hf) if hf > progress && frac > progress && frac <= hf => {
+                            mix_color(self.accent, muted, 0.55)
+                        }
+                        Some(hf) if hf < progress && frac >= hf && frac <= progress => {
+                            mix_color(self.accent, text_color, 0.72)
+                        }
+                        _ if frac <= progress => self.accent,
+                        _ => muted,
+                    };
+                    fill_pill(frame, x, y, bar_w, bar_h, color);
+                }
+            } else if self.enabled && self.loading {
+                let bars = ((w / 5.0).floor() as usize).clamp(32, WAVEFORM_BARS);
+                let step = w / bars as f32;
+                let bar_w = (step - 2.0).max(1.5);
+                let bar_h = (0.22 * inner_h).clamp(2.0, inner_h);
+                let y = (h - bar_h) * 0.5;
+                let played = Color {
+                    a: 0.45,
+                    ..self.accent
+                };
+                let rest = Color {
+                    a: 0.20,
+                    ..text_color
+                };
+                for i in 0..bars {
+                    let x = i as f32 * step + (step - bar_w) * 0.5;
+                    let frac = (i as f32 + 0.5) / bars as f32;
+                    let color = if frac <= progress { played } else { rest };
+                    fill_pill(frame, x, y, bar_w, bar_h, color);
                 }
             } else {
                 let track_h = 4.0f32.min(inner_h);
                 let y = (h - track_h) * 0.5;
-                frame.fill_rectangle(Point::new(0.0, y), Size::new(w, track_h), muted);
-                frame.fill_rectangle(
+                let track = Path::rounded_rectangle(
                     Point::new(0.0, y),
-                    Size::new(w * progress, track_h),
-                    self.accent,
+                    Size::new(w, track_h),
+                    (track_h * 0.5).into(),
                 );
+                frame.fill(&track, muted);
+                let fill_w = w * progress;
+                if fill_w > 0.5 {
+                    let fill = Path::rounded_rectangle(
+                        Point::new(0.0, y),
+                        Size::new(fill_w, track_h),
+                        (track_h * 0.5).min(fill_w * 0.5).into(),
+                    );
+                    frame.fill(&fill, self.accent);
+                }
             }
 
-            if let Some(pos) = hover_pos {
+            if let Some(pos) = hover_pos
+                && self.duration.is_some_and(|d| d > 0.0)
+            {
                 let hover = Color {
-                    a: 0.55,
+                    a: 0.65,
                     ..text_color
                 };
-                frame.fill_rectangle(Point::new(pos.x, 2.0), Size::new(1.5, inner_h), hover);
+                let cx = pos.x.clamp(0.0, (w - 1.5).max(0.0));
+                frame.fill_rectangle(Point::new(cx, 2.0), Size::new(1.5, inner_h), hover);
             }
         })]
     }
@@ -563,23 +643,34 @@ mod tests {
         let accent = Color::from_rgb8(0x1d, 0xb9, 0x54);
         let text = Color::from_rgb8(0xee, 0xee, 0xee);
 
-        let base = WaveformKey::new(Some(&peaks), 0.25, accent, text, None);
+        let base = WaveformKey::new(Some(&peaks), 0.25, accent, text, None, true, false);
         assert_eq!(
             base,
-            WaveformKey::new(Some(&peaks), 0.25, accent, text, None)
+            WaveformKey::new(Some(&peaks), 0.25, accent, text, None, true, false)
         );
         assert_ne!(
             base,
-            WaveformKey::new(Some(&peaks), 0.26, accent, text, None)
+            WaveformKey::new(Some(&peaks), 0.26, accent, text, None, true, false)
         );
         assert_ne!(
             base,
-            WaveformKey::new(Some(&other), 0.25, accent, text, None)
+            WaveformKey::new(Some(&other), 0.25, accent, text, None, true, false)
         );
         assert_ne!(
             base,
-            WaveformKey::new(Some(&peaks), 0.25, accent, text, Some(42))
+            WaveformKey::new(Some(&peaks), 0.25, accent, text, Some(42), true, false)
         );
-        assert_ne!(base, WaveformKey::new(None, 0.25, accent, text, None));
+        assert_ne!(
+            base,
+            WaveformKey::new(Some(&peaks), 0.25, accent, text, None, false, false)
+        );
+        assert_ne!(
+            base,
+            WaveformKey::new(Some(&peaks), 0.25, accent, text, None, true, true)
+        );
+        assert_ne!(
+            base,
+            WaveformKey::new(None, 0.25, accent, text, None, true, false)
+        );
     }
 }

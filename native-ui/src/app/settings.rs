@@ -194,6 +194,9 @@ impl App {
                 toggler(self.config.autoplay)
                     .label("Autoplay similar songs when the queue ends")
                     .on_toggle(Message::ToggleAutoplay),
+                toggler(self.config.waveform)
+                    .label("Waveform seekbar")
+                    .on_toggle(Message::ToggleWaveform),
                 row![
                     column![
                         text("Crossfade").size(14),

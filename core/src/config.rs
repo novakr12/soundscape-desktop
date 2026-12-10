@@ -94,6 +94,8 @@ pub struct Config {
     pub keep_window: Option<i64>,
     #[serde(default, skip_serializing_if = "is_false")]
     pub autoplay: bool,
+    #[serde(default = "yes", skip_serializing_if = "is_true")]
+    pub waveform: bool,
     #[serde(default, skip_serializing_if = "is_false")]
     pub faster_scripts: bool,
     #[serde(default = "yes", skip_serializing_if = "is_true")]
@@ -176,6 +178,7 @@ impl Default for Config {
             memory_limit: None,
             keep_window: None,
             autoplay: false,
+            waveform: true,
             faster_scripts: false,
             visualizer: true,
             visualizer_style: None,

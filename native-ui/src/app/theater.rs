@@ -297,9 +297,11 @@ impl App {
                 progress,
                 duration,
                 accent,
+                enabled: self.config.waveform,
+                loading: self.extras.waveform_loading,
             })
             .width(Fill)
-            .height(26),
+            .height(36),
             text(duration.map(format_time).unwrap_or_else(|| "--:--".into()))
                 .size(12)
                 .color(muted),

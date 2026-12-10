@@ -7,6 +7,10 @@ use iced::window;
 use soundscape_core::friends::Friend;
 use soundscape_core::native::{Equalizer, Track, Visualizer};
 use soundscape_core::today::Today;
+use std::collections::{HashMap, VecDeque};
+use std::sync::Arc;
+
+const WAVEFORM_CACHE_MAX: usize = 100;
 
 pub(super) struct SetupState {
     pub server: String,
@@ -113,11 +117,49 @@ pub(super) struct SocialState {
     pub sync_ticks: u32,
 }
 
+#[derive(Default)]
 pub(super) struct TrackExtras {
     pub waveform_track_id: Option<String>,
-    pub waveform_peaks: Option<std::sync::Arc<[u8]>>,
+    pub waveform_generation: u64,
+    pub waveform_loading: bool,
+    pub waveform_peaks: Option<Arc<[u8]>>,
+    pub waveform_cache: HashMap<String, Option<Arc<[u8]>>>,
+    pub waveform_cache_order: VecDeque<String>,
+    pub waveform_task: Option<iced::task::Handle>,
     pub loved_track_id: Option<String>,
     pub loved: bool,
+}
+
+impl TrackExtras {
+    pub fn waveform_key(track_id: &str, song_id: Option<&str>) -> String {
+        format!("{track_id}|{}", song_id.unwrap_or(""))
+    }
+
+    pub fn cache_waveform(&mut self, key: String, peaks: Option<Arc<[u8]>>) {
+        if self.waveform_cache.contains_key(&key) {
+            if let Some(pos) = self.waveform_cache_order.iter().position(|k| k == &key) {
+                self.waveform_cache_order.remove(pos);
+            }
+        } else if self.waveform_cache.len() >= WAVEFORM_CACHE_MAX
+            && let Some(oldest) = self.waveform_cache_order.pop_front()
+        {
+            self.waveform_cache.remove(&oldest);
+        }
+        self.waveform_cache_order.push_back(key.clone());
+        self.waveform_cache.insert(key, peaks);
+    }
+
+    pub fn reset_waveform(&mut self, clear_cache: bool) {
+        self.waveform_generation = self.waveform_generation.wrapping_add(1);
+        self.waveform_task = None;
+        self.waveform_track_id = None;
+        self.waveform_loading = false;
+        self.waveform_peaks = None;
+        if clear_cache {
+            self.waveform_cache.clear();
+            self.waveform_cache_order.clear();
+        }
+    }
 }
 
 #[derive(Default)]

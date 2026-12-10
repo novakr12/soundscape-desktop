@@ -34,6 +34,15 @@
   <content_rating type="oars-1.1" />
 
   <releases>
+    <release version="0.1.7" date="2026-12-10">
+      <description>
+        <ul>
+          <li>Complete the waveform seekbar in Soundscape Native by decoding uncached tracks locally with GStreamer, caching peaks in memory, and uploading computed waveforms to the server</li>
+          <li>Add a Waveform seekbar toggle in Settings and cancel in-flight waveform decodes cleanly when skipping tracks</li>
+          <li>Upgrade waveform rendering in the player bar and Theater mode with resampled rounded bars, loading placeholders, and hover preview highlights</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.1.6" date="2026-12-09">
       <description>
         <ul>

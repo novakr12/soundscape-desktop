@@ -100,8 +100,7 @@ impl App {
         self.snapshot = None;
         self.queue_tracks.clear();
         self.queue_position = 0;
-        self.extras.waveform_track_id = None;
-        self.extras.waveform_peaks = None;
+        self.extras.reset_waveform(false);
         self.extras.loved_track_id = None;
         self.extras.loved = false;
         self.lyrics.generation = self.lyrics.generation.wrapping_add(1);
@@ -576,6 +575,51 @@ impl App {
         }
     }
 
+    pub(super) fn start_waveform_for_current_track(&mut self) -> Task<Message> {
+        let (Some(server_url), Some(tok), Some(snapshot)) = (
+            self.server.clone(),
+            self.token.clone(),
+            self.snapshot.as_ref(),
+        ) else {
+            return Task::none();
+        };
+        let track = &snapshot.track;
+        self.extras.waveform_generation = self.extras.waveform_generation.wrapping_add(1);
+        let wf_gen = self.extras.waveform_generation;
+        self.extras.waveform_task = None;
+        self.extras.waveform_track_id = Some(track.track_id.clone());
+
+        if !self.config.waveform {
+            self.extras.waveform_loading = false;
+            self.extras.waveform_peaks = None;
+            return Task::none();
+        }
+
+        let cache_key =
+            super::state::TrackExtras::waveform_key(&track.track_id, track.song_id.as_deref());
+        if let Some(cached) = self.extras.waveform_cache.get(&cache_key).cloned() {
+            self.extras.waveform_loading = false;
+            self.extras.waveform_peaks = cached;
+            return Task::none();
+        }
+
+        self.extras.waveform_loading = true;
+        self.extras.waveform_peaks = None;
+        let wf_id = track.track_id.clone();
+        let wf_song = track.song_id.clone();
+        let (task, handle) = Task::perform(
+            async move {
+                let peaks =
+                    api::fetch_waveform(&server_url, &tok, &wf_id, wf_song.as_deref()).await;
+                (wf_gen, wf_id, cache_key, peaks)
+            },
+            |(generation, id, key, peaks)| Message::WaveformLoaded(generation, id, key, peaks),
+        )
+        .abortable();
+        self.extras.waveform_task = Some(handle.abort_on_drop());
+        task
+    }
+
     pub(super) fn refresh_current_track_meta(&mut self) -> Vec<Task<Message>> {
         let mut tasks = Vec::new();
         let (Some(server_url), Some(tok), Some(snapshot)) = (
@@ -586,8 +630,6 @@ impl App {
             return tasks;
         };
         let track = snapshot.track;
-        self.extras.waveform_track_id = Some(track.track_id.clone());
-        self.extras.waveform_peaks = None;
         self.extras.loved_track_id = Some(track.track_id.clone());
         self.extras.loved = false;
         self.lyrics.generation = self.lyrics.generation.wrapping_add(1);
@@ -607,18 +649,7 @@ impl App {
             },
         ));
 
-        let wf_id = track.track_id.clone();
-        let wf_song = track.song_id.clone();
-        let wf_server = server_url.clone();
-        let wf_token = tok.clone();
-        tasks.push(Task::perform(
-            async move {
-                let peaks =
-                    api::fetch_waveform(&wf_server, &wf_token, &wf_id, wf_song.as_deref()).await;
-                (wf_id, peaks)
-            },
-            |(id, peaks)| Message::WaveformLoaded(id, peaks),
-        ));
+        tasks.push(self.start_waveform_for_current_track());
 
         let lyrics_id = track.track_id.clone();
         let lyrics_server = server_url.clone();

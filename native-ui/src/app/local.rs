@@ -410,7 +410,7 @@ impl App {
                                         .padding([4, 11])
                                         .on_press_maybe(
                                             (!album_pool.is_empty())
-                                                .then(|| Message::PlayTracks(album_pool, 0))
+                                                .then_some(Message::PlayTracks(album_pool, 0)),
                                         ),
                                 ]
                                 .spacing(6),
@@ -471,7 +471,7 @@ impl App {
                                 .padding([5, 10])
                                 .on_press_maybe(
                                     (!folder_pool.is_empty())
-                                        .then(|| Message::PlayShuffled(folder_pool))
+                                        .then_some(Message::PlayShuffled(folder_pool)),
                                 ),
                         ]
                         .spacing(8)

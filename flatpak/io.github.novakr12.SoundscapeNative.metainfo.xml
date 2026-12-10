@@ -34,6 +34,15 @@
   <content_rating type="oars-1.1" />
 
   <releases>
+    <release version="0.1.8" date="2026-12-10">
+      <description>
+        <ul>
+          <li>Match the web player's cleaner audio visualizer rendering and FFT spectrum smoothing</li>
+          <li>Add standalone Local Files support with directory selection in Settings, Songs/Albums/Folders views, local tag/cover/.lrc reading, local GStreamer playback and waveform decoding, and Ctrl+P search (kept separate from Navidrome)</li>
+          <li>Add Debian/Ubuntu (.deb), Fedora COPR RPM, and Arch AUR (soundscape-native) packaging and release automation</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.1.7" date="2026-12-10">
       <description>
         <ul>

@@ -2,6 +2,7 @@ use crate::api::{self, LibraryItem};
 use crate::app::{App, Message};
 use crate::covers;
 use iced::Task;
+use soundscape_core::native::is_local_cover_key;
 use std::collections::HashSet;
 
 const MAX_IN_FLIGHT_COVERS: usize = 12;
@@ -83,6 +84,16 @@ impl App {
         self.request_cover_batch(keys)
     }
 
+    pub(super) fn fetch_missing_local_covers(&mut self) -> Task<Message> {
+        let keys: Vec<String> = self
+            .local
+            .tracks
+            .iter()
+            .filter_map(|t| t.track.cover.clone())
+            .collect();
+        self.request_cover_batch(keys)
+    }
+
     pub(super) fn request_cover_batch(&mut self, keys: Vec<String>) -> Task<Message> {
         let mut queued: HashSet<String> = self.cover_queue.iter().cloned().collect();
         let mut added = 0usize;
@@ -115,6 +126,19 @@ impl App {
     pub(super) fn request_cover(&mut self, key: &str) -> Option<Task<Message>> {
         if self.covers.get(key).is_some() {
             return None;
+        }
+        if is_local_cover_key(key) {
+            if !self.covers.request(key) {
+                return None;
+            }
+            let owned = key.to_string();
+            return Some(Task::perform(
+                async move {
+                    let decoded = api::load_local_cover_rgba(&owned).await;
+                    (owned, decoded)
+                },
+                |(k, decoded)| Message::CoverLoaded(k, decoded),
+            ));
         }
         let (Some(server_url), Some(tok)) = (self.server.clone(), self.token.clone()) else {
             return None;

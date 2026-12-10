@@ -2,6 +2,7 @@ mod commands;
 mod engine;
 mod equalizer;
 mod events;
+mod local;
 mod model;
 mod pipeline;
 mod player;
@@ -14,7 +15,9 @@ mod transitions;
 mod waveform;
 
 use self::{engine::*, pipeline::*};
-pub use self::{equalizer::*, model::*, player::*, queue::*, rules::*, spectrum::*, waveform::*};
+pub use self::{
+    equalizer::*, local::*, model::*, player::*, queue::*, rules::*, spectrum::*, waveform::*,
+};
 
 use crate::media::{Preview, UpNext};
 use crate::relay::Relay;

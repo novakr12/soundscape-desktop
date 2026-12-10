@@ -287,6 +287,86 @@ impl App {
         }
         let scrobble_card = container(scrobble_col).padding(16).style(theme::card);
 
+        let mut local_col = column![
+            text("Local Files").size(16),
+            text("Scan folders on this computer for audio files. Kept separate from your Navidrome library.")
+                .size(12)
+                .color(muted),
+        ]
+        .spacing(10);
+        for dir in &self.config.local_dirs {
+            let count = self
+                .local
+                .dir_counts
+                .iter()
+                .find(|(d, _)| d == dir)
+                .map(|(_, c)| *c);
+            let label = match count {
+                Some(n) => format!("{dir} ({n} songs)"),
+                None => dir.clone(),
+            };
+            local_col = local_col.push(
+                row![
+                    text(label).size(13).width(Fill),
+                    button(text("Remove").size(12))
+                        .style(theme::subtle_button)
+                        .padding([4, 10])
+                        .on_press(Message::RemoveLocalDir(dir.clone())),
+                ]
+                .spacing(8)
+                .align_y(Alignment::Center),
+            );
+        }
+        let add_dir_ready = !self.local.dir_input.trim().is_empty();
+        local_col = local_col.push(
+            row![
+                button(
+                    text(if self.local.picker_busy {
+                        "Opening…"
+                    } else {
+                        "Add folder…"
+                    })
+                    .size(13)
+                )
+                .style(theme::subtle_button)
+                .padding([7, 12])
+                .on_press_maybe((!self.local.picker_busy).then_some(Message::PickLocalDir)),
+                text_input("/path/to/music", &self.local.dir_input)
+                    .on_input(Message::LocalDirInputChanged)
+                    .on_submit(Message::AddLocalDirSubmitted)
+                    .style(theme::search_input)
+                    .padding([7, 10])
+                    .width(Fill),
+                button(text("Add").size(13))
+                    .style(theme::subtle_button)
+                    .padding([7, 12])
+                    .on_press_maybe(add_dir_ready.then_some(Message::AddLocalDirSubmitted)),
+                button(
+                    text(if self.local.scanning {
+                        "Scanning…"
+                    } else {
+                        "Rescan"
+                    })
+                    .size(13)
+                )
+                .style(theme::subtle_button)
+                .padding([7, 12])
+                .on_press_maybe(
+                    (!self.local.scanning && !self.config.local_dirs.is_empty())
+                        .then_some(Message::RescanLocalFiles),
+                ),
+            ]
+            .spacing(8)
+            .align_y(Alignment::Center),
+        );
+        if let Some(err) = &self.local.picker_error {
+            local_col = local_col.push(text(err).size(12).color(theme.palette().danger));
+        }
+        for warning in &self.local.warnings {
+            local_col = local_col.push(text(warning).size(12).color(theme.palette().danger));
+        }
+        let local_files_card = container(local_col).padding(16).style(theme::card);
+
         let visualizer_card = container(
             column![
                 text("Visualizer").size(16),
@@ -481,6 +561,7 @@ impl App {
                 column![
                     text("Settings").size(22),
                     playback_card,
+                    local_files_card,
                     scrobble_card,
                     visualizer_card,
                     eq_card,

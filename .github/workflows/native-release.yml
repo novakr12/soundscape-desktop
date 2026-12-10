@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Soundscape Native release version (e.g. 0.1.7)"
+        description: "Soundscape Native release version (e.g. 0.1.8)"
         type: string
-        default: "0.1.7"
+        default: "0.1.8"
         required: true
       publish:
         description: "Create GitHub release"
@@ -96,6 +96,36 @@ jobs:
         with:
           name: flatpak-native-bundle
           path: soundscape-native.flatpak
+          if-no-files-found: error
+
+  deb:
+    name: Debian/Ubuntu .deb (Native)
+    needs: notes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential pkg-config libglib2.0-dev libgstreamer1.0-dev dpkg-dev
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build -p soundscape-native --release --locked
+        env:
+          SOUNDSCAPE_VERSION: ${{ needs.notes.outputs.version }}
+      - name: Build and verify .deb package
+        env:
+          VERSION: ${{ needs.notes.outputs.version }}
+        run: |
+          bash packaging/deb/build-deb.sh native "$VERSION" target/release dist/linux
+          deb="dist/linux/soundscape-native_${VERSION}_amd64.deb"
+          dpkg-deb --info "$deb"
+          dpkg-deb --contents "$deb"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: deb-native-artifact
+          path: dist/linux/*.deb
           if-no-files-found: error
 
   windows:
@@ -192,7 +222,7 @@ jobs:
 
   publish:
     name: Publish the Native release
-    needs: [notes, flatpak, windows]
+    needs: [notes, flatpak, deb, windows]
     if: github.event_name == 'push' || inputs.publish == true
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -210,8 +240,8 @@ jobs:
           version="$VERSION"
           mkdir release
           mv downloads/soundscape-native.flatpak "release/soundscape-native-${version}-x86_64.flatpak"
-          mv downloads/*.exe downloads/*.zip release/
-          (cd release && sha256sum -- *.flatpak *.exe *.zip > SHA256SUMS)
+          mv downloads/*.deb downloads/*.exe downloads/*.zip release/
+          (cd release && sha256sum -- *.flatpak *.deb *.exe *.zip > SHA256SUMS)
       - name: Create or update the GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -240,3 +270,47 @@ jobs:
               --title "Soundscape Native ${VERSION}" \
               --notes-file downloads/release-notes.md
           fi
+
+  aur:
+    name: Publish Native to AUR
+    needs: [notes, publish]
+    if: ${{ (github.event_name == 'push' || inputs.publish == true) && vars.AUR_PUBLISH == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - name: Update and push AUR PKGBUILD
+        env:
+          AUR_SSH_PRIVATE_KEY: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
+          VERSION: ${{ needs.notes.outputs.version }}
+        run: |
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+          printf '%s\n' "$AUR_SSH_PRIVATE_KEY" > ~/.ssh/id_aur
+          chmod 600 ~/.ssh/id_aur
+          ssh-keyscan -H aur.archlinux.org >> ~/.ssh/known_hosts
+          export GIT_SSH_COMMAND="ssh -i ~/.ssh/id_aur -o IdentitiesOnly=yes"
+          git config --global user.name "novakr12"
+          git config --global user.email "novakr12@users.noreply.github.com"
+          bash packaging/aur/update-aur.sh native "$VERSION" --push
+
+  copr:
+    name: Trigger Fedora COPR build (Native)
+    needs: [notes, publish]
+    if: ${{ (github.event_name == 'push' || inputs.publish == true) && vars.COPR_PROJECT != '' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Install copr-cli and trigger rebuild
+        env:
+          COPR_CONFIG: ${{ secrets.COPR_CONFIG }}
+          COPR_PROJECT: ${{ vars.COPR_PROJECT }}
+        run: |
+          sudo apt-get update && sudo apt-get install -y pipx
+          pipx install copr-cli
+          export PATH="$HOME/.local/bin:$PATH"
+          mkdir -p ~/.config
+          chmod 700 ~/.config
+          printf '%s\n' "$COPR_CONFIG" > ~/.config/copr
+          chmod 600 ~/.config/copr
+          copr-cli build-package "$COPR_PROJECT" --name soundscape-native --nowait

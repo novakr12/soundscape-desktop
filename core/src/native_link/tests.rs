@@ -10,6 +10,7 @@ fn track(id: &str) -> Track {
         cover: Some("/api/navidrome/cover/al-1".into()),
         gain: None,
         duration: Some(200.0),
+        local_path: None,
     }
 }
 

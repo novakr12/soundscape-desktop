@@ -98,6 +98,14 @@
   </supports>
 
   <releases>
+    <release version="0.17.9" date="2026-12-10">
+      <description>
+        <ul>
+          <li>Add Debian/Ubuntu (.deb), Linux binary tarball, Fedora COPR RPM, and Arch AUR (soundscape-desktop-bin) packaging and release automation</li>
+          <li>Update shared audio spectrum smoothing and local file playback support in soundscape-core</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.17.8" date="2026-12-10">
       <description>
         <ul>

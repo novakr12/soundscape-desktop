@@ -120,6 +120,8 @@ pub struct Config {
     pub equalizer: Option<SavedEqualizer>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub theme: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub local_dirs: Vec<String>,
 }
 
 pub const PAUSE_SECONDS: i64 = 60 * 60;
@@ -191,6 +193,7 @@ impl Default for Config {
             muted: false,
             equalizer: None,
             theme: None,
+            local_dirs: Vec::new(),
         }
     }
 }

@@ -1,0 +1,58 @@
+pkgname=soundscape-native
+pkgver=0.1.8
+pkgrel=1
+pkgdesc='Low-RAM native desktop player for Soundscape'
+arch=('x86_64' 'aarch64')
+url='https://github.com/novakr12/soundscape-desktop'
+license=('AGPL-3.0-or-later')
+depends=(
+  'glibc'
+  'gcc-libs'
+  'glib2'
+  'gstreamer'
+  'gst-plugins-base'
+  'gst-plugins-good'
+  'hicolor-icon-theme'
+)
+optdepends=(
+  'gst-plugins-bad: additional audio codecs and filters'
+  'gst-plugins-ugly: additional audio codecs'
+  'gst-libav: FFmpeg-based audio codecs (AAC, ALAC, WMA)'
+)
+makedepends=('cargo')
+options=('!lto')
+source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/native-v$pkgver.tar.gz")
+sha256sums=('SKIP')
+
+prepare() {
+  cd "soundscape-desktop-native-v$pkgver"
+  export RUSTUP_TOOLCHAIN=stable
+  cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
+}
+
+build() {
+  cd "soundscape-desktop-native-v$pkgver"
+  export RUSTUP_TOOLCHAIN=stable
+  export CARGO_TARGET_DIR=target
+  export SOUNDSCAPE_VERSION="$pkgver"
+  cargo build -p soundscape-native --release --frozen
+}
+
+package() {
+  cd "soundscape-desktop-native-v$pkgver"
+  install -Dm755 target/release/soundscape-native \
+    "$pkgdir/usr/bin/soundscape-native"
+  install -Dm644 flatpak/io.github.novakr12.SoundscapeNative.desktop \
+    "$pkgdir/usr/share/applications/io.github.novakr12.SoundscapeNative.desktop"
+  install -Dm644 flatpak/io.github.novakr12.SoundscapeNative.metainfo.xml \
+    "$pkgdir/usr/share/metainfo/io.github.novakr12.SoundscapeNative.metainfo.xml"
+  install -Dm644 icons/icon.svg \
+    "$pkgdir/usr/share/icons/hicolor/scalable/apps/io.github.novakr12.SoundscapeNative.svg"
+  install -Dm644 icons/128x128.png \
+    "$pkgdir/usr/share/icons/hicolor/128x128/apps/io.github.novakr12.SoundscapeNative.png"
+  install -Dm644 icons/128x128@2x.png \
+    "$pkgdir/usr/share/icons/hicolor/256x256/apps/io.github.novakr12.SoundscapeNative.png"
+  install -Dm644 icons/icon.png \
+    "$pkgdir/usr/share/icons/hicolor/512x512/apps/io.github.novakr12.SoundscapeNative.png"
+  install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}

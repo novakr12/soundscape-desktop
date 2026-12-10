@@ -144,7 +144,21 @@ impl App {
             Message::AlbumDetailLoaded(artist, title, boxed) => {
                 self.on_album_detail_loaded(artist, title, *boxed)
             }
-            Message::OpenSong(track) => self.on_open_song(track),
+            Message::OpenSong(track) => {
+                if track.is_local() {
+                    if let Some(album) = track.album.clone().filter(|a| !a.is_empty()) {
+                        self.local.selected_album = Some((track.artist.clone(), album));
+                        self.local.selected_folder = None;
+                    } else {
+                        self.local.selected_album = None;
+                        self.local.selected_folder = None;
+                        self.local.filter = track.title.clone();
+                    }
+                    self.navigate_to(Screen::LocalFiles, true)
+                } else {
+                    self.on_open_song(track)
+                }
+            }
             Message::SongDetailLoaded(track_id, boxed) => {
                 self.on_song_detail_loaded(track_id, *boxed)
             }
@@ -331,7 +345,9 @@ impl App {
             }
             Message::WaveformLoaded(generation, track_id, cache_key, peaks) => {
                 let arc_peaks: Option<Arc<[u8]>> = peaks.map(Arc::from);
-                if self.server.is_some() && self.token.is_some() {
+                if (self.server.is_some() && self.token.is_some())
+                    || cache_key.starts_with("local:")
+                {
                     self.extras.cache_waveform(cache_key, arc_peaks.clone());
                 }
                 if generation == self.extras.waveform_generation
@@ -685,6 +701,51 @@ impl App {
                     self.update_check =
                         UpdateCheckState::Error(format!("Couldn't open browser: {err}"));
                 }
+                Task::none()
+            }
+            Message::LocalDirInputChanged(value) => {
+                self.local.dir_input = value;
+                self.local.picker_error = None;
+                Task::none()
+            }
+            Message::AddLocalDirSubmitted => {
+                let raw = self.local.dir_input.clone();
+                self.add_local_dir_path(&raw)
+            }
+            Message::PickLocalDir => self.on_pick_local_dir(),
+            Message::LocalDirPicked(result) => self.on_local_dir_picked(result),
+            Message::RemoveLocalDir(dir) => self.on_remove_local_dir(dir),
+            Message::RescanLocalFiles => self.rescan_local_files(),
+            Message::LocalFilesScanned(result) => self.on_local_files_scanned(result),
+            Message::LocalTabChanged(tab) => {
+                self.local.tab = tab;
+                self.local.selected_album = None;
+                self.local.selected_folder = None;
+                Task::none()
+            }
+            Message::LocalFilterChanged(filter) => {
+                self.local.filter = filter;
+                self.local.selected_album = None;
+                self.local.selected_folder = None;
+                if self.nav.screen == Screen::LocalFiles {
+                    Task::none()
+                } else {
+                    self.navigate_to(Screen::LocalFiles, true)
+                }
+            }
+            Message::OpenLocalAlbum(artist, album) => {
+                self.local.selected_album = Some((artist, album));
+                self.local.selected_folder = None;
+                self.navigate_to(Screen::LocalFiles, true)
+            }
+            Message::OpenLocalFolder(folder) => {
+                self.local.selected_folder = Some(folder);
+                self.local.selected_album = None;
+                self.navigate_to(Screen::LocalFiles, true)
+            }
+            Message::LocalBackToList => {
+                self.local.selected_album = None;
+                self.local.selected_folder = None;
                 Task::none()
             }
             Message::Disconnect => self.on_disconnect(),

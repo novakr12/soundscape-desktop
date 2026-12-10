@@ -49,6 +49,7 @@ impl App {
             &self.finder.results,
             &self.finder.library,
             &self.nav.sidebar_playlists,
+            &self.local.tracks,
         );
     }
 
@@ -436,7 +437,7 @@ impl App {
     }
 }
 
-const FINDER_PAGES: [(&str, &str, &str, Icon); 9] = [
+const FINDER_PAGES: [(&str, &str, &str, Icon); 10] = [
     ("Recent", "library albums added", "albums:added", Icon::Home),
     (
         "Most played",
@@ -460,6 +461,12 @@ const FINDER_PAGES: [(&str, &str, &str, Icon); 9] = [
     ),
     ("Queue", "up next songs", "@queue", Icon::Queue),
     (
+        "Local Files",
+        "local folders files offline music",
+        "@local",
+        Icon::Queue,
+    ),
+    (
         "Devices",
         "connect transfer remote",
         "@devices",
@@ -477,6 +484,7 @@ pub(super) fn page_screen_for_key(key: &str) -> Screen {
     match key {
         "@theater" => Screen::Theater,
         "@queue" => Screen::Queue,
+        "@local" => Screen::LocalFiles,
         "@devices" => Screen::Devices,
         "@settings" => Screen::Settings,
         node => Screen::Library(node.to_string()),
@@ -528,6 +536,7 @@ pub fn build_finder_items(
     results: &FinderResponse,
     library: &[Track],
     playlists: &[(String, String)],
+    local_tracks: &[soundscape_core::native::LocalTrack],
 ) -> Vec<FinderEntry> {
     const PAGES_SHOWN: usize = 4;
     const KEYWORD_FROM: usize = 3;
@@ -701,6 +710,34 @@ pub fn build_finder_items(
         });
     }
 
+    let mut local_matches: Vec<(f32, &soundscape_core::native::LocalTrack)> = local_tracks
+        .iter()
+        .filter_map(|entry| {
+            let haystack = match &entry.track.album {
+                Some(album) if !album.is_empty() => {
+                    format!("{} {} {}", entry.track.title, entry.track.artist, album)
+                }
+                _ => format!("{} {}", entry.track.title, entry.track.artist),
+            };
+            fuzzy_score(wanted, &haystack).map(|score| (score, entry))
+        })
+        .collect();
+    local_matches.sort_by(|(a, _), (b, _)| b.total_cmp(a));
+    for (_, entry) in local_matches.into_iter().take(12) {
+        let track = entry.track.clone();
+        let detail = match &track.album {
+            Some(album) if !album.is_empty() => format!("{} · {}", track.artist, album),
+            _ => track.artist.clone(),
+        };
+        music_items.push(FinderEntry {
+            title: track.title.clone(),
+            detail,
+            kind_label: "Local",
+            cover: track.cover.clone(),
+            kind: FinderEntryKind::Song(track),
+        });
+    }
+
     if any_page_starts {
         page_items.extend(music_items);
         page_items
@@ -749,6 +786,7 @@ mod tests {
                 cover: None,
                 gain: None,
                 duration: None,
+                local_path: None,
             },
             Track {
                 track_id: "2".into(),
@@ -759,6 +797,7 @@ mod tests {
                 cover: None,
                 gain: None,
                 duration: None,
+                local_path: None,
             },
         ];
         let secondary = vec![
@@ -771,6 +810,7 @@ mod tests {
                 cover: None,
                 gain: None,
                 duration: None,
+                local_path: None,
             },
             Track {
                 track_id: "3".into(),
@@ -781,6 +821,7 @@ mod tests {
                 cover: None,
                 gain: None,
                 duration: None,
+                local_path: None,
             },
         ];
         let merged = merge_finder_tracks(&lib, &secondary);
@@ -793,7 +834,7 @@ mod tests {
     #[test]
     fn builds_web_style_finder_items_with_fuzzy_pages_and_full_library() {
         let playlists = vec![("playlist:1".into(), "Late Night Drive".into())];
-        let empty = build_finder_items("", &FinderResponse::default(), &[], &playlists);
+        let empty = build_finder_items("", &FinderResponse::default(), &[], &playlists, &[]);
         assert_eq!(empty.len(), FINDER_PAGES.len());
         assert_eq!(empty[0].kind_label, "Page");
 
@@ -823,13 +864,14 @@ mod tests {
             cover: None,
             gain: None,
             duration: None,
+            local_path: None,
         }];
 
-        let page_first = build_finder_items("set", &resp, &lib, &playlists);
+        let page_first = build_finder_items("set", &resp, &lib, &playlists, &[]);
         assert_eq!(page_first[0].title, "Settings");
         assert_eq!(page_first[0].kind_label, "Page");
 
-        let music_first = build_finder_items("mag", &resp, &lib, &playlists);
+        let music_first = build_finder_items("mag", &resp, &lib, &playlists, &[]);
         assert_eq!(music_first[0].kind_label, "Song");
         assert!(
             music_first

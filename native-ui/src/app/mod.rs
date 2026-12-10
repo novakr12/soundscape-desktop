@@ -7,6 +7,7 @@ mod finder;
 mod format;
 mod keys;
 mod library;
+mod local;
 mod lyrics;
 mod playback;
 mod player_bar;
@@ -23,8 +24,8 @@ use devices::{generate_device_id, is_valid_device_id};
 use format::push_history;
 use settings::{BounceChoice, CrossfadeChoice, StyleChoice, saved_crossfade, saved_visualizer};
 use state::{
-    DeviceSyncState, FinderState, LyricsViewState, NavState, PlaybackPrefs, PlaylistUiState,
-    RadioState, SetupState, SocialState, TrackExtras, WindowState,
+    DeviceSyncState, FinderState, LocalLibraryState, LocalTab, LyricsViewState, NavState,
+    PlaybackPrefs, PlaylistUiState, RadioState, SetupState, SocialState, TrackExtras, WindowState,
 };
 
 use crate::api::{
@@ -43,7 +44,9 @@ use soundscape_core::config::Config;
 use soundscape_core::friends::{self, Friend};
 use soundscape_core::host::async_runtime;
 use soundscape_core::keyring;
-use soundscape_core::native::{Equalizer, Handover, Player, SleepSnapshot, Snapshot, Track};
+use soundscape_core::native::{
+    Equalizer, Handover, LocalScanResult, Player, SleepSnapshot, Snapshot, Track,
+};
 use soundscape_core::native_link;
 use soundscape_core::server;
 use soundscape_core::today::{self, Today};
@@ -131,6 +134,7 @@ pub enum Screen {
     },
     Theater,
     Queue,
+    LocalFiles,
     Devices,
     Settings,
 }
@@ -351,6 +355,18 @@ pub enum Message {
     CheckForUpdates,
     UpdateChecked(soundscape_core::updates::NativeUpdateCheck),
     OpenUpdateDownload(String),
+    LocalDirInputChanged(String),
+    AddLocalDirSubmitted,
+    PickLocalDir,
+    LocalDirPicked(Result<Option<String>, String>),
+    RemoveLocalDir(String),
+    RescanLocalFiles,
+    LocalFilesScanned(LocalScanResult),
+    LocalTabChanged(LocalTab),
+    LocalFilterChanged(String),
+    OpenLocalAlbum(String, String),
+    OpenLocalFolder(String),
+    LocalBackToList,
     Disconnect,
 }
 
@@ -371,6 +387,7 @@ pub struct App {
     queue_tracks: Vec<Track>,
     queue_position: usize,
     radio: RadioState,
+    local: LocalLibraryState,
     extras: TrackExtras,
     lyrics: LyricsViewState,
     playback: PlaybackPrefs,
@@ -477,6 +494,7 @@ impl App {
             queue_tracks: Vec::new(),
             queue_position: 0,
             radio: RadioState::default(),
+            local: LocalLibraryState::default(),
             extras: TrackExtras::default(),
             lyrics: LyricsViewState {
                 generation: 0,
@@ -609,6 +627,10 @@ impl App {
             tasks.push(app.send_device_report());
         }
 
+        if !app.config.local_dirs.is_empty() {
+            tasks.push(app.rescan_local_files());
+        }
+
         if !start_hidden {
             tasks.push(app.open_window());
         }
@@ -708,6 +730,14 @@ impl App {
         match screen {
             Screen::Library(node) if self.shows_loaded_library(&node) => Task::none(),
             Screen::Library(node) => self.fetch_node(node),
+            Screen::LocalFiles => {
+                if !self.local.scanned && !self.local.scanning && !self.config.local_dirs.is_empty()
+                {
+                    self.rescan_local_files()
+                } else {
+                    self.fetch_missing_local_covers()
+                }
+            }
             Screen::Queue => self.fetch_missing_queue_covers(),
             Screen::Devices => self.update(Message::RefreshDevices),
             Screen::Artist { name } => {
@@ -753,6 +783,7 @@ impl App {
                         cover: None,
                         gain: None,
                         duration: None,
+                        local_path: None,
                     };
                     self.load_song_detail(stub)
                 }
@@ -947,6 +978,7 @@ impl App {
             Screen::Song { .. } => self.view_song_detail(),
             Screen::Theater => self.view_theater(),
             Screen::Queue => self.view_queue(),
+            Screen::LocalFiles => self.view_local_files(),
             Screen::Devices => self.view_devices(),
             Screen::Settings => self.view_settings(),
         };

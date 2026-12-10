@@ -76,6 +76,7 @@ impl ApiTrack {
             cover: self.cover,
             gain,
             duration: self.duration,
+            local_path: None,
         }
     }
 }
@@ -115,6 +116,7 @@ impl FinderSong {
             cover: self.cover.clone(),
             gain: None,
             duration: None,
+            local_path: None,
         }
     }
 }
@@ -148,6 +150,7 @@ impl FinderLibrarySong {
             cover: self.cover.clone(),
             gain: None,
             duration: self.duration,
+            local_path: None,
         }
     }
 }
@@ -369,6 +372,7 @@ impl HandedTrack {
             cover: self.cover,
             gain: None,
             duration: self.duration,
+            local_path: None,
         }
     }
 

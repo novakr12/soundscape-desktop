@@ -257,6 +257,7 @@ mod tests {
             cover: None,
             gain: None,
             duration: None,
+            local_path: None,
         }
     }
 

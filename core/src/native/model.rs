@@ -28,6 +28,14 @@ pub struct Track {
     pub gain: Option<Gain>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub duration: Option<f64>,
+    #[serde(default, rename = "localPath", skip_serializing_if = "Option::is_none")]
+    pub local_path: Option<String>,
+}
+
+impl Track {
+    pub fn is_local(&self) -> bool {
+        self.local_path.is_some()
+    }
 }
 
 pub(super) fn default_repeat() -> String {

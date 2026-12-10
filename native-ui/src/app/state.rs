@@ -5,7 +5,7 @@ use crate::app::finder::FinderEntry;
 use crate::app::{AlbumDetail, ArtistDetail, Screen, SongDetail};
 use iced::window;
 use soundscape_core::friends::Friend;
-use soundscape_core::native::{Equalizer, Track, Visualizer};
+use soundscape_core::native::{Equalizer, LocalScanResult, LocalTrack, Track, Visualizer};
 use soundscape_core::today::Today;
 use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
@@ -171,4 +171,38 @@ pub(super) struct RadioState {
     pub history: Vec<(String, Option<String>)>,
     pub gave_up_on: Option<String>,
     pub retry_after: Option<std::time::Instant>,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum LocalTab {
+    #[default]
+    Songs,
+    Albums,
+    Folders,
+}
+
+#[derive(Default)]
+pub(super) struct LocalLibraryState {
+    pub tracks: Vec<LocalTrack>,
+    pub dir_counts: Vec<(String, usize)>,
+    pub warnings: Vec<String>,
+    pub scanning: bool,
+    pub scanned: bool,
+    pub tab: LocalTab,
+    pub filter: String,
+    pub selected_album: Option<(String, String)>,
+    pub selected_folder: Option<String>,
+    pub dir_input: String,
+    pub picker_busy: bool,
+    pub picker_error: Option<String>,
+}
+
+impl LocalLibraryState {
+    pub fn apply_scan(&mut self, result: LocalScanResult) {
+        self.tracks = result.tracks;
+        self.dir_counts = result.dir_counts;
+        self.warnings = result.warnings;
+        self.scanning = false;
+        self.scanned = true;
+    }
 }

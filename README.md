@@ -30,6 +30,8 @@ flatpak install --user soundscape-desktop-<version>-x86_64.flatpak
 flatpak install --user soundscape-native-<version>-x86_64.flatpak
 ```
 
+- **Ubuntu / Debian (`.deb`)**: download `soundscape-desktop_<version>_amd64.deb` or `soundscape-native_<version>_amd64.deb` and run `sudo apt install ./<file>.deb`.
+- **Fedora (COPR) & Arch (AUR)**: see [`packaging/README.md`](packaging/README.md) for COPR and AUR (`soundscape-native`, `soundscape-desktop-bin`) setup and instructions.
 - **Windows**: run `soundscape-desktop-<version>-x86_64-setup.exe` or `soundscape-native-<version>-x86_64-setup.exe`, or extract the matching `*-x86_64-portable.zip` archive.
 
 On first launch, enter your Soundscape server address, log in, and approve the connection. To match the Flatpak launcher icon to your accent color, download [`flatpak/icon-color.sh`](flatpak/icon-color.sh) and run `bash icon-color.sh <color|#rrggbb>` (`green` resets) — or use [`flatpak/icon-color-native.sh`](flatpak/icon-color-native.sh) for Soundscape Native.
@@ -75,9 +77,9 @@ flatpak-builder --user --install-deps-from=flathub --install --force-clean flatp
 
 ## Releasing
 
-- **Soundscape Desktop (`v<version>`)**: Bump `version` in `Cargo.toml`, `core/Cargo.toml`, `protocol/Cargo.toml`, and `window/Cargo.toml`, run `cargo update -w`, prepend a `<release>` entry in `flatpak/io.github.novakr12.SoundscapeDesktop.metainfo.xml`, and push a matching `v<version>` tag (publishes the Linux Flatpak and Windows installer/portable zip).
+- **Soundscape Desktop (`v<version>`)**: Bump `version` in `Cargo.toml`, `core/Cargo.toml`, `protocol/Cargo.toml`, `window/Cargo.toml`, `packaging/rpm/soundscape-desktop.spec`, and `packaging/aur/soundscape-desktop-bin/PKGBUILD` (`+ .SRCINFO`), run `cargo update -w`, prepend a `<release>` entry in `flatpak/io.github.novakr12.SoundscapeDesktop.metainfo.xml`, and push a matching `v<version>` tag (publishes the Linux Flatpak, `.deb`, Linux tarball, Windows installer/portable zip, and optional AUR/COPR updates).
 - **Windows preview (`windows-v<version>`)**: Update `AppVersion` in `windows/soundscape-desktop.iss`, the default in `.github/workflows/windows-release.yml`, and `windows/release-notes.md`, then push a matching `windows-v<version>` tag.
-- **Soundscape Native (`native-v<version>`)**: Bump `version` in `native-ui/Cargo.toml`, update `AppVersion` in `windows/soundscape-native.iss` and the default in `.github/workflows/native-release.yml`, run `cargo update -w`, prepend a `<release>` entry in `flatpak/io.github.novakr12.SoundscapeNative.metainfo.xml`, and push a matching `native-v<version>` tag (publishes the Linux Flatpak and Windows installer/portable zip).
+- **Soundscape Native (`native-v<version>`)**: Bump `version` in `native-ui/Cargo.toml`, `packaging/rpm/soundscape-native.spec`, and `packaging/aur/soundscape-native/PKGBUILD` (`+ .SRCINFO`), update `AppVersion` in `windows/soundscape-native.iss` and the default in `.github/workflows/native-release.yml`, run `cargo update -w`, prepend a `<release>` entry in `flatpak/io.github.novakr12.SoundscapeNative.metainfo.xml`, and push a matching `native-v<version>` tag (publishes the Linux Flatpak, `.deb`, Windows installer/portable zip, and optional AUR/COPR updates).
 
 ## License
 

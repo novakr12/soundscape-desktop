@@ -145,6 +145,7 @@ impl Engine {
         self.active = standby.built.active;
         self.active.store(true, Ordering::Relaxed);
         self.heard_ahead.clear();
+        self.smooth_bins.clear();
         self.buffering = false;
         self.seek_when_ready = None;
         self.seek_target.set(None);
@@ -224,6 +225,7 @@ impl Engine {
         let old_eq = std::mem::replace(&mut self.equalizer_element, built.equalizer);
         self.spectrum_element = built.spectrum;
         self.heard_ahead.clear();
+        self.smooth_bins.clear();
         self.active = built.active;
         let length = Duration::from_secs_f64(fade_secs);
         let began = Instant::now();

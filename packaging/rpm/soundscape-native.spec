@@ -1,0 +1,90 @@
+%global debug_package %{nil}
+
+Name:           soundscape-native
+Version:        0.1.8
+Release:        1%{?dist}
+Summary:        Low-RAM native desktop player for Soundscape
+
+License:        AGPL-3.0-or-later
+URL:            https://github.com/novakr12/soundscape-desktop
+Source0:        %{name}-%{version}.tar.gz
+Source1:        %{name}-%{version}-vendor.tar.zst
+
+ExclusiveArch:  x86_64 aarch64
+
+BuildRequires:  cargo
+BuildRequires:  rust
+BuildRequires:  gcc
+BuildRequires:  pkgconf-pkg-config
+BuildRequires:  glib2-devel
+BuildRequires:  gstreamer1-devel
+BuildRequires:  desktop-file-utils
+BuildRequires:  zstd
+
+Requires:       gstreamer1
+Requires:       gstreamer1-plugins-base
+Requires:       gstreamer1-plugins-good
+Requires:       hicolor-icon-theme
+
+Recommends:     gstreamer1-plugins-bad-free
+Recommends:     gstreamer1-plugins-ugly-free
+Recommends:     gstreamer1-plugin-libav
+
+%description
+Soundscape Native is a lightweight native Rust music player for your self-hosted
+Soundscape and Navidrome library as well as local folders, rendered directly
+with iced and tiny-skia without embedding a browser engine.
+
+%prep
+%autosetup -n %{name}-%{version} -a1
+mkdir -p .cargo
+cat > .cargo/config.toml << 'EOF'
+[source.crates-io]
+replace-with = "vendored-sources"
+
+[source.vendored-sources]
+directory = "cargo-vendor"
+EOF
+
+%build
+export CARGO_NET_OFFLINE=true
+export SOUNDSCAPE_VERSION=%{version}
+cargo build -p soundscape-native --release --locked --offline
+
+%install
+install -Dm755 target/release/soundscape-native \
+  %{buildroot}%{_bindir}/soundscape-native
+install -Dm644 flatpak/io.github.novakr12.SoundscapeNative.desktop \
+  %{buildroot}%{_datadir}/applications/io.github.novakr12.SoundscapeNative.desktop
+install -Dm644 flatpak/io.github.novakr12.SoundscapeNative.metainfo.xml \
+  %{buildroot}%{_datadir}/metainfo/io.github.novakr12.SoundscapeNative.metainfo.xml
+install -Dm644 icons/icon.svg \
+  %{buildroot}%{_datadir}/icons/hicolor/scalable/apps/io.github.novakr12.SoundscapeNative.svg
+install -Dm644 icons/128x128.png \
+  %{buildroot}%{_datadir}/icons/hicolor/128x128/apps/io.github.novakr12.SoundscapeNative.png
+install -Dm644 icons/128x128@2x.png \
+  %{buildroot}%{_datadir}/icons/hicolor/256x256/apps/io.github.novakr12.SoundscapeNative.png
+install -Dm644 icons/icon.png \
+  %{buildroot}%{_datadir}/icons/hicolor/512x512/apps/io.github.novakr12.SoundscapeNative.png
+
+%check
+desktop-file-validate \
+  %{buildroot}%{_datadir}/applications/io.github.novakr12.SoundscapeNative.desktop
+
+%files
+%license LICENSE
+%doc README.md
+%{_bindir}/soundscape-native
+%{_datadir}/applications/io.github.novakr12.SoundscapeNative.desktop
+%{_datadir}/metainfo/io.github.novakr12.SoundscapeNative.metainfo.xml
+%{_datadir}/icons/hicolor/scalable/apps/io.github.novakr12.SoundscapeNative.svg
+%{_datadir}/icons/hicolor/128x128/apps/io.github.novakr12.SoundscapeNative.png
+%{_datadir}/icons/hicolor/256x256/apps/io.github.novakr12.SoundscapeNative.png
+%{_datadir}/icons/hicolor/512x512/apps/io.github.novakr12.SoundscapeNative.png
+
+%changelog
+* Thu Dec 10 2026 novakr12 <novakr12@users.noreply.github.com> - 0.1.8-1
+- Add Local Files playback, visualizer polish, and .deb/COPR/AUR packaging (0.1.8)
+
+* Thu Dec 10 2026 novakr12 <novakr12@users.noreply.github.com> - 0.1.7-1
+- Initial Fedora COPR package for Soundscape Native

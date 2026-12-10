@@ -1,6 +1,6 @@
 use crate::app::format::{format_sleep_badge, format_time};
 use crate::app::{App, Message, SLEEP_CHOICES, Screen, SleepChoice};
-use crate::canvas::{TheaterBackdropCanvas, VisualizerCanvas, WaveformCanvas};
+use crate::canvas::{TheaterBackdropCanvas, VisualizerCanvas, WaveformCanvas, visualizer_size};
 use crate::icons::{self, Icon};
 use crate::one_line::one_line;
 use crate::theme;
@@ -126,13 +126,18 @@ impl App {
             190.0
         };
 
+        let is_local = snapshot.track.is_local();
         let mut artist_album = row![
             button(one_line(snapshot.track.artist.clone()).size(14))
                 .style(theme::link_button)
                 .padding(0)
-                .on_press(Message::OpenArtist {
-                    name: snapshot.track.artist.clone(),
-                    cover: snapshot.track.cover.clone(),
+                .on_press(if is_local {
+                    Message::LocalFilterChanged(snapshot.track.artist.clone())
+                } else {
+                    Message::OpenArtist {
+                        name: snapshot.track.artist.clone(),
+                        cover: snapshot.track.cover.clone(),
+                    }
                 }),
         ]
         .align_y(Alignment::Center);
@@ -143,10 +148,14 @@ impl App {
                 button(one_line(album.clone()).size(14))
                     .style(theme::link_button)
                     .padding(0)
-                    .on_press(Message::OpenAlbum {
-                        artist: snapshot.track.artist.clone(),
-                        title: album.clone(),
-                        cover: snapshot.track.cover.clone(),
+                    .on_press(if is_local {
+                        Message::OpenLocalAlbum(snapshot.track.artist.clone(), album.clone())
+                    } else {
+                        Message::OpenAlbum {
+                            artist: snapshot.track.artist.clone(),
+                            title: album.clone(),
+                            cover: snapshot.track.cover.clone(),
+                        }
                     }),
             );
         }
@@ -167,17 +176,23 @@ impl App {
             .spacing(4)
             .width(Fill),
             button(icons::icon(
-                if self.extras.loved {
+                if !is_local && self.extras.loved {
                     Icon::HeartFilled
                 } else {
                     Icon::Heart
                 },
                 20.0,
-                if self.extras.loved { accent } else { muted },
+                if is_local {
+                    iced::Color { a: 0.35, ..muted }
+                } else if self.extras.loved {
+                    accent
+                } else {
+                    muted
+                },
             ))
             .style(theme::icon_button)
             .padding([6, 6])
-            .on_press(Message::ToggleLove),
+            .on_press_maybe((!is_local).then_some(Message::ToggleLove)),
         ]
         .spacing(10)
         .align_y(Alignment::Start)
@@ -191,16 +206,24 @@ impl App {
         .align_x(Alignment::Center);
 
         if self.playback.visualizer.on {
+            let (viz_w, viz_h) = visualizer_size(
+                self.playback.visualizer.bars,
+                self.playback.visualizer.style,
+                false,
+            );
             meta = meta.push(
                 canvas(VisualizerCanvas {
                     feed: self.player.as_ref().map(Player::spectrum_feed),
-                    playing: snapshot.playing,
+                    playing: snapshot.playing && !snapshot.loading,
                     style: self.playback.visualizer.style,
+                    bounce: self.playback.visualizer.bounce,
+                    bars: self.playback.visualizer.bars,
                     accent,
+                    muted,
                     compact: false,
                 })
-                .width(120)
-                .height(34),
+                .width(viz_w)
+                .height(viz_h),
             );
         }
 

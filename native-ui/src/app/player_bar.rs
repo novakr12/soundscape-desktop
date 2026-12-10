@@ -1,7 +1,7 @@
 use crate::api::RadioSeed;
 use crate::app::format::{format_sleep_badge, format_time};
 use crate::app::{App, Message, Screen};
-use crate::canvas::{VisualizerCanvas, WaveformCanvas};
+use crate::canvas::{VisualizerCanvas, WaveformCanvas, visualizer_size};
 use crate::icons::{self, Icon};
 use crate::one_line::one_line;
 use crate::theme;
@@ -137,21 +137,33 @@ impl App {
         .spacing(10)
         .align_y(Alignment::Center);
 
-        if self.playback.visualizer.on && layout.show_visualizer {
+        if self.snapshot.is_some() && self.playback.visualizer.on && layout.show_visualizer {
+            let (viz_w, viz_h) = visualizer_size(
+                self.playback.visualizer.bars,
+                self.playback.visualizer.style,
+                true,
+            );
             left = left.push(
                 canvas(VisualizerCanvas {
                     feed: self.player.as_ref().map(Player::spectrum_feed),
-                    playing,
+                    playing: self
+                        .snapshot
+                        .as_ref()
+                        .is_some_and(|s| s.playing && !s.loading),
                     style: self.playback.visualizer.style,
+                    bounce: self.playback.visualizer.bounce,
+                    bars: self.playback.visualizer.bars,
                     accent,
+                    muted,
                     compact: true,
                 })
-                .width(48)
-                .height(22),
+                .width(viz_w)
+                .height(viz_h),
             );
         }
 
         if let Some(s) = &self.snapshot {
+            let is_local = s.track.is_local();
             let queue_pos =
                 (self.queue_position < self.queue_tracks.len()).then_some(self.queue_position);
             let position = queue_pos
@@ -162,9 +174,13 @@ impl App {
                 button(one_line(s.track.artist.clone()).size(12))
                     .style(theme::link_button)
                     .padding(0)
-                    .on_press(Message::OpenArtist {
-                        name: s.track.artist.clone(),
-                        cover: s.track.cover.clone(),
+                    .on_press(if is_local {
+                        Message::LocalFilterChanged(s.track.artist.clone())
+                    } else {
+                        Message::OpenArtist {
+                            name: s.track.artist.clone(),
+                            cover: s.track.cover.clone(),
+                        }
                     }),
             ]
             .align_y(Alignment::Center);
@@ -182,10 +198,17 @@ impl App {
                         button(one_line(album_name.to_string()).size(12))
                             .style(theme::link_button)
                             .padding(0)
-                            .on_press(Message::OpenAlbum {
-                                artist: s.track.artist.clone(),
-                                title: album_name.to_string(),
-                                cover: s.track.cover.clone(),
+                            .on_press(if is_local {
+                                Message::OpenLocalAlbum(
+                                    s.track.artist.clone(),
+                                    album_name.to_string(),
+                                )
+                            } else {
+                                Message::OpenAlbum {
+                                    artist: s.track.artist.clone(),
+                                    title: album_name.to_string(),
+                                    cover: s.track.cover.clone(),
+                                }
                             }),
                     );
             }
@@ -212,17 +235,23 @@ impl App {
             ]
             .spacing(2);
             let heart = button(icons::icon(
-                if self.extras.loved {
+                if !is_local && self.extras.loved {
                     Icon::HeartFilled
                 } else {
                     Icon::Heart
                 },
                 16.0,
-                if self.extras.loved { accent } else { muted },
+                if is_local {
+                    Color { a: 0.35, ..muted }
+                } else if self.extras.loved {
+                    accent
+                } else {
+                    muted
+                },
             ))
             .style(theme::icon_button)
             .padding([6, 6])
-            .on_press(Message::ToggleLove);
+            .on_press_maybe((!is_local).then_some(Message::ToggleLove));
             left = left.push(hug_trailing(meta, heart, 8.0));
         } else {
             let meta = column![
@@ -331,13 +360,16 @@ impl App {
         } else if self.radio.starting {
             None
         } else {
-            self.snapshot.as_ref().map(|s| {
-                Message::StartRadio(RadioSeed::Track {
-                    track_id: s.track.track_id.clone(),
-                    artist: s.track.artist.clone(),
-                    title: Some(s.track.title.clone()),
+            self.snapshot
+                .as_ref()
+                .filter(|s| !s.track.is_local())
+                .map(|s| {
+                    Message::StartRadio(RadioSeed::Track {
+                        track_id: s.track.track_id.clone(),
+                        artist: s.track.artist.clone(),
+                        title: Some(s.track.title.clone()),
+                    })
                 })
-            })
         };
 
         let action_padding = if layout.stacked_right { [4, 6] } else { [5, 7] };

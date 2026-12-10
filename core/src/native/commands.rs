@@ -162,6 +162,7 @@ impl Engine {
                         spec.set_property("post-messages", visualizer.on);
                     }
                     self.levels.clear();
+                    self.smooth_bins.clear();
                     if !visualizer.on {
                         self.heard_ahead.clear();
                     }

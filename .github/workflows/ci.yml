@@ -39,6 +39,18 @@ jobs:
       - run: cargo clippy --workspace --all-targets --locked --release -- -D warnings
       - run: dbus-run-session -- cargo test --workspace --locked --release
       - run: cargo build --workspace --release --locked
+      - name: Verify Debian (.deb) and tarball packaging
+        run: |
+          version="$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["package"]["version"])')"
+          native_version="$(python3 -c 'import tomllib; print(tomllib.load(open("native-ui/Cargo.toml", "rb"))["package"]["version"])')"
+          bash packaging/deb/build-deb.sh desktop "$version" target/release dist/linux
+          bash packaging/deb/build-deb.sh native "$native_version" target/release dist/linux
+          bash packaging/linux/build-tarball.sh desktop "$version" target/release dist/linux
+          dpkg-deb --info "dist/linux/soundscape-desktop_${version}_amd64.deb"
+          dpkg-deb --info "dist/linux/soundscape-native_${native_version}_amd64.deb"
+          dpkg-deb --contents "dist/linux/soundscape-native_${native_version}_amd64.deb"
+          tar -tzf "dist/linux/soundscape-desktop-${version}-x86_64-linux.tar.gz" >/dev/null
+          rm -rf dist/linux
 
   metadata:
     name: Desktop file, scripts and store listing
@@ -53,12 +65,20 @@ jobs:
       - run: appstreamcli validate --no-net --explain flatpak/io.github.novakr12.SoundscapeNative.metainfo.xml
       - name: Validate packaging scripts and version consistency
         run: |
-          python3 -m py_compile flatpak/cargo-sources.py flatpak/release-notes.py
-          bash -n scripts/check-native-window.sh flatpak/install-native-local.sh flatpak/icon-color.sh flatpak/icon-color-native.sh
+          python3 -m py_compile flatpak/cargo-sources.py flatpak/release-notes.py packaging/aur/render_srcinfo.py
+          bash -n scripts/check-native-window.sh flatpak/install-native-local.sh flatpak/icon-color.sh flatpak/icon-color-native.sh \
+            packaging/linux/stage-files.sh packaging/deb/build-deb.sh packaging/linux/build-tarball.sh \
+            packaging/rpm/build-srpm.sh packaging/aur/update-aur.sh
           version="$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["package"]["version"])')"
           native_version="$(python3 -c 'import tomllib; print(tomllib.load(open("native-ui/Cargo.toml", "rb"))["package"]["version"])')"
           python3 flatpak/release-notes.py "v$version" > /dev/null
           python3 flatpak/release-notes.py "native-v$native_version" > /dev/null
+          grep -Eq "^Version:[[:space:]]+${version}$" packaging/rpm/soundscape-desktop.spec
+          grep -Eq "^Version:[[:space:]]+${native_version}$" packaging/rpm/soundscape-native.spec
+          grep -q "^pkgver=${version}$" packaging/aur/soundscape-desktop-bin/PKGBUILD
+          grep -q "^pkgver=${native_version}$" packaging/aur/soundscape-native/PKGBUILD
+          diff -u packaging/aur/soundscape-desktop-bin/.SRCINFO <(python3 packaging/aur/render_srcinfo.py packaging/aur/soundscape-desktop-bin/PKGBUILD)
+          diff -u packaging/aur/soundscape-native/.SRCINFO <(python3 packaging/aur/render_srcinfo.py packaging/aur/soundscape-native/PKGBUILD)
 
   flatpak:
     name: Flatpak

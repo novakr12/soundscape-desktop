@@ -150,14 +150,20 @@ impl Engine {
                 .current_running_time()
                 .and_then(|now| due_spectrum(&mut self.heard_ahead, now))
             {
+                let smoothed =
+                    smooth_spectrum_bins(&mut self.smooth_bins, &mags, self.visualizer.bounce);
+                let prev = (!self.levels.is_empty()).then_some(self.levels.as_slice());
                 self.levels = normalize_spectrum_db(
-                    &mags,
-                    Some(&self.levels),
+                    &smoothed,
+                    prev,
                     self.visualizer.bars,
                     self.visualizer.bounce,
                 );
             }
             self.levels.resize(self.visualizer.bars, SPECTRUM_REST);
+        } else {
+            self.smooth_bins.clear();
+            self.levels.clear();
         }
         self.shown.locked().spectrum = live.then(|| self.levels.clone());
     }
@@ -192,7 +198,8 @@ impl Engine {
             return;
         }
         let Some(track) = self.track() else { return };
-        if track.song_id.is_some() && counts_as_play(self.heard, self.known_length().unwrap_or(0.0))
+        if (track.song_id.is_some() || track.local_path.is_some())
+            && counts_as_play(self.heard, self.known_length().unwrap_or(0.0))
         {
             self.counted = true;
             (self.report)("play", track);

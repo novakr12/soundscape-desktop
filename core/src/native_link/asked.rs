@@ -27,7 +27,7 @@ pub enum Asked {
         to: String,
     },
     Enqueue {
-        track: Track,
+        track: Box<Track>,
         #[serde(default)]
         next: bool,
     },
@@ -168,9 +168,9 @@ pub(super) fn handle_asked(app: &AppHandle, asked: Asked, sync_page: bool) {
         Asked::Send { to } if is_device_id(&to) => send_elsewhere(app, to),
         Asked::Enqueue { track, next } => {
             if active(app) {
-                send(Command::Enqueue(Box::new(track), next));
+                send(Command::Enqueue(track, next));
             } else {
-                start(app, vec![track], 0, 0.0, true);
+                start(app, vec![*track], 0, 0.0, true);
             }
         }
         Asked::Repeat { mode } if REPEAT_MODES.contains(&mode.as_str()) => {

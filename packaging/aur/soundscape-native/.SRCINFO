@@ -1,0 +1,24 @@
+pkgbase = soundscape-native
+	pkgdesc = Low-RAM native desktop player for Soundscape
+	pkgver = 0.1.8
+	pkgrel = 1
+	url = https://github.com/novakr12/soundscape-desktop
+	arch = x86_64
+	arch = aarch64
+	license = AGPL-3.0-or-later
+	depends = glibc
+	depends = gcc-libs
+	depends = glib2
+	depends = gstreamer
+	depends = gst-plugins-base
+	depends = gst-plugins-good
+	depends = hicolor-icon-theme
+	makedepends = cargo
+	optdepends = gst-plugins-bad: additional audio codecs and filters
+	optdepends = gst-plugins-ugly: additional audio codecs
+	optdepends = gst-libav: FFmpeg-based audio codecs (AAC, ALAC, WMA)
+	options = !lto
+	source = soundscape-native-0.1.8.tar.gz::https://github.com/novakr12/soundscape-desktop/archive/refs/tags/native-v0.1.8.tar.gz
+	sha256sums = SKIP
+
+pkgname = soundscape-native

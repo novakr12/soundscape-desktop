@@ -21,6 +21,26 @@ pub enum Bounce {
     Lively,
 }
 
+impl Bounce {
+    pub fn smoothing(self) -> f32 {
+        match self {
+            Self::Gentle => 0.65,
+            Self::Normal => 0.45,
+            Self::Lively => 0.28,
+            Self::Extreme => 0.12,
+        }
+    }
+
+    pub fn glide_ms(self) -> (f32, f32) {
+        match self {
+            Self::Gentle => (28.0, 52.0),
+            Self::Normal => (20.0, 44.0),
+            Self::Lively => (14.0, 36.0),
+            Self::Extreme => (10.0, 28.0),
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Visualizer {
     pub on: bool,
@@ -136,6 +156,38 @@ pub(super) fn bounce_profile(bounce: Bounce) -> BounceProfile {
             punch: 0.58,
         },
     }
+}
+
+pub(super) fn smooth_spectrum_bins(
+    smoothed: &mut Vec<f32>,
+    raw_db: &[f32],
+    bounce: Bounce,
+) -> Vec<f32> {
+    if raw_db.is_empty() {
+        smoothed.clear();
+        return Vec::new();
+    }
+    let threshold = SPECTRUM_THRESHOLD_DB as f32;
+    let first_frame = smoothed.len() != raw_db.len();
+    if first_frame {
+        smoothed.clear();
+        smoothed.extend(
+            raw_db
+                .iter()
+                .map(|&db| 10.0_f32.powf(db.max(threshold) / 20.0)),
+        );
+    } else {
+        let s = bounce.smoothing();
+        let inv = 1.0 - s;
+        for (prev, &db) in smoothed.iter_mut().zip(raw_db.iter()) {
+            let curr = 10.0_f32.powf(db.max(threshold) / 20.0);
+            *prev = s * *prev + inv * curr;
+        }
+    }
+    smoothed
+        .iter()
+        .map(|&mag| (20.0 * mag.max(1e-6).log10()).max(threshold))
+        .collect()
 }
 
 pub fn normalize_spectrum_db(

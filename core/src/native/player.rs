@@ -135,6 +135,7 @@ pub fn start(
         visualizer: handover.visualizer,
         equalizer: handover.equalizer,
         heard_ahead: VecDeque::new(),
+        smooth_bins: Vec::new(),
         levels: Vec::new(),
         active: built.active,
         standby: None,

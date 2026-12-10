@@ -59,6 +59,7 @@ pub(super) struct Engine {
     pub(super) visualizer: Visualizer,
     pub(super) equalizer: Equalizer,
     pub(super) heard_ahead: VecDeque<(gst::ClockTime, Vec<f32>)>,
+    pub(super) smooth_bins: Vec<f32>,
     pub(super) levels: Vec<f32>,
     pub(super) seek_target: std::cell::Cell<Option<(f64, Instant)>>,
     pub(super) last_shown: std::cell::Cell<f64>,
@@ -148,6 +149,7 @@ impl Engine {
         let _ = self.playbin.set_state(gst::State::Null);
         self.buffering = false;
         self.heard_ahead.clear();
+        self.smooth_bins.clear();
         self.playbin.set_property("uri", uri.as_str());
         self.seek_when_ready = (time > 0.5).then_some(time);
         self.released = false;
@@ -181,6 +183,7 @@ impl Engine {
         let _ = self.playbin.set_state(gst::State::Null);
         self.buffering = false;
         self.heard_ahead.clear();
+        self.smooth_bins.clear();
         self.playbin.set_property("uri", uri.as_str());
         self.seek_when_ready = (pos > 0.5).then_some(pos);
         self.seek_target.set(None);
@@ -239,6 +242,7 @@ impl Engine {
             return;
         }
         self.heard_ahead.clear();
+        self.smooth_bins.clear();
         self.seek_target.set(Some((seconds, Instant::now())));
         self.last = None;
         self.publish();

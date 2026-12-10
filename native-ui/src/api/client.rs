@@ -1,14 +1,14 @@
 use super::types::{
     ApiError, ApiTrack, DeviceSleep, DeviceState, DeviceTrack, DeviceUpNext, DevicesResponse,
-    FinderResponse, LibraryPage, LoveResponse, LyricsResponse, LyricsState, PlaylistActionResponse,
-    PlaylistSummary, PlaylistsListResponse, RadioRequest, RadioResponse, RadioSeed, RemoteCommand,
-    RemoteDevice, TakeCommandsResponse, ValidateTokenResponse, WaveformResponse, failure_message,
-    resolve_cover_url,
+    FinderResponse, LibraryPage, LoveResponse, LyricLine, Lyrics, LyricsResponse, LyricsState,
+    PlaylistActionResponse, PlaylistSummary, PlaylistsListResponse, RadioRequest, RadioResponse,
+    RadioSeed, RemoteCommand, RemoteDevice, TakeCommandsResponse, ValidateTokenResponse,
+    WaveformResponse, failure_message, resolve_cover_url,
 };
 use image::imageops::FilterType;
 use soundscape_core::native::{
     MAX_WAVEFORM_AUDIO_BYTES, MAX_WAVEFORM_PREVIEW_BYTES, SleepSnapshot, Snapshot, Track,
-    decode_audio_peaks, valid_peaks,
+    decode_audio_peaks, read_local_cover_bytes, valid_peaks,
 };
 use soundscape_core::server;
 use soundscape_core::submit::Failure;
@@ -184,6 +184,109 @@ pub async fn fetch_waveform(
     }
 
     Some(peaks)
+}
+
+pub async fn decode_local_waveform(path: &str) -> Option<Vec<u8>> {
+    tokio::time::sleep(Duration::from_millis(WAVEFORM_DECODE_DELAY_MS)).await;
+    let path = path.to_string();
+    let cancel = Arc::new(AtomicBool::new(false));
+    let _guard = CancelOnDrop(Arc::clone(&cancel));
+    let decode_cancel = Arc::clone(&cancel);
+    tokio::task::spawn_blocking(move || {
+        let meta = std::fs::metadata(&path).ok()?;
+        if meta.len() == 0 || meta.len() > MAX_WAVEFORM_AUDIO_BYTES as u64 {
+            return None;
+        }
+        let bytes = std::fs::read(&path).ok()?;
+        decode_audio_peaks(bytes, decode_cancel)
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
+pub async fn load_local_cover_rgba(cover_key: &str) -> Option<(u32, u32, Vec<u8>)> {
+    let key = cover_key.to_string();
+    tokio::task::spawn_blocking(move || {
+        let bytes = read_local_cover_bytes(&key)?;
+        let decoded = image::load_from_memory(&bytes).ok()?;
+        Some(prepare_cover_rgba(decoded))
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
+pub fn parse_lrc_lyrics(raw: &str) -> LyricsState {
+    let mut timed: Vec<LyricLine> = Vec::new();
+    let mut plain: Vec<LyricLine> = Vec::new();
+
+    for raw_line in raw.lines() {
+        let mut rest = raw_line.trim();
+        if rest.is_empty() {
+            continue;
+        }
+        let mut stamps: Vec<f64> = Vec::new();
+        while rest.starts_with('[') {
+            let Some(close) = rest.find(']') else {
+                break;
+            };
+            let tag = &rest[1..close];
+            if let Some(secs) = parse_lrc_timestamp(tag) {
+                stamps.push(secs);
+                rest = rest[close + 1..].trim_start();
+            } else {
+                // Metadata tag like [ar:...] or [offset:...]
+                if stamps.is_empty() && rest[close + 1..].trim().is_empty() {
+                    rest = "";
+                }
+                break;
+            }
+        }
+        let text = rest.trim();
+        if !stamps.is_empty() {
+            if !text.is_empty() {
+                for at in stamps {
+                    timed.push(LyricLine {
+                        at: Some(at),
+                        text: text.to_string(),
+                    });
+                }
+            }
+        } else if !text.is_empty() {
+            plain.push(LyricLine {
+                at: None,
+                text: text.to_string(),
+            });
+        }
+    }
+
+    if !timed.is_empty() {
+        timed.sort_by(|a, b| a.at.unwrap_or(0.0).total_cmp(&b.at.unwrap_or(0.0)));
+        LyricsState::Found(Lyrics {
+            synced: true,
+            instrumental: false,
+            lines: timed,
+            source: "Local .lrc".into(),
+        })
+    } else if !plain.is_empty() {
+        LyricsState::Found(Lyrics {
+            synced: false,
+            instrumental: false,
+            lines: plain,
+            source: "Local .lrc".into(),
+        })
+    } else {
+        LyricsState::Empty
+    }
+}
+
+fn parse_lrc_timestamp(tag: &str) -> Option<f64> {
+    let (mins_str, secs_str) = tag.trim().split_once(':')?;
+    let mins: f64 = mins_str.parse().ok()?;
+    let secs: f64 = secs_str.parse().ok()?;
+    (mins >= 0.0 && secs >= 0.0 && mins.is_finite() && secs.is_finite())
+        .then_some(mins * 60.0 + secs)
 }
 
 pub async fn fetch_loved(server: &Url, token: &str, artist: &str, title: &str) -> Option<bool> {

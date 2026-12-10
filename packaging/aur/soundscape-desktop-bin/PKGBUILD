@@ -1,0 +1,37 @@
+pkgname=soundscape-desktop-bin
+pkgver=0.17.9
+pkgrel=1
+pkgdesc='Desktop app and scrobbler for your Soundscape server (prebuilt binary)'
+arch=('x86_64')
+url='https://github.com/novakr12/soundscape-desktop'
+license=('AGPL-3.0-or-later')
+provides=('soundscape-desktop')
+conflicts=('soundscape-desktop')
+depends=(
+  'glibc'
+  'gcc-libs'
+  'glib2'
+  'zlib'
+  'fontconfig'
+  'libx11'
+  'gstreamer'
+  'gst-plugins-base-libs'
+  'gst-plugins-base'
+  'gst-plugins-good'
+  'gst-plugins-bad-libs'
+  'gst-plugins-bad'
+  'hicolor-icon-theme'
+)
+optdepends=(
+  'gst-plugins-ugly: additional audio codecs'
+  'gst-libav: FFmpeg-based audio codecs (AAC, ALAC, WMA)'
+)
+source=("$pkgname-$pkgver.tar.gz::$url/releases/download/v$pkgver/soundscape-desktop-$pkgver-x86_64-linux.tar.gz")
+sha256sums=('SKIP')
+
+package() {
+  cd "soundscape-desktop-$pkgver-x86_64-linux"
+  cp -a usr "$pkgdir/"
+  rm -rf "$pkgdir/usr/share/doc/soundscape-desktop"
+  install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}

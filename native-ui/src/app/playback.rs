@@ -576,11 +576,7 @@ impl App {
     }
 
     pub(super) fn start_waveform_for_current_track(&mut self) -> Task<Message> {
-        let (Some(server_url), Some(tok), Some(snapshot)) = (
-            self.server.clone(),
-            self.token.clone(),
-            self.snapshot.as_ref(),
-        ) else {
+        let Some(snapshot) = self.snapshot.as_ref() else {
             return Task::none();
         };
         let track = &snapshot.track;
@@ -603,6 +599,28 @@ impl App {
             return Task::none();
         }
 
+        if let Some(local_path) = track.local_path.clone() {
+            self.extras.waveform_loading = true;
+            self.extras.waveform_peaks = None;
+            let wf_id = track.track_id.clone();
+            let (task, handle) = Task::perform(
+                async move {
+                    let peaks = api::decode_local_waveform(&local_path).await;
+                    (wf_gen, wf_id, cache_key, peaks)
+                },
+                |(generation, id, key, peaks)| Message::WaveformLoaded(generation, id, key, peaks),
+            )
+            .abortable();
+            self.extras.waveform_task = Some(handle.abort_on_drop());
+            return task;
+        }
+
+        let (Some(server_url), Some(tok)) = (self.server.clone(), self.token.clone()) else {
+            self.extras.waveform_loading = false;
+            self.extras.waveform_peaks = None;
+            return Task::none();
+        };
+
         self.extras.waveform_loading = true;
         self.extras.waveform_peaks = None;
         let wf_id = track.track_id.clone();
@@ -622,14 +640,11 @@ impl App {
 
     pub(super) fn refresh_current_track_meta(&mut self) -> Vec<Task<Message>> {
         let mut tasks = Vec::new();
-        let (Some(server_url), Some(tok), Some(snapshot)) = (
-            self.server.clone(),
-            self.token.clone(),
-            self.snapshot.clone(),
-        ) else {
+        let Some(snapshot) = self.snapshot.clone() else {
             return tasks;
         };
         let track = snapshot.track;
+        let is_local = track.is_local();
         self.extras.loved_track_id = Some(track.track_id.clone());
         self.extras.loved = false;
         self.lyrics.generation = self.lyrics.generation.wrapping_add(1);
@@ -651,27 +666,40 @@ impl App {
 
         tasks.push(self.start_waveform_for_current_track());
 
-        let lyrics_id = track.track_id.clone();
-        let lyrics_server = server_url.clone();
-        let lyrics_token = tok.clone();
-        let lyrics_track = track.clone();
-        tasks.push(Task::perform(
-            async move {
-                let found = api::fetch_lyrics(&lyrics_server, &lyrics_token, &lyrics_track).await;
-                (lyrics_gen, lyrics_id, found)
-            },
-            |(generation, id, found)| Message::LyricsLoaded(generation, id, found),
-        ));
+        let local_lrc = track
+            .local_path
+            .as_deref()
+            .and_then(|p| native::read_local_lrc(std::path::Path::new(p)))
+            .map(|raw| api::parse_lrc_lyrics(&raw));
 
-        let love_id = track.track_id.clone();
-        let love_server = server_url.clone();
-        let love_token = tok.clone();
-        let artist = track.artist;
-        let title = track.title;
-        tasks.push(Task::perform(
-            async move { api::fetch_loved(&love_server, &love_token, &artist, &title).await },
-            move |loved| Message::LovedLoaded(love_id.clone(), loved),
-        ));
+        if let Some(found @ LyricsState::Found(_)) = local_lrc {
+            self.lyrics.state = found;
+        } else if let (Some(server_url), Some(tok)) = (self.server.clone(), self.token.clone()) {
+            let lyrics_id = track.track_id.clone();
+            let lyrics_server = server_url.clone();
+            let lyrics_token = tok.clone();
+            let lyrics_track = track.clone();
+            tasks.push(Task::perform(
+                async move {
+                    let found =
+                        api::fetch_lyrics(&lyrics_server, &lyrics_token, &lyrics_track).await;
+                    (lyrics_gen, lyrics_id, found)
+                },
+                |(generation, id, found)| Message::LyricsLoaded(generation, id, found),
+            ));
+
+            if !is_local {
+                let love_id = track.track_id.clone();
+                let artist = track.artist;
+                let title = track.title;
+                tasks.push(Task::perform(
+                    async move { api::fetch_loved(&server_url, &tok, &artist, &title).await },
+                    move |loved| Message::LovedLoaded(love_id.clone(), loved),
+                ));
+            }
+        } else {
+            self.lyrics.state = LyricsState::Empty;
+        }
 
         if let Some(cover) = track.cover {
             self.covers.pin(Some(&cover));

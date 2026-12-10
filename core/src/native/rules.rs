@@ -149,6 +149,9 @@ pub fn heard_step(before: Option<f64>, now: f64) -> f64 {
 }
 
 pub fn source_for(relay: &Relay, track: &Track) -> Option<Url> {
+    if let Some(path) = track.local_path.as_deref() {
+        return Url::from_file_path(path).ok();
+    }
     match &track.song_id {
         Some(song) => relay.address("full-song", song),
         None => relay.address("listen", &track.track_id),

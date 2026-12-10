@@ -10,6 +10,7 @@ fn track(title: &str, album: Option<&str>) -> Track {
         cover: Some("/api/navidrome/cover/al-1".into()),
         gain: None,
         duration: Some(60.0),
+        local_path: None,
     }
 }
 
@@ -147,6 +148,7 @@ fn named(ids: &[&str]) -> Vec<Track> {
             cover: None,
             gain: None,
             duration: None,
+            local_path: None,
         })
         .collect()
 }
@@ -461,6 +463,41 @@ fn reads_and_normalizes_spectrum_messages_from_gstreamer() {
         normalized.iter().any(|&v| v > 0.4),
         "440Hz sine wave should raise a spectrum bar: {normalized:?}"
     );
+}
+
+#[test]
+fn pre_smooths_spectrum_bins_by_bounce_profile() {
+    assert_eq!(Bounce::Gentle.smoothing(), 0.65);
+    assert_eq!(Bounce::Extreme.smoothing(), 0.12);
+    assert_eq!(Bounce::Gentle.glide_ms(), (28.0, 52.0));
+    assert_eq!(Bounce::Extreme.glide_ms(), (10.0, 28.0));
+
+    let quiet = [-60.0_f32; 8];
+    let loud = [-10.0_f32; 8];
+
+    let mut gentle_state = Vec::new();
+    let first = smooth_spectrum_bins(&mut gentle_state, &loud, Bounce::Gentle);
+    assert_eq!(first, loud);
+
+    let after_quiet_gentle = smooth_spectrum_bins(&mut gentle_state, &quiet, Bounce::Gentle);
+
+    let mut extreme_state = Vec::new();
+    let _ = smooth_spectrum_bins(&mut extreme_state, &loud, Bounce::Extreme);
+    let after_quiet_extreme = smooth_spectrum_bins(&mut extreme_state, &quiet, Bounce::Extreme);
+
+    assert!(
+        after_quiet_gentle[0] > after_quiet_extreme[0],
+        "Gentle ({}) should hold previous energy longer than Extreme ({})",
+        after_quiet_gentle[0],
+        after_quiet_extreme[0]
+    );
+
+    let resized = [-20.0_f32; 4];
+    let reset = smooth_spectrum_bins(&mut gentle_state, &resized, Bounce::Gentle);
+    assert_eq!(reset, resized);
+
+    assert!(smooth_spectrum_bins(&mut gentle_state, &[], Bounce::Gentle).is_empty());
+    assert!(gentle_state.is_empty());
 }
 
 #[test]

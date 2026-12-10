@@ -40,6 +40,7 @@ impl App {
                 cover: None,
                 gain: None,
                 duration: None,
+                local_path: None,
             };
             return self.update(Message::PlayTracks(Arc::from([track]), 0));
         }
@@ -165,6 +166,11 @@ impl App {
                 matches!(self.nav.screen, Screen::Library(_)),
             ),
             (
+                "Local Files",
+                Screen::LocalFiles,
+                self.nav.screen == Screen::LocalFiles,
+            ),
+            (
                 "Now Playing",
                 Screen::Theater,
                 self.nav.screen == Screen::Theater,
@@ -191,6 +197,8 @@ impl App {
         for (label, target, active) in nav {
             let text_label = if matches!(target, Screen::Queue) && !self.queue_tracks.is_empty() {
                 format!("{label} ({})", self.queue_tracks.len())
+            } else if matches!(target, Screen::LocalFiles) && !self.local.tracks.is_empty() {
+                format!("{label} ({})", self.local.tracks.len())
             } else if matches!(target, Screen::Devices) && other_devices > 0 {
                 format!("{label} ({other_devices})")
             } else {

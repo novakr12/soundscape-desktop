@@ -5,15 +5,14 @@ use iced::widget::image::Handle;
 use iced::window;
 use iced::{Color, Point, Rectangle, Renderer, Size, Theme};
 use soundscape_core::native::{
-    SpectrumFeed, Style as VisualizerStyle, WAVEFORM_BARS, WAVEFORM_MAX_PEAK,
-    WAVEFORM_MIN_BAR_FRAC, resample_peaks,
+    Bounce, SPECTRUM_REST, SpectrumFeed, Style as VisualizerStyle, WAVEFORM_BARS,
+    WAVEFORM_MAX_PEAK, WAVEFORM_MIN_BAR_FRAC, resample_peaks,
 };
 use std::cell::Cell;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 const VISUALIZER_FRAME_INTERVAL: Duration = Duration::from_millis(16);
-const DEFAULT_LEVELS: [f32; 8] = [0.15; 8];
 
 #[derive(Debug, Default)]
 pub struct VisualizerState {
@@ -26,8 +25,21 @@ pub struct VisualizerCanvas {
     pub feed: Option<SpectrumFeed>,
     pub playing: bool,
     pub style: VisualizerStyle,
+    pub bounce: Bounce,
+    pub bars: usize,
     pub accent: Color,
+    pub muted: Color,
     pub compact: bool,
+}
+
+pub fn visualizer_size(bars: usize, style: VisualizerStyle, compact: bool) -> (f32, f32) {
+    let count = bars.clamp(1, 12) as f32;
+    match (style, compact) {
+        (VisualizerStyle::Dots, true) => (count * 3.5 + (count - 1.0) * 2.0 + 3.0, 18.0),
+        (VisualizerStyle::Dots, false) => (count * 5.0 + (count - 1.0) * 4.0 + 4.0, 28.0),
+        (_, true) => (count * 2.5 + (count - 1.0) * 2.0 + 1.0, 18.0),
+        (_, false) => (count * 4.0 + (count - 1.0) * 4.0 + 2.0, 28.0),
+    }
 }
 
 impl Program<Message> for VisualizerCanvas {
@@ -41,25 +53,25 @@ impl Program<Message> for VisualizerCanvas {
         _cursor: mouse::Cursor,
     ) -> Option<Action<Message>> {
         if let canvas::Event::Window(window::Event::RedrawRequested(now)) = event {
+            let dt = state.last_frame.map_or(0.016, |prev| {
+                now.saturating_duration_since(prev).as_secs_f32()
+            });
             if self.playing {
-                let dt = state.last_frame.map_or(1.0 / 125.0, |prev| {
-                    now.saturating_duration_since(prev).as_secs_f32()
-                });
                 state.last_frame = Some(*now);
                 let target = self
                     .feed
                     .as_ref()
                     .and_then(SpectrumFeed::levels)
                     .unwrap_or_default();
-                smooth_spectrum(&mut state.levels, &target, dt);
+                smooth_spectrum(&mut state.levels, &target, self.bars, dt, self.bounce);
+                return Some(Action::request_redraw_at(*now + VISUALIZER_FRAME_INTERVAL));
+            }
+            let moving = smooth_spectrum(&mut state.levels, &[], self.bars, dt, self.bounce);
+            if moving {
+                state.last_frame = Some(*now);
                 return Some(Action::request_redraw_at(*now + VISUALIZER_FRAME_INTERVAL));
             }
             state.last_frame = None;
-            state.levels = self
-                .feed
-                .as_ref()
-                .and_then(SpectrumFeed::levels)
-                .unwrap_or_default();
         }
         None
     }
@@ -68,67 +80,50 @@ impl Program<Message> for VisualizerCanvas {
         &self,
         state: &Self::State,
         renderer: &Renderer,
-        theme: &Theme,
+        _theme: &Theme,
         bounds: Rectangle,
         _cursor: mouse::Cursor,
     ) -> Vec<Geometry> {
         let mut frame = Frame::new(renderer, bounds.size());
         frame.fill_rectangle(Point::ORIGIN, bounds.size(), Color::TRANSPARENT);
-        let levels: &[f32] = if state.levels.is_empty() {
-            &DEFAULT_LEVELS
-        } else {
-            &state.levels
-        };
-        let count = levels.len().max(1);
+        let count = self.bars.max(1);
         let color = if self.playing {
             self.accent
         } else {
             Color {
-                a: 0.4,
-                ..theme.palette().text
+                a: 0.45,
+                ..self.muted
             }
         };
 
         let w = bounds.width;
         let h = bounds.height;
-        if w <= 4.0 || h <= 4.0 {
+        if w <= 2.0 || h <= 2.0 {
             return vec![frame.into_geometry()];
         }
-
-        let pad = 2.0;
-        let inner_w = (w - pad * 2.0).max(2.0);
-        let inner_h = (h - pad * 2.0).max(2.0);
 
         match self.style {
             VisualizerStyle::Bars | VisualizerStyle::Wave => {
                 let mirrored = matches!(self.style, VisualizerStyle::Wave);
-                for (i, level) in levels.iter().enumerate() {
+                for i in 0..count {
+                    let level = state.levels.get(i).copied().unwrap_or(SPECTRUM_REST);
                     let (x, y, bar_w, bar_h) =
-                        visualizer_bar_rect(i, count, w, h, *level, self.compact, mirrored);
-                    let path = if bar_h <= bar_w + 0.25 {
-                        Path::circle(Point::new(x + bar_w * 0.5, y + bar_h * 0.5), bar_h * 0.5)
-                    } else {
-                        let radius = (bar_w * 0.5).min(bar_h * 0.5);
-                        Path::rounded_rectangle(
-                            Point::new(x, y),
-                            Size::new(bar_w, bar_h),
-                            radius.into(),
-                        )
-                    };
+                        visualizer_bar_rect(i, count, w, h, level, self.compact, mirrored);
+                    let radius = (bar_w * 0.5).min(bar_h * 0.5);
+                    let path = Path::rounded_rectangle(
+                        Point::new(x, y),
+                        Size::new(bar_w, bar_h),
+                        radius.into(),
+                    );
                     frame.fill(&path, color);
                 }
             }
             VisualizerStyle::Dots => {
-                let target_dot_d = if self.compact { 3.5 } else { 5.2 };
-                let target_gap = if self.compact { 2.5 } else { 4.0 };
-                let (dot_d, gap, start_x) =
-                    centered_layout(count, inner_w, pad, target_dot_d, target_gap);
-                let radius = (dot_d * 0.5).min(inner_h * 0.5);
-                for (i, level) in levels.iter().enumerate() {
-                    let amp = level.clamp(0.08, 1.0);
-                    let x = start_x + i as f32 * (dot_d + gap) + radius;
-                    let y = h - pad - radius - amp * (inner_h - radius * 2.0).max(0.0);
-                    let dot = Path::circle(Point::new(x, y), radius);
+                for i in 0..count {
+                    let level = state.levels.get(i).copied().unwrap_or(SPECTRUM_REST);
+                    let (cx, cy, radius) =
+                        visualizer_dot_circle(i, count, w, h, level, self.compact);
+                    let dot = Path::circle(Point::new(cx, cy), radius);
                     frame.fill(&dot, color);
                 }
             }
@@ -248,21 +243,44 @@ pub fn visualizer_bar_rect(
     mirrored: bool,
 ) -> (f32, f32, f32, f32) {
     let count = count.max(1);
-    let pad = 2.0;
-    let inner_w = (width - pad * 2.0).max(2.0);
-    let inner_h = (height - pad * 2.0).max(2.0);
+    let h_pad = if compact { 0.5 } else { 1.0 };
+    let inner_w = (width - h_pad * 2.0).max(2.0);
     let target_w = if compact { 2.5 } else { 4.0 };
-    let target_gap = if compact { 2.5 } else { 4.0 };
-    let (bar_w, gap, start_x) = centered_layout(count, inner_w, pad, target_w, target_gap);
-    let amp = level.clamp(0.08, 1.0);
-    let bar_h = (amp * inner_h).clamp(2.0, inner_h);
+    let target_gap = if compact { 2.0 } else { 4.0 };
+    let (bar_w, gap, start_x) = centered_layout(count, inner_w, h_pad, target_w, target_gap);
+    let amp = level.clamp(SPECTRUM_REST, 1.0);
+    let bar_h = (amp * height).clamp(2.0, height);
     let x = start_x + index as f32 * (bar_w + gap);
     let y = if mirrored {
-        pad + (inner_h - bar_h) * 0.5
+        (height - bar_h) * 0.5
     } else {
-        height - pad - bar_h
+        height - bar_h
     };
     (x, y, bar_w, bar_h)
+}
+
+pub fn visualizer_dot_circle(
+    index: usize,
+    count: usize,
+    width: f32,
+    height: f32,
+    level: f32,
+    compact: bool,
+) -> (f32, f32, f32) {
+    let count = count.max(1);
+    let base_d = if compact { 3.5 } else { 5.0 };
+    let target_gap = if compact { 2.0 } else { 4.0 };
+    let dot_lift = if compact { 14.0 } else { 24.0 };
+    let h_pad = if compact { 1.5 } else { 2.0 };
+    let inner_w = (width - h_pad * 2.0).max(2.0);
+    let (slot_w, gap, start_x) = centered_layout(count, inner_w, h_pad, base_d, target_gap);
+    let value = level.clamp(SPECTRUM_REST, 1.0);
+    let lift = value - SPECTRUM_REST;
+    let scale = 0.85 + lift * 0.5;
+    let radius = (slot_w * scale * 0.5).min(height * 0.5);
+    let cx = start_x + index as f32 * (slot_w + gap) + slot_w * 0.5;
+    let cy = (height - slot_w * 0.5 - lift * dot_lift).clamp(radius, (height - radius).max(radius));
+    (cx, cy, radius)
 }
 
 #[cfg(test)]
@@ -538,25 +556,35 @@ impl Program<Message> for WaveformCanvas {
     }
 }
 
-pub fn smooth_spectrum(current: &mut Vec<f32>, target: &[f32], dt_secs: f32) {
-    if target.is_empty() {
-        current.clear();
-        return;
-    }
-    if current.len() != target.len() {
-        let prev_len = current.len();
-        current.resize(target.len(), 0.0);
-        for (i, &val) in target.iter().enumerate().skip(prev_len) {
-            current[i] = val;
+pub fn smooth_spectrum(
+    current: &mut Vec<f32>,
+    target: &[f32],
+    bars: usize,
+    dt_secs: f32,
+    bounce: Bounce,
+) -> bool {
+    let count = bars.max(1);
+    current.resize(count, SPECTRUM_REST);
+    let dt_ms = (dt_secs * 1000.0).clamp(1.0, 100.0);
+    let (rise_ms, fall_ms) = bounce.glide_ms();
+    let mut moving = false;
+    for (i, cur) in current.iter_mut().enumerate() {
+        let goal = target
+            .get(i)
+            .copied()
+            .unwrap_or(SPECTRUM_REST)
+            .clamp(SPECTRUM_REST, 1.0);
+        let tau = if goal > *cur { rise_ms } else { fall_ms };
+        let pull = 1.0 - (-dt_ms / tau).exp();
+        let next = *cur + (goal - *cur) * pull;
+        if (goal - next).abs() < 0.002 {
+            *cur = goal;
+        } else {
+            *cur = next;
+            moving = true;
         }
     }
-    let dt = dt_secs.clamp(0.001, 0.05);
-    let rise_alpha = 1.0 - (-dt * 42.0).exp();
-    let fall_alpha = 1.0 - (-dt * 18.0).exp();
-    for (cur, &tgt) in current.iter_mut().zip(target.iter()) {
-        let alpha = if tgt >= *cur { rise_alpha } else { fall_alpha };
-        *cur += (tgt - *cur) * alpha;
-    }
+    moving
 }
 
 #[cfg(test)]
@@ -584,26 +612,50 @@ mod tests {
     #[test]
     fn smooths_spectrum_levels_and_resizes_cleanly() {
         let mut current = Vec::new();
-        smooth_spectrum(&mut current, &[0.2, 0.8], 0.008);
-        assert_eq!(current, vec![0.2, 0.8]);
+        assert!(smooth_spectrum(
+            &mut current,
+            &[0.25, 0.85],
+            2,
+            0.016,
+            Bounce::Lively
+        ));
+        assert!(current[0] > SPECTRUM_REST && current[0] < 0.25);
+        assert!(current[1] > SPECTRUM_REST && current[1] < 0.85);
 
-        smooth_spectrum(&mut current, &[0.9, 0.2], 0.008);
-        assert!(current[0] > 0.2 && current[0] < 0.9);
-        assert!(current[1] < 0.8 && current[1] > 0.2);
+        let mut gentle = vec![SPECTRUM_REST; 2];
+        let mut extreme = vec![SPECTRUM_REST; 2];
+        smooth_spectrum(&mut gentle, &[0.9, 0.9], 2, 0.016, Bounce::Gentle);
+        smooth_spectrum(&mut extreme, &[0.9, 0.9], 2, 0.016, Bounce::Extreme);
+        assert!(extreme[0] > gentle[0]);
 
-        smooth_spectrum(&mut current, &[0.5, 0.5, 0.75], 0.008);
-        assert_eq!(current.len(), 3);
-        assert_eq!(current[2], 0.75);
-        smooth_spectrum(&mut current, &[], 0.008);
-        assert!(current.is_empty());
+        let prev_high = extreme[0];
+        smooth_spectrum(&mut extreme, &[SPECTRUM_REST; 2], 2, 0.016, Bounce::Extreme);
+        assert!(extreme[0] < prev_high && extreme[0] >= SPECTRUM_REST);
+
+        smooth_spectrum(&mut current, &[0.5, 0.5, 0.75], 4, 0.016, Bounce::Normal);
+        assert_eq!(current.len(), 4);
+        assert!(current[2] > SPECTRUM_REST && current[3] == SPECTRUM_REST);
+
+        for _ in 0..30 {
+            smooth_spectrum(&mut current, &[], 4, 0.05, Bounce::Extreme);
+        }
+        assert!(!smooth_spectrum(
+            &mut current,
+            &[],
+            4,
+            0.016,
+            Bounce::Extreme
+        ));
+        assert_eq!(current, vec![SPECTRUM_REST; 4]);
     }
 
     #[test]
     fn bar_rect_stays_inset_from_widget_edges_and_mirrors_wave_center() {
-        for (compact, width, height, max_w) in [(true, 58.0, 22.0, 2.5), (false, 120.0, 34.0, 4.0)]
-        {
-            for count in [4, 8, 12] {
-                for level in [0.0_f32, 0.5, 1.0] {
+        for compact in [true, false] {
+            let max_w = if compact { 2.5 } else { 4.0 };
+            for count in [4, 6, 8, 12] {
+                let (width, height) = visualizer_size(count, VisualizerStyle::Bars, compact);
+                for level in [SPECTRUM_REST, 0.5, 1.0] {
                     for index in 0..count {
                         let (x, y, bar_w, bar_h) =
                             bar_rect(index, count, width, height, level, compact);
@@ -612,18 +664,18 @@ mod tests {
                             "bar too wide ({bar_w} > {max_w}) for compact={compact}"
                         );
                         assert!(
-                            x >= 2.0 && x + bar_w <= width - 1.99,
-                            "horizontal overflow for count={count} index={index}: x={x} w={bar_w}"
+                            x >= 0.0 && x + bar_w <= width + 0.01,
+                            "horizontal overflow for count={count} index={index}: x={x} w={bar_w} width={width}"
                         );
                         assert!(
-                            y >= 2.0 && y + bar_h <= height - 1.99,
-                            "vertical overflow for count={count} level={level}: y={y} h={bar_h}"
+                            y >= 0.0 && y + bar_h <= height + 0.01,
+                            "vertical overflow for count={count} level={level}: y={y} h={bar_h} height={height}"
                         );
 
                         let (_, my, _, mh) =
                             visualizer_bar_rect(index, count, width, height, level, compact, true);
                         assert!(
-                            my >= 2.0 && my + mh <= height - 1.99,
+                            my >= 0.0 && my + mh <= height + 0.01,
                             "mirrored vertical overflow: y={my} h={mh}"
                         );
                         assert!(
@@ -631,6 +683,19 @@ mod tests {
                             "mirrored bar should center vertically"
                         );
                     }
+                }
+
+                let (dw, dh) = visualizer_size(count, VisualizerStyle::Dots, compact);
+                for index in 0..count {
+                    let (rest_x, rest_y, rest_r) =
+                        visualizer_dot_circle(index, count, dw, dh, SPECTRUM_REST, compact);
+                    let (peak_x, peak_y, peak_r) =
+                        visualizer_dot_circle(index, count, dw, dh, 1.0, compact);
+                    assert_eq!(rest_x, peak_x);
+                    assert!(peak_y < rest_y, "dots should lift when active");
+                    assert!(peak_r > rest_r, "dots should scale up when active");
+                    assert!(rest_x - rest_r >= -0.01 && peak_x + peak_r <= dw + 0.01);
+                    assert!(peak_y - peak_r >= -0.01 && rest_y + rest_r <= dh + 0.01);
                 }
             }
         }

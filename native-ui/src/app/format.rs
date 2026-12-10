@@ -99,6 +99,7 @@ pub fn screen_title(screen: &Screen, page_title: Option<&str>) -> String {
         Screen::Song { title, .. } => title.clone(),
         Screen::Theater => "Now Playing".into(),
         Screen::Queue => "Queue".into(),
+        Screen::LocalFiles => "Local Files".into(),
         Screen::Devices => "Devices".into(),
         Screen::Settings => "Settings".into(),
     }

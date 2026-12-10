@@ -62,6 +62,44 @@ jobs:
           path: soundscape-desktop.flatpak
           if-no-files-found: error
 
+  linux-deb:
+    name: Debian/Ubuntu .deb & tarball
+    needs: notes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - name: Free disk space
+        run: sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+      - uses: actions/checkout@v5
+      - name: Install system libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential clang cmake m4 gperf python3 pkg-config dpkg-dev \
+            libdbus-1-dev libfreetype6-dev libfontconfig-dev libharfbuzz-dev liblzma-dev libudev-dev libunwind-dev \
+            libgl-dev libegl1-mesa-dev libgles2-mesa-dev libwayland-dev libxkbcommon-dev libx11-dev libx11-xcb-dev \
+            libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev \
+            libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev libgstreamer-plugins-bad1.0-dev
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build -p soundscape-desktop -p soundscape-window --release --locked
+      - name: Build and verify .deb and Linux tarball
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          bash packaging/deb/build-deb.sh desktop "$version" target/release dist/linux
+          bash packaging/linux/build-tarball.sh desktop "$version" target/release dist/linux
+          deb="dist/linux/soundscape-desktop_${version}_amd64.deb"
+          tarball="dist/linux/soundscape-desktop-${version}-x86_64-linux.tar.gz"
+          dpkg-deb --info "$deb"
+          dpkg-deb --contents "$deb"
+          tar -tzf "$tarball" | head -n 40
+      - uses: actions/upload-artifact@v7
+        with:
+          name: linux-desktop-artifacts
+          path: |
+            dist/linux/*.deb
+            dist/linux/*.tar.gz
+          if-no-files-found: error
+
   windows:
     name: Windows
     needs: notes
@@ -149,7 +187,7 @@ jobs:
 
   publish:
     name: Publish the release
-    needs: [notes, flatpak, windows]
+    needs: [notes, flatpak, linux-deb, windows]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -164,8 +202,8 @@ jobs:
           version="${GITHUB_REF_NAME#v}"
           mkdir release
           mv downloads/soundscape-desktop.flatpak "release/soundscape-desktop-${version}-x86_64.flatpak"
-          mv downloads/*.exe downloads/*.zip release/
-          (cd release && sha256sum -- *.flatpak *.exe *.zip > SHA256SUMS)
+          mv downloads/*.deb downloads/*.tar.gz downloads/*.exe downloads/*.zip release/
+          (cd release && sha256sum -- *.flatpak *.deb *.tar.gz *.exe *.zip > SHA256SUMS)
       - name: Create or update the GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -183,3 +221,51 @@ jobs:
               --title "Soundscape Desktop ${GITHUB_REF_NAME#v}" \
               --notes-file downloads/release-notes.md
           fi
+
+  aur:
+    name: Publish Desktop (-bin) to AUR
+    needs: [publish]
+    if: ${{ vars.AUR_PUBLISH == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - name: Update and push AUR PKGBUILD
+        env:
+          GH_TOKEN: ${{ github.token }}
+          AUR_SSH_PRIVATE_KEY: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --pattern SHA256SUMS --output SHA256SUMS
+          checksum="$(awk -v f="soundscape-desktop-${version}-x86_64-linux.tar.gz" '$2 == f {print $1}' SHA256SUMS)"
+          test -n "$checksum"
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+          printf '%s\n' "$AUR_SSH_PRIVATE_KEY" > ~/.ssh/id_aur
+          chmod 600 ~/.ssh/id_aur
+          ssh-keyscan -H aur.archlinux.org >> ~/.ssh/known_hosts
+          export GIT_SSH_COMMAND="ssh -i ~/.ssh/id_aur -o IdentitiesOnly=yes"
+          git config --global user.name "novakr12"
+          git config --global user.email "novakr12@users.noreply.github.com"
+          bash packaging/aur/update-aur.sh desktop "$version" --sha256 "$checksum" --push
+
+  copr:
+    name: Trigger Fedora COPR build (Desktop)
+    needs: [publish]
+    if: ${{ vars.COPR_PROJECT != '' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Install copr-cli and trigger rebuild
+        env:
+          COPR_CONFIG: ${{ secrets.COPR_CONFIG }}
+          COPR_PROJECT: ${{ vars.COPR_PROJECT }}
+        run: |
+          sudo apt-get update && sudo apt-get install -y pipx
+          pipx install copr-cli
+          export PATH="$HOME/.local/bin:$PATH"
+          mkdir -p ~/.config
+          chmod 700 ~/.config
+          printf '%s\n' "$COPR_CONFIG" > ~/.config/copr
+          chmod 600 ~/.config/copr
+          copr-cli build-package "$COPR_PROJECT" --name soundscape-desktop --nowait

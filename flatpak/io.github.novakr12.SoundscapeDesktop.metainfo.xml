@@ -98,6 +98,13 @@
   </supports>
 
   <releases>
+    <release version="0.17.8" date="2026-12-10">
+      <description>
+        <ul>
+          <li>Updated the JSON library the app uses to read data from your server, fixing crashes on deeply nested data</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.17.7" date="2026-12-09">
       <description>
         <ul>

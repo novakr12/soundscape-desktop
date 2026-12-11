@@ -1,6 +1,6 @@
 pkgbase = soundscape-desktop-bin
 	pkgdesc = Desktop app and scrobbler for your Soundscape server (prebuilt binary)
-	pkgver = 0.17.10
+	pkgver = 0.17.11
 	pkgrel = 1
 	url = https://github.com/novakr12/soundscape-desktop
 	arch = x86_64
@@ -20,7 +20,7 @@ pkgbase = soundscape-desktop-bin
 	optdepends = gst-libav: FFmpeg-based audio codecs
 	provides = soundscape-desktop
 	conflicts = soundscape-desktop
-	source = soundscape-desktop-bin-0.17.10.tar.gz::https://github.com/novakr12/soundscape-desktop/releases/download/v0.17.10/soundscape-desktop-0.17.10-x86_64-linux.tar.gz
+	source = soundscape-desktop-bin-0.17.11.tar.gz::https://github.com/novakr12/soundscape-desktop/releases/download/v0.17.11/soundscape-desktop-0.17.11-x86_64-linux.tar.gz
 	sha256sums = SKIP
 
 pkgname = soundscape-desktop-bin

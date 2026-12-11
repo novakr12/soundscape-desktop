@@ -2,10 +2,11 @@
   if (window.top !== window || window.__soundscapeSmoothScrollReady) return;
   window.__soundscapeSmoothScrollReady = true;
 
-  const SHORTEST_MS = 100;
-  const LONGEST_MS = 200;
+  const SHORTEST_MS = 140;
+  const LONGEST_MS = 240;
   const RAMP_START_PX = 120;
   const RAMP_END_PX = 480;
+  const IMPULSE_LAUNCH = 2.4;
   const PAGE_LINES = 40;
   const TRACKPAD_MAX_GAP_MS = 35;
   const TRACKPAD_MAX_DELTA_PX = 12;
@@ -75,11 +76,11 @@
       }
       const total = left + delta;
       const duration = durationMs(total);
-      let lead = 0;
-      if (speed * total > 0) {
-        const most = 3 * Math.abs(total);
-        lead = Math.min(most, Math.max(-most, speed * duration));
-      }
+      const impulse = total * IMPULSE_LAUNCH;
+      const carried = speed * total > 0 ? speed * duration : 0;
+      const rawLead = Math.abs(carried) > Math.abs(impulse) ? carried : impulse;
+      const most = 3 * Math.abs(total);
+      const lead = Math.min(most, Math.max(-most, rawLead));
       this.start = now;
       this.duration = duration;
       this.total = total;
@@ -206,19 +207,33 @@
         activeTargets.delete(target);
         continue;
       }
-      const stepX = stepAxis(state.x, now);
-      const stepY = stepAxis(state.y, now);
+      let stepX = stepAxis(state.x, now);
+      let stepY = stepAxis(state.y, now);
       if (stepX !== 0 || stepY !== 0) {
         const beforeX = target.scrollLeft;
         const beforeY = target.scrollTop;
-        if (target === root) {
-          window.scrollBy({ left: stepX, top: stepY, behavior: "instant" });
-        } else {
-          if (stepX !== 0) target.scrollLeft += stepX;
-          if (stepY !== 0) target.scrollTop += stepY;
+        if (stepX !== 0) {
+          const maxX = Math.max(0, target.scrollWidth - target.clientWidth);
+          if ((stepX < 0 && beforeX <= 0) || (stepX > 0 && beforeX >= maxX - 0.5)) {
+            state.x.reset();
+            stepX = 0;
+          }
         }
-        if (stepX !== 0 && target.scrollLeft === beforeX) state.x.reset();
-        if (stepY !== 0 && target.scrollTop === beforeY) state.y.reset();
+        if (stepY !== 0) {
+          const maxY = Math.max(0, target.scrollHeight - target.clientHeight);
+          if ((stepY < 0 && beforeY <= 0) || (stepY > 0 && beforeY >= maxY - 0.5)) {
+            state.y.reset();
+            stepY = 0;
+          }
+        }
+        if (stepX !== 0 || stepY !== 0) {
+          if (target === root) {
+            window.scrollBy({ left: stepX, top: stepY, behavior: "instant" });
+          } else {
+            if (stepX !== 0) target.scrollLeft += stepX;
+            if (stepY !== 0) target.scrollTop += stepY;
+          }
+        }
       }
       if (!state.x.active() && !state.y.active() && state.x.carry === 0 && state.y.carry === 0) {
         activeTargets.delete(target);

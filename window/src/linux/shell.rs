@@ -45,6 +45,27 @@ fn notice() -> Url {
     soundscape_protocol::setup::page("", None)
 }
 
+fn unlock_display_refresh_rate(settings: &Settings, debug: bool) {
+    let Some(features) = Settings::all_features() else {
+        return;
+    };
+    for i in 0..features.length() {
+        let Some(feature) = features.get(i) else {
+            continue;
+        };
+        if let Some(id) = feature.identifier()
+            && id
+                .as_str()
+                .starts_with("PreferPageRenderingUpdatesNear60FPS")
+        {
+            settings.set_feature_enabled(&feature, false);
+            if debug {
+                eprintln!("disabled webkit feature {}", id.as_str());
+            }
+        }
+    }
+}
+
 pub struct Shell {
     app: gtk4::Application,
     hold: RefCell<Option<gio::ApplicationHoldGuard>>,
@@ -97,6 +118,8 @@ impl Shell {
                 HardwareAccelerationPolicy::Always
             })
             .build();
+
+        unlock_display_refresh_rate(&settings, debug);
 
         let ucm = UserContentManager::new();
         ucm.register_script_message_handler(HANDLER_NAME, None);

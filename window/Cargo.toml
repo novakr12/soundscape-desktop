@@ -1,6 +1,6 @@
 [package]
 name = "soundscape-window"
-version = "0.17.10"
+version = "0.17.11"
 edition = "2024"
 publish = false
 
@@ -12,7 +12,7 @@ soundscape-protocol = { path = "../protocol" }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 gtk4 = { version = "0.11", features = ["v4_10"] }
-webkit6 = "0.6"
+webkit6 = { version = "0.6", features = ["v2_42"] }
 signal-hook = "0.4"
 libc = "0.2"
 

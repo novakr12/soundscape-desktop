@@ -98,6 +98,15 @@
   </supports>
 
   <releases>
+    <release version="0.17.11" date="2026-12-11">
+      <description>
+        <ul>
+          <li>Unlock native high-refresh-rate rendering on Linux by disabling WebKitGTK's PreferPageRenderingUpdatesNear60FPS limit and defaulting WEBKIT_FORCE_VBLANK_TIMER=0</li>
+          <li>Automatically select GSK_RENDERER=ngl on NVIDIA Linux GPUs to avoid Vulkan swapchain stalls while keeping hardware acceleration enabled</li>
+          <li>Upgrade Linux smooth scrolling to a Chromium-style impulse curve without per-frame layout readbacks</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.17.10" date="2026-12-11">
       <description>
         <ul>

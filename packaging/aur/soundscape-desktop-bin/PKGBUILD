@@ -1,5 +1,5 @@
 pkgname=soundscape-desktop-bin
-pkgver=0.17.10
+pkgver=0.17.11
 pkgrel=1
 pkgdesc='Desktop app and scrobbler for your Soundscape server (prebuilt binary)'
 arch=('x86_64')

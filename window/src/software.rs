@@ -2,6 +2,9 @@ use std::path::{Path, PathBuf};
 
 pub const DMABUF: &str = "WEBKIT_DISABLE_DMABUF_RENDERER";
 pub const GSK_RENDERER: &str = "GSK_RENDERER";
+pub const VBLANK_TIMER: &str = "WEBKIT_FORCE_VBLANK_TIMER";
+
+const NVIDIA_KERNEL_DRIVER: &str = "nvidia";
 
 const STARTING: &str = "starting";
 pub const SETTLED_AFTER: std::time::Duration = std::time::Duration::from_secs(20);
@@ -55,19 +58,48 @@ pub fn settled(storage: Option<&Path>) {
     }
 }
 
-pub fn to_set(enabled: bool, present: impl Fn(&str) -> bool) -> Vec<(&'static str, String)> {
-    if !enabled {
-        return Vec::new();
+fn nvidia_gpu_bound() -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        std::fs::read_dir("/sys/class/drm")
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|card| std::fs::read_link(card.path().join("device/driver")).ok())
+            .filter_map(|link| link.file_name().map(|n| n == NVIDIA_KERNEL_DRIVER))
+            .any(|matched| matched)
     }
-    [(DMABUF, "1"), (GSK_RENDERER, "cairo")]
-        .into_iter()
+    #[cfg(not(target_os = "linux"))]
+    {
+        false
+    }
+}
+
+pub fn to_set_for(
+    cpu_rendering: bool,
+    nvidia: bool,
+    present: impl Fn(&str) -> bool,
+) -> Vec<(&'static str, String)> {
+    let mut vars: Vec<(&'static str, &'static str)> = Vec::new();
+    if cpu_rendering {
+        vars.push((DMABUF, "1"));
+        vars.push((GSK_RENDERER, "cairo"));
+    } else {
+        vars.push((VBLANK_TIMER, "0"));
+        if nvidia {
+            vars.push((GSK_RENDERER, "ngl"));
+        }
+    }
+    vars.into_iter()
         .filter(|(name, _)| !present(name))
         .map(|(name, val)| (name, val.to_string()))
         .collect()
 }
 
 pub fn prepare(enabled: bool) -> Vec<&'static str> {
-    let wanted = to_set(enabled, |name| std::env::var_os(name).is_some());
+    let wanted = to_set_for(enabled, nvidia_gpu_bound(), |name| {
+        std::env::var_os(name).is_some()
+    });
     let mut set = Vec::new();
     for (name, value) in wanted {
         unsafe { std::env::set_var(name, value) };
@@ -83,16 +115,45 @@ mod tests {
     #[test]
     fn asks_gtk_and_webkit_to_use_cpu_rendering() {
         assert_eq!(
-            to_set(true, |_| false),
+            to_set_for(true, false, |_| false),
             vec![
                 (DMABUF, "1".to_string()),
                 (GSK_RENDERER, "cairo".to_string()),
             ]
         );
-        assert!(to_set(false, |_| false).is_empty());
         assert_eq!(
-            to_set(true, |name| name == GSK_RENDERER),
+            to_set_for(false, false, |_| false),
+            vec![(VBLANK_TIMER, "0".to_string())]
+        );
+        assert_eq!(
+            to_set_for(true, false, |name| name == GSK_RENDERER),
             vec![(DMABUF, "1".to_string())]
+        );
+    }
+
+    #[test]
+    fn sets_vblank_timer_and_nvidia_renderer_when_accelerated() {
+        assert_eq!(
+            to_set_for(false, true, |_| false),
+            vec![
+                (VBLANK_TIMER, "0".to_string()),
+                (GSK_RENDERER, "ngl".to_string()),
+            ]
+        );
+        assert_eq!(
+            to_set_for(false, true, |name| name == GSK_RENDERER),
+            vec![(VBLANK_TIMER, "0".to_string())]
+        );
+        assert_eq!(
+            to_set_for(false, true, |name| name == VBLANK_TIMER),
+            vec![(GSK_RENDERER, "ngl".to_string())]
+        );
+        assert_eq!(
+            to_set_for(true, true, |_| false),
+            vec![
+                (DMABUF, "1".to_string()),
+                (GSK_RENDERER, "cairo".to_string()),
+            ]
         );
     }
 

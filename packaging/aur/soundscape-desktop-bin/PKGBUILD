@@ -11,20 +11,18 @@ depends=(
   'glibc'
   'gcc-libs'
   'glib2'
-  'zlib'
-  'fontconfig'
+  'gtk4'
+  'webkitgtk-6.0'
   'libx11'
   'gstreamer'
-  'gst-plugins-base-libs'
   'gst-plugins-base'
   'gst-plugins-good'
-  'gst-plugins-bad-libs'
-  'gst-plugins-bad'
   'hicolor-icon-theme'
 )
 optdepends=(
+  'gst-plugins-bad: additional audio codecs and filters'
   'gst-plugins-ugly: additional audio codecs'
-  'gst-libav: FFmpeg-based audio codecs (AAC, ALAC, WMA)'
+  'gst-libav: FFmpeg-based audio codecs'
 )
 source=("$pkgname-$pkgver.tar.gz::$url/releases/download/v$pkgver/soundscape-desktop-$pkgver-x86_64-linux.tar.gz")
 sha256sums=('SKIP')

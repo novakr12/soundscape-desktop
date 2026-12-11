@@ -39,7 +39,7 @@ COPR builds directly from this repository using [`.copr/Makefile`](../.copr/Make
      - Clone URL: `https://github.com/novakr12/soundscape-desktop`
      - Spec File: `packaging/rpm/soundscape-desktop.spec`
      - SRPM Build Method: **make_srpm**
-     - Custom make argument or copr SCM subdirectory: pass `spec=packaging/rpm/soundscape-desktop.spec` if COPR doesn't forward the spec filename automatically. *(Note: `soundscape-desktop` compiles Servo inside Mock so give COPR a longer timeout.)*
+     - Custom make argument or copr SCM subdirectory: pass `spec=packaging/rpm/soundscape-desktop.spec` if COPR doesn't forward the spec filename automatically.
 3. To auto-trigger COPR rebuilds from GitHub Actions on release tags:
    - Download your API token from <https://copr.fedorainfracloud.org/api/>.
    - Add GitHub repo secret `COPR_CONFIG` with the exact contents of `~/.config/copr`.
@@ -66,7 +66,7 @@ bash packaging/rpm/build-srpm.sh packaging/rpm/soundscape-native.spec /tmp/copr-
 Two AUR packages live in [`packaging/aur/`](aur/):
 
 - `soundscape-native` — builds from source tag `native-v<version>`
-- `soundscape-desktop-bin` — installs the prebuilt `soundscape-desktop-<version>-x86_64-linux.tar.gz` asset attached to `v<version>` releases (avoids a long Servo source compile for users)
+- `soundscape-desktop-bin` — installs the prebuilt `soundscape-desktop-<version>-x86_64-linux.tar.gz` asset attached to `v<version>` releases
 
 ### One-time AUR setup
 

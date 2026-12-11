@@ -1,17 +1,7 @@
 use std::path::{Path, PathBuf};
 
-pub const SOFTWARE: &str = "LIBGL_ALWAYS_SOFTWARE";
-pub const EGL_VENDORS: &str = "__EGL_VENDOR_LIBRARY_FILENAMES";
-pub const LP_NUM_THREADS: &str = "LP_NUM_THREADS";
-const MESA_VENDOR: &str = "50_mesa.json";
-const NVIDIA_VENDOR: &str = "10_nvidia.json";
-const NVIDIA_DRIVER: &str = "/proc/driver/nvidia/version";
-const VENDOR_DIRS: [&str; 4] = [
-    "/usr/share/glvnd/egl_vendor.d",
-    "/etc/glvnd/egl_vendor.d",
-    "/usr/lib/x86_64-linux-gnu/GL/glvnd/egl_vendor.d",
-    "/usr/lib/aarch64-linux-gnu/GL/glvnd/egl_vendor.d",
-];
+pub const DMABUF: &str = "WEBKIT_DISABLE_DMABUF_RENDERER";
+pub const GSK_RENDERER: &str = "GSK_RENDERER";
 
 const STARTING: &str = "starting";
 pub const SETTLED_AFTER: std::time::Duration = std::time::Duration::from_secs(20);
@@ -65,53 +55,19 @@ pub fn settled(storage: Option<&Path>) {
     }
 }
 
-fn vendor(name: &str, exists: impl Fn(&Path) -> bool) -> Option<PathBuf> {
-    VENDOR_DIRS
-        .iter()
-        .map(|dir| Path::new(dir).join(name))
-        .find(|path| exists(path))
-}
-
-pub fn mesa_vendor(exists: impl Fn(&Path) -> bool) -> Option<PathBuf> {
-    vendor(MESA_VENDOR, exists)
-}
-
-pub fn nvidia_vendor(exists: impl Fn(&Path) -> bool) -> Option<PathBuf> {
-    if !exists(Path::new(NVIDIA_DRIVER)) {
-        return None;
+pub fn to_set(enabled: bool, present: impl Fn(&str) -> bool) -> Vec<(&'static str, String)> {
+    if !enabled {
+        return Vec::new();
     }
-    vendor(NVIDIA_VENDOR, exists)
-}
-
-pub fn to_set(
-    enabled: bool,
-    present: impl Fn(&str) -> bool,
-    mesa: Option<PathBuf>,
-    nvidia: Option<PathBuf>,
-) -> Vec<(&'static str, String)> {
-    let mut wanted = Vec::new();
-    if enabled {
-        wanted.push((SOFTWARE, "1".to_string()));
-        wanted.push((LP_NUM_THREADS, "2".to_string()));
-        if let Some(path) = mesa {
-            wanted.push((EGL_VENDORS, path.to_string_lossy().into_owned()));
-        }
-    } else if let Some(path) = nvidia {
-        wanted.push((EGL_VENDORS, path.to_string_lossy().into_owned()));
-    }
-    wanted
+    [(DMABUF, "1"), (GSK_RENDERER, "cairo")]
         .into_iter()
         .filter(|(name, _)| !present(name))
+        .map(|(name, val)| (name, val.to_string()))
         .collect()
 }
 
 pub fn prepare(enabled: bool) -> Vec<&'static str> {
-    let wanted = to_set(
-        enabled,
-        |name| std::env::var_os(name).is_some(),
-        mesa_vendor(|path| path.exists()),
-        nvidia_vendor(|path| path.exists()),
-    );
+    let wanted = to_set(enabled, |name| std::env::var_os(name).is_some());
     let mut set = Vec::new();
     for (name, value) in wanted {
         unsafe { std::env::set_var(name, value) };
@@ -125,33 +81,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn asks_mesa_to_draw_with_the_processor() {
-        let mesa = Some(PathBuf::from("/usr/share/glvnd/egl_vendor.d/50_mesa.json"));
+    fn asks_gtk_and_webkit_to_use_cpu_rendering() {
         assert_eq!(
-            to_set(true, |_| false, mesa.clone(), None),
+            to_set(true, |_| false),
             vec![
-                (SOFTWARE, "1".to_string()),
-                (LP_NUM_THREADS, "2".to_string()),
-                (
-                    EGL_VENDORS,
-                    "/usr/share/glvnd/egl_vendor.d/50_mesa.json".to_string()
-                )
+                (DMABUF, "1".to_string()),
+                (GSK_RENDERER, "cairo".to_string()),
             ]
         );
+        assert!(to_set(false, |_| false).is_empty());
         assert_eq!(
-            to_set(true, |_| false, None, None),
-            vec![
-                (SOFTWARE, "1".to_string()),
-                (LP_NUM_THREADS, "2".to_string()),
-            ]
-        );
-        assert!(to_set(false, |_| false, mesa.clone(), None).is_empty());
-        assert_eq!(
-            to_set(true, |name| name == EGL_VENDORS, mesa, None),
-            vec![
-                (SOFTWARE, "1".to_string()),
-                (LP_NUM_THREADS, "2".to_string()),
-            ]
+            to_set(true, |name| name == GSK_RENDERER),
+            vec![(DMABUF, "1".to_string())]
         );
     }
 
@@ -174,69 +115,6 @@ mod tests {
         settled(Some(&dir));
         let _ = std::fs::remove_dir(&dir);
         assert!(!guard(None, false, |_| {}));
-    }
-
-    #[test]
-    fn keeps_mesa_out_when_the_nvidia_driver_draws() {
-        let nvidia = Some(PathBuf::from(
-            "/usr/share/glvnd/egl_vendor.d/10_nvidia.json",
-        ));
-        let mesa = Some(PathBuf::from("/usr/share/glvnd/egl_vendor.d/50_mesa.json"));
-        assert_eq!(
-            to_set(false, |_| false, mesa.clone(), nvidia.clone()),
-            vec![(
-                EGL_VENDORS,
-                "/usr/share/glvnd/egl_vendor.d/10_nvidia.json".to_string()
-            )]
-        );
-        assert!(
-            to_set(
-                false,
-                |name| name == EGL_VENDORS,
-                mesa.clone(),
-                nvidia.clone()
-            )
-            .is_empty()
-        );
-        assert_eq!(
-            to_set(true, |_| false, mesa, nvidia),
-            vec![
-                (SOFTWARE, "1".to_string()),
-                (LP_NUM_THREADS, "2".to_string()),
-                (
-                    EGL_VENDORS,
-                    "/usr/share/glvnd/egl_vendor.d/50_mesa.json".to_string()
-                )
-            ]
-        );
-    }
-
-    #[test]
-    fn finds_the_nvidia_vendor_file_only_with_the_driver_loaded() {
-        let everything = |_: &Path| true;
-        assert_eq!(
-            nvidia_vendor(everything),
-            Some(PathBuf::from(
-                "/usr/share/glvnd/egl_vendor.d/10_nvidia.json"
-            ))
-        );
-        assert_eq!(nvidia_vendor(|path| path != Path::new(NVIDIA_DRIVER)), None);
-        assert_eq!(nvidia_vendor(|path| path == Path::new(NVIDIA_DRIVER)), None);
-    }
-
-    #[test]
-    fn finds_the_mesa_vendor_file() {
-        assert_eq!(
-            mesa_vendor(|path| path.starts_with("/etc")),
-            Some(PathBuf::from("/etc/glvnd/egl_vendor.d/50_mesa.json"))
-        );
-        assert_eq!(
-            mesa_vendor(|path| path.starts_with("/usr/lib/aarch64-linux-gnu")),
-            Some(PathBuf::from(
-                "/usr/lib/aarch64-linux-gnu/GL/glvnd/egl_vendor.d/50_mesa.json"
-            ))
-        );
-        assert_eq!(mesa_vendor(|_| false), None);
     }
 
     #[test]

@@ -37,7 +37,6 @@ modules:
       env:
         CARGO_HOME: /run/build/soundscape-desktop/cargo
         CARGO_NET_OFFLINE: 'true'
-        MOZJS_ARCHIVE: /run/build/soundscape-desktop/libmozjs-x86_64-unknown-linux-gnu.tar.gz
     build-commands:
       - cargo build -p soundscape-desktop -p soundscape-window --release --locked --offline
       - install -Dm755 target/release/soundscape-desktop /app/bin/soundscape-desktop
@@ -58,7 +57,4 @@ modules:
           - flatpak/.flatpak-builder
           - flatpak/build-dir
           - flatpak/repo
-      - type: file
-        url: https://github.com/servo/mozjs/releases/download/mozjs-sys-v153.6.0-1/libmozjs-x86_64-unknown-linux-gnu.tar.gz
-        sha256: 4b08d48e98839e058c6523ed103f7874874acfa57a1d54ef93cadc21e7168f37
       - cargo-sources.json

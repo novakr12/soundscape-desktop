@@ -67,8 +67,8 @@ case "$target" in
     ;;
   desktop)
     pkg_name="soundscape-desktop"
-    depends="libc6, libstdc++6, libx11-6, libx11-xcb1, libfontconfig1, zlib1g, libglib2.0-0t64 | libglib2.0-0, libgstreamer1.0-0, libgstreamer-plugins-base1.0-0, libgstreamer-plugins-bad1.0-0, gstreamer1.0-plugins-base, gstreamer1.0-plugins-good, gstreamer1.0-plugins-bad, hicolor-icon-theme"
-    recommends="gstreamer1.0-plugins-ugly, gstreamer1.0-libav, gstreamer1.0-pulseaudio | gstreamer1.0-pipewire"
+    depends="libc6, libgcc-s1, libx11-6, libx11-xcb1, libglib2.0-0t64 | libglib2.0-0, libgtk-4-1, libwebkitgtk-6.0-4, libjavascriptcoregtk-6.0-1, libgstreamer1.0-0, gstreamer1.0-plugins-base, gstreamer1.0-plugins-good, hicolor-icon-theme"
+    recommends="gstreamer1.0-plugins-bad, gstreamer1.0-plugins-ugly, gstreamer1.0-libav, gstreamer1.0-pulseaudio | gstreamer1.0-pipewire"
     short_desc="Desktop app and scrobbler for your Soundscape server"
     long_desc=$' Shows your self-hosted Soundscape server in its own window and scrobbles\n playback from external desktop players via MPRIS.'
     ;;

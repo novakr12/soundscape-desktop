@@ -1,149 +1,159 @@
-mod commands;
-mod delegate;
-mod events;
-mod input;
-mod navigation;
-mod page;
-mod runner;
-mod startup;
+mod bridge;
+mod shell;
 #[cfg(test)]
 mod tests;
-mod visibility;
 
-pub use self::{input::*, startup::*};
-use self::{page::*, runner::*};
-
-use crate::{
-    clipboard, font, glide, host, keys, memory, pickers, profile, scroll, software, theme, valve,
-};
-
-use euclid::Scale;
-use pickers::{Answer, Ask, Picked};
+use crate::{host, profile, software};
 use profile::Profile;
-use servo::{
-    CompositionEvent, CompositionState, CreateNewWebViewRequest, Cursor, DevicePoint,
-    DeviceVector2D, EmbedderControl, EmbedderControlId, EventLoopWaker, FilePicker, ImeEvent,
-    InputEvent, MouseButton, MouseButtonAction, MouseButtonEvent, MouseLeftViewportEvent,
-    MouseMoveEvent, NavigationRequest, Opts, RenderingContext, Scroll, SelectElement, Servo,
-    ServoBuilder, SimpleDialog, Theme, UserContentManager, UserScript, WebView, WebViewBuilder,
-    WebViewDelegate, WebViewPoint, WebViewVector, WheelDelta, WheelEvent, WheelMode,
-    WindowRenderingContext,
-};
+use shell::Shell;
 use soundscape_protocol::{self as ipc, FromWindow, Start, ToWindow};
-use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
-use std::rc::{Rc, Weak};
-use std::time::{Duration, Instant};
+use std::cell::RefCell;
+use std::rc::Rc;
 use url::Url;
-use winit::application::ApplicationHandler;
-use winit::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
-use winit::event::{
-    ElementState, Ime, MouseButton as WinitButton, MouseScrollDelta, TouchPhase, WindowEvent,
-};
-use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
-use winit::keyboard::{Key as WinitKey, ModifiersState, NamedKey as WinitNamed};
-use winit::platform::wayland::WindowAttributesExtWayland;
-use winit::platform::x11::WindowAttributesExtX11;
-use winit::raw_window_handle::{HasDisplayHandle, HasWindowHandle};
-use winit::window::{CursorIcon, Fullscreen, Icon, Window, WindowAttributes, WindowId};
+use webkit6::gio;
+use webkit6::glib;
+use webkit6::prelude::*;
 
-const FRAME_COUNTER: &str = include_str!("../frame_counter.js");
-const FORM_ENTER: &str = include_str!("../form_enter.js");
-const CONTROLS: &str = include_str!("../controls.css");
-const SVG_FIX: &str = include_str!("../svg_fix.js");
-const LOGO_MOTION: &str = include_str!("../logo_motion.js");
-const LOGO_STYLE: &str = ".animated .logo-line, .animated .logo-area, .animated .logo-dot, .lockup.animated .wordmark, .lockup.animated .tagline, .lockup.animated .app-version { animation: none !important; }\n";
-const VALVE: &str = include_str!("../valve.js");
-const COVERS: &str = include_str!("../covers.js");
-const ICON_PNG: &[u8] = include_bytes!("../../../icons/128x128.png");
-const LINE_HEIGHT: f64 = 96.0;
-const SHUTDOWN_LIMIT: Duration = Duration::from_secs(3);
-const POLL_EVERY: Duration = Duration::from_millis(400);
 const APP_ID: &str = soundscape_protocol::IDENTIFIER;
+const SHUTDOWN_LIMIT: std::time::Duration = std::time::Duration::from_secs(3);
+const POLL_EVERY: std::time::Duration = std::time::Duration::from_millis(400);
 
 pub enum Wake {
-    Servo,
-    Push,
-    Park(u64, bool),
     Quit,
-    Answer(u64, Answer),
     Call(host::Call),
 }
 
-#[derive(Clone)]
-struct Waker(EventLoopProxy<Wake>);
-
-impl EventLoopWaker for Waker {
-    fn clone_box(&self) -> Box<dyn EventLoopWaker> {
-        Box::new(self.clone())
-    }
-
-    fn wake(&self) {
-        let _ = self.0.send_event(Wake::Servo);
-    }
-}
-
-enum Waiting {
-    Dialog(SimpleDialog),
-    Files(FilePicker),
-}
-
-struct Shell {
-    window: RefCell<Option<Rc<Window>>>,
-    lingering: Cell<Option<std::time::Instant>>,
-    painted: Cell<bool>,
-    scripts: Rc<UserContentManager>,
-    theme: Cell<Theme>,
-    icon: Cell<Option<u32>>,
-    desktop_font: RefCell<Option<String>>,
-    font_script: RefCell<Rc<UserScript>>,
-    native_code: RefCell<Option<String>>,
-    native_script: RefCell<Option<Rc<UserScript>>>,
-    size: Cell<PhysicalSize<u32>>,
-    maximized: Cell<bool>,
-    servo: Servo,
-    context: Rc<WindowRenderingContext>,
-    clipboard: Option<Rc<clipboard::WaylandClipboard>>,
-    webview: RefCell<Option<WebView>>,
-    openers: RefCell<Vec<WebView>>,
-    select: RefCell<Option<SelectElement>>,
-    waiting: RefCell<HashMap<u64, Waiting>>,
-    asked: Cell<u64>,
-    typing: RefCell<Option<EmbedderControlId>>,
-    composing: Cell<bool>,
-    smooth: Cell<bool>,
-    memory_limit: Cell<u32>,
-    keep_window: Cell<i64>,
-    armed: Cell<bool>,
-    loaded_at: Cell<std::time::Instant>,
-    hidden_since: Cell<Option<Instant>>,
-    hide_gen: Cell<u64>,
-    parked: RefCell<Option<Url>>,
-    asking: Cell<Option<u64>>,
-    park_after: Duration,
-    storage: Option<std::path::PathBuf>,
-    glide: RefCell<glide::Glide>,
-    fling: RefCell<glide::Fling>,
+struct Launched {
+    start: Start,
     link: Rc<host::Link>,
-    nonce: String,
-    debug: bool,
-    proxy: EventLoopProxy<Wake>,
-    held: Cell<ModifiersState>,
-    pointer: Cell<PhysicalPosition<f64>>,
-    over_slider: Cell<bool>,
 }
-
-enum App {
-    Starting(EventLoopProxy<Wake>, Profile, Launched),
-    Running(Rc<Shell>),
-    Stopped,
-}
-
-#[used]
-#[unsafe(export_name = "_rjem_malloc_conf")]
-pub static MALLOC_CONF: &[u8; 77] =
-    b"narenas:4,dirty_decay_ms:5000,muzzy_decay_ms:5000,lg_tcache_max:13,thp:never\0";
 
 thread_local! {
-    static ME: RefCell<Weak<Shell>> = const { RefCell::new(Weak::new()) };
+    static SHELL: RefCell<Option<Rc<Shell>>> = const { RefCell::new(None) };
+    static PENDING: RefCell<Vec<Wake>> = const { RefCell::new(Vec::new()) };
+}
+
+fn dispatch(wake: Wake) {
+    let maybe_shell = SHELL.with(|cell| cell.borrow().clone());
+    let Some(shell) = maybe_shell else {
+        PENDING.with(|pending| pending.borrow_mut().push(wake));
+        return;
+    };
+    match wake {
+        Wake::Quit => shell.quit(),
+        Wake::Call(call) => shell.obey(call),
+    }
+}
+
+fn protocol_out() -> host::Out {
+    use std::os::fd::FromRawFd;
+    let min_fd: libc::c_int = 3;
+    let copy = unsafe { libc::fcntl(1, libc::F_DUPFD_CLOEXEC, min_fd) };
+    let out: Box<dyn std::io::Write + Send> = if copy >= 0 {
+        unsafe { libc::dup2(2, 1) };
+        Box::new(unsafe { std::fs::File::from_raw_fd(copy) })
+    } else {
+        Box::new(std::io::stdout())
+    };
+    std::sync::Arc::new(std::sync::Mutex::new(out))
+}
+
+pub fn run() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    unsafe {
+        libc::mallopt(libc::M_ARENA_MAX, 2);
+    }
+    let out = protocol_out();
+    let mut input = std::io::BufReader::new(std::io::stdin());
+    let start = loop {
+        match ipc::read::<ToWindow>(&mut input) {
+            None => return,
+            Some(Some(ToWindow::Start(start))) => break start,
+            Some(_) => {}
+        }
+    };
+
+    let server = start
+        .server
+        .as_deref()
+        .and_then(|text| Url::parse(text).ok());
+    let mut profile = profile::from_start(&start);
+    let crashed = out.clone();
+    profile.cpu_rendering = software::guard(
+        profile.storage.as_deref(),
+        profile.cpu_rendering,
+        move |on| {
+            host::tell(&crashed, &FromWindow::CpuRendering { on });
+        },
+    );
+    let ours = software::prepare(profile.cpu_rendering);
+    let storage = profile.storage.clone();
+    if profile::wants(std::env::var("SOUNDSCAPE_DEBUG").ok().as_deref()) {
+        for name in &ours {
+            eprintln!("set {name}={}", std::env::var(name).unwrap_or_default());
+        }
+    }
+
+    if let Err(error) = gtk4::init() {
+        eprintln!("Failed to initialize GTK 4: {error}");
+        software::settled(storage.as_deref());
+        host::tell(&out, &FromWindow::Done);
+        return;
+    }
+
+    glib::set_prgname(Some(APP_ID));
+    glib::set_application_name("Soundscape");
+
+    if let Ok(mut signals) = signal_hook::iterator::Signals::new([
+        signal_hook::consts::SIGTERM,
+        signal_hook::consts::SIGINT,
+        signal_hook::consts::SIGHUP,
+    ]) {
+        std::thread::spawn(move || {
+            if signals.forever().next().is_some() {
+                glib::MainContext::default().invoke(|| dispatch(Wake::Quit));
+            }
+        });
+    }
+
+    let answers = out.clone();
+    std::thread::spawn(move || {
+        while let Some(message) = ipc::read::<ToWindow>(&mut input) {
+            let Some(call) = message.and_then(|message| host::call_for(message, &answers)) else {
+                continue;
+            };
+            glib::MainContext::default().invoke(move || dispatch(Wake::Call(call)));
+        }
+        glib::MainContext::default().invoke(|| dispatch(Wake::Quit));
+    });
+
+    let app = gtk4::Application::builder()
+        .application_id(APP_ID)
+        .flags(gio::ApplicationFlags::NON_UNIQUE)
+        .build();
+
+    let state = RefCell::new(Some((out, server, profile, start)));
+    app.connect_activate(move |app| {
+        if SHELL.with(|cell| cell.borrow().is_some()) {
+            return;
+        }
+        let Some((out, server, profile, start)) = state.borrow_mut().take() else {
+            return;
+        };
+        let link = Rc::new(host::Link::new(out, server));
+        let shell = Shell::start(app, profile, Launched { start, link });
+        SHELL.with(|cell| *cell.borrow_mut() = Some(shell.clone()));
+
+        let queued: Vec<Wake> = PENDING.with(|pending| pending.borrow_mut().drain(..).collect());
+        for wake in queued {
+            match wake {
+                Wake::Quit => shell.quit(),
+                Wake::Call(call) => shell.obey(call),
+            }
+        }
+    });
+
+    app.run_with_args::<&str>(&[]);
+    SHELL.with(|cell| cell.borrow_mut().take());
+    software::settled(storage.as_deref());
 }

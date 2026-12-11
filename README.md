@@ -2,7 +2,7 @@
 
 Desktop apps for [Soundscape](https://github.com/novakr12/soundscape) on Linux and Windows:
 
-- **Soundscape Desktop**: your Soundscape server in its own window ([Servo](https://servo.org) on Linux, WebView2 on Windows) with MPRIS/SMTC scrobbling and a floating mini player.
+- **Soundscape Desktop**: your Soundscape server in its own window (GTK 4 + WebKitGTK 6.0 on Linux, WebView2 on Windows) with MPRIS/SMTC scrobbling and a floating mini player.
 - **Soundscape Native**: a lightweight, low-RAM native Rust player built with [iced](https://iced.rs) and `tiny-skia` — no embedded browser engine.
 
 ![Soundscape Desktop showing a Soundscape server](screenshots/home.png)
@@ -53,13 +53,13 @@ Soundscape Native adds `Ctrl+P` or `/` for the quick finder, `Space` for play/pa
 
 ## Build from source
 
-Install Rust, Python 3, a C/C++ compiler, and system development libraries. On Fedora:
+Install Rust, Python 3, a C compiler, and system development libraries. On Fedora:
 
 ```bash
-sudo dnf install gcc gcc-c++ clang cmake m4 gperf python3 dbus-devel freetype-devel fontconfig-devel harfbuzz-devel libunwind-devel mesa-libEGL-devel wayland-devel libxkbcommon-devel libX11-devel gstreamer1-devel gstreamer1-plugins-base-devel gstreamer1-plugins-bad-free-devel gstreamer1-plugins-good
+sudo dnf install gcc pkgconf-pkg-config gtk4-devel webkitgtk6.0-devel glib2-devel wayland-devel libxkbcommon-devel libX11-devel fontconfig-devel gstreamer1-devel gstreamer1-plugins-base gstreamer1-plugins-good
 ```
 
-See [`.github/workflows/ci.yml`](.github/workflows/ci.yml) for Ubuntu packages. Build and run (the first `soundscape-desktop` build compiles Servo):
+See [`.github/workflows/ci.yml`](.github/workflows/ci.yml) for Ubuntu packages. Build and run:
 
 ```bash
 cargo run --release

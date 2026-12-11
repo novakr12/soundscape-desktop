@@ -10,46 +10,30 @@ License:        AGPL-3.0-or-later
 URL:            https://github.com/novakr12/soundscape-desktop
 Source0:        %{name}-%{version}.tar.gz
 Source1:        %{name}-%{version}-vendor.tar.zst
-Source2:        libmozjs-x86_64-unknown-linux-gnu.tar.gz
 
-ExclusiveArch:  x86_64
+ExclusiveArch:  x86_64 aarch64
 
 BuildRequires:  cargo
 BuildRequires:  rust
 BuildRequires:  gcc
-BuildRequires:  gcc-c++
-BuildRequires:  clang
-BuildRequires:  cmake
-BuildRequires:  m4
-BuildRequires:  gperf
-BuildRequires:  python3
 BuildRequires:  pkgconf-pkg-config
-BuildRequires:  dbus-devel
-BuildRequires:  freetype-devel
-BuildRequires:  fontconfig-devel
-BuildRequires:  harfbuzz-devel
-BuildRequires:  libunwind-devel
-BuildRequires:  mesa-libEGL-devel
-BuildRequires:  mesa-libGL-devel
-BuildRequires:  mesa-libGLES-devel
+BuildRequires:  gtk4-devel
+BuildRequires:  webkitgtk6.0-devel
+BuildRequires:  glib2-devel
+BuildRequires:  gstreamer1-devel
 BuildRequires:  wayland-devel
 BuildRequires:  libxkbcommon-devel
 BuildRequires:  libX11-devel
-BuildRequires:  libxcb-devel
-BuildRequires:  xz-devel
-BuildRequires:  systemd-devel
-BuildRequires:  gstreamer1-devel
-BuildRequires:  gstreamer1-plugins-base-devel
-BuildRequires:  gstreamer1-plugins-bad-free-devel
+BuildRequires:  fontconfig-devel
 BuildRequires:  desktop-file-utils
 BuildRequires:  zstd
 
+Requires:       gtk4
+Requires:       webkitgtk6.0
 Requires:       gstreamer1
 Requires:       gstreamer1-plugins-base
 Requires:       gstreamer1-plugins-good
-Requires:       gstreamer1-plugins-bad-free
 Requires:       hicolor-icon-theme
-Requires:       fontconfig
 Requires:       libX11
 Requires:       libX11-xcb
 
@@ -78,7 +62,6 @@ EOF
 unset CFLAGS CXXFLAGS LDFLAGS
 export CARGO_HOME="$(cd ../cargo-home && pwd)"
 export CARGO_NET_OFFLINE=true
-export MOZJS_ARCHIVE=%{SOURCE2}
 export SOUNDSCAPE_VERSION=%{version}
 cargo build -p soundscape-desktop -p soundscape-window --release --locked --offline
 
@@ -124,7 +107,7 @@ desktop-file-validate \
 
 %changelog
 * Thu Dec 10 2026 novakr12 <novakr12@users.noreply.github.com> - 0.17.9-1
-- Add .deb, COPR, AUR packaging support and core updates (0.17.9)
+- Switch Linux window backend to GTK 4 + WebKitGTK 6.0 and add packaging support (0.17.9)
 
 * Thu Dec 10 2026 novakr12 <novakr12@users.noreply.github.com> - 0.17.8-1
 - Initial Fedora COPR package for Soundscape Desktop

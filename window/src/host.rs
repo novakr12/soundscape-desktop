@@ -23,6 +23,7 @@ pub enum Call {
     KeepWindow(i64),
     Theme(bool),
     Font(Option<String>),
+    #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
     Icon(Option<u32>),
     Fullscreen(Option<bool>),
     Exit,
@@ -101,18 +102,6 @@ impl Link {
             return;
         }
         self.send(FromWindow::Hidden { hidden });
-    }
-}
-
-#[cfg(target_os = "linux")]
-pub fn text(value: &servo::JSValue) -> Option<String> {
-    match value {
-        servo::JSValue::String(text) => Some(text.clone()),
-        servo::JSValue::Boolean(on) => Some(on.to_string()),
-        servo::JSValue::Number(number) => Some(number.to_string()),
-        servo::JSValue::Null => Some("null".into()),
-        servo::JSValue::Undefined => Some("undefined".into()),
-        _ => None,
     }
 }
 

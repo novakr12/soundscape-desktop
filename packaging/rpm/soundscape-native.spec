@@ -1,4 +1,5 @@
 %global debug_package %{nil}
+%global _lto_cflags %{nil}
 
 Name:           soundscape-native
 Version:        0.1.8
@@ -36,17 +37,21 @@ Soundscape and Navidrome library as well as local folders, rendered directly
 with iced and tiny-skia without embedding a browser engine.
 
 %prep
-%autosetup -n %{name}-%{version} -a1
-mkdir -p .cargo
-cat > .cargo/config.toml << 'EOF'
+%autosetup -n %{name}-%{version}
+rm -rf ../cargo-vendor ../cargo-home
+tar --zstd -xf %{SOURCE1} -C ..
+mkdir -p ../cargo-home
+cat > ../cargo-home/config.toml << EOF
 [source.crates-io]
 replace-with = "vendored-sources"
 
 [source.vendored-sources]
-directory = "cargo-vendor"
+directory = "$(cd ../cargo-vendor && pwd)"
 EOF
 
 %build
+unset CFLAGS CXXFLAGS LDFLAGS
+export CARGO_HOME="$(cd ../cargo-home && pwd)"
 export CARGO_NET_OFFLINE=true
 export SOUNDSCAPE_VERSION=%{version}
 cargo build -p soundscape-native --release --locked --offline

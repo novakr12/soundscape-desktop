@@ -1,4 +1,5 @@
 %global debug_package %{nil}
+%global _lto_cflags %{nil}
 
 Name:           soundscape-desktop
 Version:        0.17.9
@@ -61,17 +62,21 @@ window and scrobbles what you play from external desktop music players via
 MPRIS.
 
 %prep
-%autosetup -n %{name}-%{version} -a1
-mkdir -p .cargo
-cat > .cargo/config.toml << 'EOF'
+%autosetup -n %{name}-%{version}
+rm -rf ../cargo-vendor ../cargo-home
+tar --zstd -xf %{SOURCE1} -C ..
+mkdir -p ../cargo-home
+cat > ../cargo-home/config.toml << EOF
 [source.crates-io]
 replace-with = "vendored-sources"
 
 [source.vendored-sources]
-directory = "cargo-vendor"
+directory = "$(cd ../cargo-vendor && pwd)"
 EOF
 
 %build
+unset CFLAGS CXXFLAGS LDFLAGS
+export CARGO_HOME="$(cd ../cargo-home && pwd)"
 export CARGO_NET_OFFLINE=true
 export MOZJS_ARCHIVE=%{SOURCE2}
 export SOUNDSCAPE_VERSION=%{version}

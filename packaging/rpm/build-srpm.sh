@@ -72,10 +72,10 @@ if [ "$skip_vendor" = "--skip-vendor" ]; then
     : > "$workdir/libmozjs-x86_64-unknown-linux-gnu.tar.gz"
   fi
 else
-  # Vendor into cargo-vendor/ so tracked vendor/iced_tiny_skia stays untouched.
+  # Vendor into cargo-vendor/ with versioned dirs so inner mozjs_* locks never collide.
   (
     cd "$repo_root"
-    cargo vendor --locked "$workdir/cargo-vendor" >/dev/null
+    cargo vendor --locked --versioned-dirs "$workdir/cargo-vendor" >/dev/null
   )
 
   if [ "$needs_mozjs" -eq 1 ]; then
@@ -87,6 +87,7 @@ else
 
     # Fetch inner crates referenced by mozjs_* bundled Cargo.locks.
     python3 - "$repo_root" "$workdir/cargo-vendor" <<'PY'
+import hashlib
 import importlib.util
 import io
 import json
@@ -111,19 +112,15 @@ for pkg in expanded.get("package", []):
     if pkg.get("source") != mod.CRATES_IO:
         continue
     name, ver, cksum = pkg["name"], pkg["version"], pkg["checksum"]
-    target = vendor_dir / name
-    alt = vendor_dir / f"{name}-{ver}"
-    if target.exists() or alt.exists():
+    dest = vendor_dir / f"{name}-{ver}"
+    if dest.exists():
         continue
     with urllib.request.urlopen(mod.crate_url(name, ver)) as resp:
         data = resp.read()
+    if hashlib.sha256(data).hexdigest() != cksum:
+        raise SystemExit(f"Checksum mismatch for {name} {ver}")
     with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as tf:
         tf.extractall(vendor_dir)
-    if alt.exists() and not target.exists():
-        alt.rename(target)
-        dest = target
-    else:
-        dest = alt if alt.exists() else target
     (dest / ".cargo-checksum.json").write_text(json.dumps({"package": cksum, "files": {}}))
 PY
   fi

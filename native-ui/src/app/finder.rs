@@ -628,8 +628,7 @@ pub fn score_finder_track(query: &str, title: &str, artist: &str) -> f32 {
         800.0
     } else if artist_title_norm == q_norm
         || title_artist_norm == q_norm
-        || (!q_strip.is_empty()
-            && (artist_title_strip == q_strip || title_artist_strip == q_strip))
+        || (!q_strip.is_empty() && (artist_title_strip == q_strip || title_artist_strip == q_strip))
     {
         700.0
     } else if title_norm.starts_with(&q_norm)
@@ -824,7 +823,9 @@ pub fn build_finder_items(
                 existing.track.local_path = track.local_path;
             }
             existing.detail = match &existing.track.album {
-                Some(album) if !album.is_empty() => format!("{} · {}", existing.track.artist, album),
+                Some(album) if !album.is_empty() => {
+                    format!("{} · {}", existing.track.artist, album)
+                }
                 _ => existing.track.artist.clone(),
             };
             by_id.entry(id_key).or_insert(existing_idx);
@@ -877,8 +878,18 @@ pub fn build_finder_items(
     scored_tracks.sort_by(|(score_a, a), (score_b, b)| {
         score_b
             .total_cmp(score_a)
-            .then_with(|| a.track.title.to_lowercase().cmp(&b.track.title.to_lowercase()))
-            .then_with(|| a.track.artist.to_lowercase().cmp(&b.track.artist.to_lowercase()))
+            .then_with(|| {
+                a.track
+                    .title
+                    .to_lowercase()
+                    .cmp(&b.track.title.to_lowercase())
+            })
+            .then_with(|| {
+                a.track
+                    .artist
+                    .to_lowercase()
+                    .cmp(&b.track.artist.to_lowercase())
+            })
             .then_with(|| {
                 a.track
                     .track_id

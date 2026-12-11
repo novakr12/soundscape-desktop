@@ -1,4 +1,6 @@
-use super::bridge::{LinkPolicy, classify_url, history_script};
+use super::bridge::{
+    LinkPolicy, SMOOTH_SCROLL, classify_url, history_script, smooth_scroll_script,
+};
 use url::Url;
 
 #[test]
@@ -7,6 +9,20 @@ fn formats_history_bridge_script() {
         history_script(true, false),
         "window.soundscapeDesktopHistory={back:true,forward:false};window.dispatchEvent(new CustomEvent(\"soundscape-desktop-history\",{detail:window.soundscapeDesktopHistory}));"
     );
+}
+
+#[test]
+fn formats_smooth_scroll_toggle_and_script() {
+    assert_eq!(
+        smooth_scroll_script(true),
+        "window.__soundscapeSmoothScroll=true;if(window.__soundscapeSetSmoothScroll)window.__soundscapeSetSmoothScroll(true);"
+    );
+    assert_eq!(
+        smooth_scroll_script(false),
+        "window.__soundscapeSmoothScroll=false;if(window.__soundscapeSetSmoothScroll)window.__soundscapeSetSmoothScroll(false);"
+    );
+    assert!(SMOOTH_SCROLL.contains("__soundscapeSetSmoothScroll"));
+    assert!(SMOOTH_SCROLL.contains("requestAnimationFrame"));
 }
 
 #[test]

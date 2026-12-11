@@ -23,8 +23,8 @@ refresh() {
   fi
 }
 
-find_flatpak_export() {
-  for root in "$data/flatpak/exports/share" /var/lib/flatpak/exports/share; do
+find_system_or_flatpak() {
+  for root in "$data/flatpak/exports/share" /var/lib/flatpak/exports/share /usr/local/share /usr/share; do
     if [ -e "$root/$1" ]; then
       echo "$root/$1"
       return 0
@@ -34,7 +34,7 @@ find_flatpak_export() {
 }
 
 find_source() {
-  if find_flatpak_export "$1"; then
+  if find_system_or_flatpak "$1"; then
     return 0
   fi
   if [ -e "$data/$1" ]; then
@@ -48,7 +48,7 @@ find_source() {
 [ $# -eq 1 ] || usage
 
 if [ "${1,,}" = reset ] || [ "${1,,}" = green ]; then
-  if find_flatpak_export "applications/$app.desktop" >/dev/null; then
+  if find_system_or_flatpak "applications/$app.desktop" >/dev/null; then
     rm -f "$launcher"
   elif [ -f "$launcher" ]; then
     tmp=$(mktemp "$data/applications/.$app.XXXXXX")

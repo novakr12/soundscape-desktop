@@ -5,6 +5,7 @@ use url::Url;
 pub const HANDLER_NAME: &str = "soundscape";
 pub const WINDOW_KEY_PREFIX: &str = "soundscape-window-key ";
 pub const COPY_PREFIX: &str = "soundscape-copy ";
+pub const SMOOTH_SCROLL: &str = include_str!("smooth_scroll.js");
 
 pub const LINUX_BRIDGE: &str = r#"(() => {
   if (window.top !== window) return;
@@ -33,6 +34,12 @@ pub const LINUX_BRIDGE: &str = r#"(() => {
     window.navigation.addEventListener("currententrychange", pushHistory);
   }
 })();"#;
+
+pub fn smooth_scroll_script(on: bool) -> String {
+    format!(
+        "window.__soundscapeSmoothScroll={on};if(window.__soundscapeSetSmoothScroll)window.__soundscapeSetSmoothScroll({on});"
+    )
+}
 
 pub fn history_script(back: bool, forward: bool) -> String {
     format!(

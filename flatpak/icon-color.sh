@@ -44,13 +44,13 @@ case "${1,,}" in
 esac
 
 find_export() {
-  for root in "$data/flatpak/exports/share" /var/lib/flatpak/exports/share; do
+  for root in "$data/flatpak/exports/share" /var/lib/flatpak/exports/share /usr/local/share /usr/share; do
     if [ -e "$root/$1" ]; then
       echo "$root/$1"
       return
     fi
   done
-  echo "Soundscape Desktop isn't installed with Flatpak here." >&2
+  echo "Soundscape Desktop isn't installed here." >&2
   exit 1
 }
 

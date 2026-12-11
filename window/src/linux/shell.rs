@@ -25,6 +25,22 @@ fn backdrop_rgba(dark: bool) -> gdk::RGBA {
     gdk::RGBA::new(r as f32, g as f32, b as f32, a as f32)
 }
 
+fn apply_gtk_color_scheme(dark: bool) {
+    let Some(gtk_settings) = gtk4::Settings::default() else {
+        return;
+    };
+    // GTK 4.20 deprecated gtk-application-prefer-dark-theme in favor of gtk-interface-color-scheme
+    // (2 = Dark, 3 = Light); resolve at runtime so older GTK 4 releases keep compiling and working.
+    if let Some(pspec) = gtk_settings.find_property("gtk-interface-color-scheme")
+        && let Some(enum_class) = glib::EnumClass::with_type(pspec.value_type())
+        && let Some(val) = enum_class.to_value(if dark { 2 } else { 3 })
+    {
+        gtk_settings.set_property_from_value("gtk-interface-color-scheme", &val);
+        return;
+    }
+    gtk_settings.set_gtk_application_prefer_dark_theme(dark);
+}
+
 fn notice() -> Url {
     soundscape_protocol::setup::page("", None)
 }
@@ -66,9 +82,7 @@ impl Shell {
         let start = launched.start;
         let debug = profile::wants(std::env::var("SOUNDSCAPE_DEBUG").ok().as_deref());
 
-        if let Some(gtk_settings) = gtk4::Settings::default() {
-            gtk_settings.set_gtk_application_prefer_dark_theme(profile.dark);
-        }
+        apply_gtk_color_scheme(profile.dark);
 
         let settings = Settings::builder()
             .enable_javascript(true)
@@ -196,6 +210,8 @@ impl Shell {
             self.scripts.add_script(&script);
         };
         add(LINUX_BRIDGE);
+        add(&bridge::smooth_scroll_script(self.smooth.get()));
+        add(bridge::SMOOTH_SCROLL);
         add(&soundscape_protocol::same_window_script());
         add(VALVE);
         add(&font::page_script(self.desktop_font.borrow().as_deref()));
@@ -666,6 +682,8 @@ impl Shell {
                 if let Some(settings) = webkit6::prelude::WebViewExt::settings(&self.webview) {
                     settings.set_enable_smooth_scrolling(on);
                 }
+                self.install_scripts();
+                self.eval(&bridge::smooth_scroll_script(on));
             }
             host::Call::Memory(mb) => {
                 self.memory_limit.set(mb);
@@ -679,9 +697,7 @@ impl Shell {
                 .is_none()
                 {
                     self.dark.set(dark);
-                    if let Some(gtk_settings) = gtk4::Settings::default() {
-                        gtk_settings.set_gtk_application_prefer_dark_theme(dark);
-                    }
+                    apply_gtk_color_scheme(dark);
                     self.webview.set_background_color(&backdrop_rgba(dark));
                 }
             }

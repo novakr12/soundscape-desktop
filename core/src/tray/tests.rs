@@ -240,3 +240,116 @@ fn escapes_ampersands_for_windows_tray_menus() {
     assert_eq!(escape_mnemonic("Plain"), "Plain");
     assert!(window_picture(None).is_some());
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn syncs_and_resets_launcher_icon_in_temp_tree() {
+    use super::launcher::{sync_launcher_icon_in, OVERRIDE_MARKER};
+    use std::fs;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    let unique = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let root = std::env::temp_dir().join(format!(
+        "soundscape-launcher-test-{}-{unique}",
+        std::process::id()
+    ));
+    let data_home = root.join("data_home");
+    let sys_share = root.join("usr_share");
+    let sys_apps = sys_share.join("applications");
+    let app_id = "io.github.novakr12.SoundscapeDesktop";
+    let dir_name = "soundscape";
+
+    // No system desktop entry yet -> does nothing.
+    assert!(!sync_launcher_icon_in(
+        &data_home,
+        std::slice::from_ref(&sys_share),
+        app_id,
+        dir_name,
+        Some(0x3b82f6)
+    ));
+    assert!(!data_home.exists());
+
+    fs::create_dir_all(&sys_apps).unwrap();
+    let sys_desktop = sys_apps.join(format!("{app_id}.desktop"));
+    fs::write(
+        &sys_desktop,
+        "[Desktop Entry]\nType=Application\nName=Soundscape\nExec=soundscape-desktop\nIcon=io.github.novakr12.SoundscapeDesktop\n",
+    )
+    .unwrap();
+
+    // Applies accent and creates tinted SVG + override desktop file.
+    assert!(sync_launcher_icon_in(
+        &data_home,
+        std::slice::from_ref(&sys_share),
+        app_id,
+        dir_name,
+        Some(0x3b82f6)
+    ));
+    let icon_dir = data_home.join("icons").join(dir_name);
+    let blue_svg = icon_dir.join("soundscape-3b82f6.svg");
+    let override_desktop = data_home
+        .join("applications")
+        .join(format!("{app_id}.desktop"));
+    let svg_text = fs::read_to_string(&blue_svg).unwrap();
+    assert!(!svg_text.contains("#05B851"));
+    assert!(!svg_text.contains("#00FF66"));
+    let desktop_text = fs::read_to_string(&override_desktop).unwrap();
+    assert!(desktop_text.contains("Exec=soundscape-desktop"));
+    assert!(desktop_text.contains(&format!("Icon={}", blue_svg.display())));
+    assert!(desktop_text.contains(OVERRIDE_MARKER));
+
+    // Idempotent second call returns false.
+    assert!(!sync_launcher_icon_in(
+        &data_home,
+        std::slice::from_ref(&sys_share),
+        app_id,
+        dir_name,
+        Some(0x3b82f6)
+    ));
+
+    // Changing accent removes old SVG and writes the new one.
+    assert!(sync_launcher_icon_in(
+        &data_home,
+        std::slice::from_ref(&sys_share),
+        app_id,
+        dir_name,
+        Some(0xef4444)
+    ));
+    let red_svg = icon_dir.join("soundscape-ef4444.svg");
+    assert!(!blue_svg.exists());
+    assert!(red_svg.exists());
+    let desktop_text = fs::read_to_string(&override_desktop).unwrap();
+    assert!(desktop_text.contains(&format!("Icon={}", red_svg.display())));
+
+    // Resetting removes override desktop and icon_dir.
+    assert!(sync_launcher_icon_in(
+        &data_home,
+        std::slice::from_ref(&sys_share),
+        app_id,
+        dir_name,
+        None
+    ));
+    assert!(!override_desktop.exists());
+    assert!(!icon_dir.exists());
+
+    // Resetting does NOT remove a user-authored desktop entry lacking our marker/icon_dir.
+    fs::create_dir_all(override_desktop.parent().unwrap()).unwrap();
+    fs::write(
+        &override_desktop,
+        "[Desktop Entry]\nType=Application\nExec=custom-soundscape\nIcon=custom\n",
+    )
+    .unwrap();
+    assert!(!sync_launcher_icon_in(
+        &data_home,
+        std::slice::from_ref(&sys_share),
+        app_id,
+        dir_name,
+        None
+    ));
+    assert!(override_desktop.exists());
+
+    let _ = fs::remove_dir_all(&root);
+}

@@ -103,6 +103,7 @@ impl DesktopBridge {
         let tray_slot = tray_handle.clone();
         let icons = soundscape_core::tray::icons(accent);
         soundscape_core::host::async_runtime::spawn(async move {
+            soundscape_core::tray::sync_launcher_icon(INSTANCE_BUS, "soundscape-native", accent);
             let tray = NativeTray {
                 tx: tray_tx,
                 summary: TraySummary::default(),
@@ -266,16 +267,17 @@ impl DesktopBridge {
 
     #[cfg(target_os = "linux")]
     pub fn recolor(&self, accent: Option<u32>) {
-        let Some(handle) = self.tray_handle.get().cloned() else {
-            return;
-        };
+        let tray_handle = self.tray_handle.get().cloned();
         let fresh = soundscape_core::tray::icons(accent);
         soundscape_core::host::async_runtime::spawn(async move {
-            handle
-                .update(move |tray: &mut NativeTray| {
-                    tray.icons = fresh;
-                })
-                .await;
+            soundscape_core::tray::sync_launcher_icon(INSTANCE_BUS, "soundscape-native", accent);
+            if let Some(handle) = tray_handle {
+                handle
+                    .update(move |tray: &mut NativeTray| {
+                        tray.icons = fresh;
+                    })
+                    .await;
+            }
         });
     }
 

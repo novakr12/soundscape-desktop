@@ -42,6 +42,12 @@ pub fn icons(accent: Option<u32>) -> Vec<Icon> {
 }
 
 pub fn recolor(accent: Option<u32>) {
+    async_runtime::spawn(async move {
+        let _ = tokio::task::spawn_blocking(move || {
+            super::launcher::sync_launcher_icon(crate::IDENTIFIER, "soundscape", accent);
+        })
+        .await;
+    });
     let Some(handle) = HANDLE.get() else {
         return;
     };
@@ -227,12 +233,17 @@ impl ksni::Tray for SoundscapeTray {
 }
 
 pub fn create(app: &AppHandle) {
+    let accent = app.state::<AppState>().config().icon_accent;
     let tray = SoundscapeTray {
         app: app.clone(),
         view: view(app),
-        icons: icons(app.state::<AppState>().config().icon_accent),
+        icons: icons(accent),
     };
     async_runtime::spawn(async move {
+        let _ = tokio::task::spawn_blocking(move || {
+            super::launcher::sync_launcher_icon(crate::IDENTIFIER, "soundscape", accent);
+        })
+        .await;
         let spawned = tray
             .disable_dbus_name(crate::autostart::in_flatpak())
             .assume_sni_available(true)

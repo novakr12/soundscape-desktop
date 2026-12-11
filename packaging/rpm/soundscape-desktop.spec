@@ -2,7 +2,7 @@
 %global _lto_cflags %{nil}
 
 Name:           soundscape-desktop
-Version:        0.17.9
+Version:        0.17.10
 Release:        1%{?dist}
 Summary:        Desktop app and scrobbler for your Soundscape server
 
@@ -106,6 +106,9 @@ desktop-file-validate \
 %{_datadir}/icons/hicolor/512x512/apps/io.github.novakr12.SoundscapeDesktop.png
 
 %changelog
+* Fri Dec 11 2026 novakr12 <novakr12@users.noreply.github.com> - 0.17.10-1
+- Add Chromium-style smooth wheel scrolling, GTK 4.20 color scheme support, and automatic launcher icon sync (0.17.10)
+
 * Thu Dec 10 2026 novakr12 <novakr12@users.noreply.github.com> - 0.17.9-1
 - Switch Linux window backend to GTK 4 + WebKitGTK 6.0 and add packaging support (0.17.9)
 

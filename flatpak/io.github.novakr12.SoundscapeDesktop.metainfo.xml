@@ -98,6 +98,15 @@
   </supports>
 
   <releases>
+    <release version="0.17.10" date="2026-12-11">
+      <description>
+        <ul>
+          <li>Add Chromium-style smooth mouse-wheel scrolling to the GTK 4 and WebKitGTK 6.0 Linux window backend</li>
+          <li>Use the GTK 4.20+ gtk-interface-color-scheme setting when available to avoid deprecation warnings while preserving GTK 4.10–4.19 compatibility</li>
+          <li>Automatically recolor and reset the Linux desktop launcher icon for non-Flatpak installs when changing accent colors in Settings</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.17.9" date="2026-12-10">
       <description>
         <ul>

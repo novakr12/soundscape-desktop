@@ -9,7 +9,7 @@ use iced::widget::{
 };
 use iced::{Alignment, Element, Fill, Padding, Task};
 use soundscape_core::native::Track;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 const FINDER_DEBOUNCE_MS: u64 = 100;
@@ -531,6 +531,142 @@ pub fn fuzzy_score(query: &str, text: &str) -> Option<f32> {
     Some(score - first_idx * 0.25 - extra_len * 0.02)
 }
 
+fn normalize_finder_text(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut last_space = true;
+    for ch in text.to_lowercase().chars() {
+        let mapped = match ch {
+            '‘' | '’' | '`' => '\'',
+            '‐' | '‑' | '–' | '—' => '-',
+            _ => ch,
+        };
+        if mapped.is_whitespace() {
+            if !last_space {
+                out.push(' ');
+                last_space = true;
+            }
+        } else {
+            out.push(mapped);
+            last_space = false;
+        }
+    }
+    if out.ends_with(' ') {
+        out.pop();
+    }
+    out
+}
+
+fn strip_finder_punct(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut last_space = true;
+    for ch in normalize_finder_text(text).chars() {
+        if ch.is_alphanumeric() {
+            out.push(ch);
+            last_space = false;
+        } else if ch.is_whitespace() && !last_space {
+            out.push(' ');
+            last_space = true;
+        }
+    }
+    if out.ends_with(' ') {
+        out.pop();
+    }
+    out
+}
+
+fn tokenize_finder(text: &str) -> Vec<String> {
+    normalize_finder_text(text)
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+fn all_tokens_match(query_tokens: &[String], target_tokens: &[String]) -> (bool, bool) {
+    if query_tokens.is_empty() {
+        return (false, false);
+    }
+    let exact = query_tokens
+        .iter()
+        .all(|qt| target_tokens.iter().any(|tt| tt == qt));
+    if exact {
+        return (true, true);
+    }
+    let prefix = query_tokens
+        .iter()
+        .all(|qt| target_tokens.iter().any(|tt| tt.starts_with(qt)));
+    (false, prefix)
+}
+
+fn squash_fuzzy(score: Option<f32>) -> f32 {
+    match score {
+        Some(s) if s > 0.0 => (10.0 * s) / (s + 20.0),
+        _ => 0.0,
+    }
+}
+
+pub fn score_finder_track(query: &str, title: &str, artist: &str) -> f32 {
+    let q_norm = normalize_finder_text(query);
+    if q_norm.is_empty() {
+        return 0.0;
+    }
+    let q_strip = strip_finder_punct(query);
+    let q_tokens = tokenize_finder(query);
+
+    let title_norm = normalize_finder_text(title);
+    let title_strip = strip_finder_punct(title);
+    let artist_title_raw = format!("{artist} {title}");
+    let title_artist_raw = format!("{title} {artist}");
+    let artist_title_norm = normalize_finder_text(&artist_title_raw);
+    let title_artist_norm = normalize_finder_text(&title_artist_raw);
+    let artist_title_strip = strip_finder_punct(&artist_title_raw);
+    let title_artist_strip = strip_finder_punct(&title_artist_raw);
+
+    let tier = if title_norm == q_norm {
+        1000.0
+    } else if !q_strip.is_empty() && title_strip == q_strip {
+        800.0
+    } else if artist_title_norm == q_norm
+        || title_artist_norm == q_norm
+        || (!q_strip.is_empty()
+            && (artist_title_strip == q_strip || title_artist_strip == q_strip))
+    {
+        700.0
+    } else if title_norm.starts_with(&q_norm)
+        || (!q_strip.is_empty() && title_strip.starts_with(&q_strip))
+    {
+        500.0
+    } else if title_norm.contains(&q_norm)
+        || (!q_strip.is_empty() && title_strip.contains(&q_strip))
+    {
+        350.0
+    } else {
+        let title_tokens = tokenize_finder(title);
+        let (title_exact, title_prefix) = all_tokens_match(&q_tokens, &title_tokens);
+        if title_exact {
+            300.0
+        } else if title_prefix {
+            200.0
+        } else {
+            let mut combined_tokens = title_tokens;
+            combined_tokens.extend(tokenize_finder(artist));
+            let (both_exact, both_prefix) = all_tokens_match(&q_tokens, &combined_tokens);
+            if both_exact {
+                180.0
+            } else if both_prefix {
+                120.0
+            } else {
+                0.0
+            }
+        }
+    };
+
+    let length_penalty = ((title_norm.chars().count() as f32) * 0.04).min(5.0);
+    tier + squash_fuzzy(fuzzy_score(query, title))
+        + 0.25 * squash_fuzzy(fuzzy_score(query, &artist_title_raw))
+        - length_penalty
+}
+
 pub fn build_finder_items(
     query: &str,
     results: &FinderResponse,
@@ -626,20 +762,139 @@ pub fn build_finder_items(
         .iter()
         .any(|p| p.title.to_lowercase().starts_with(&wanted_lower));
 
-    let mut music_items = Vec::new();
-    let mut seen_song_ids: HashSet<String> = HashSet::new();
-    let mut seen_song_meta: HashSet<(String, String)> = HashSet::new();
+    struct TrackCandidate {
+        kind_label: &'static str,
+        track: Track,
+        detail: String,
+    }
+
+    let mut candidates: Vec<TrackCandidate> = Vec::new();
+    let mut by_id: HashMap<String, usize> = HashMap::new();
+    let mut by_meta: HashMap<(String, String), usize> = HashMap::new();
 
     for song in &results.songs {
         let track = song.to_native();
-        seen_song_ids.insert(track.track_id.to_lowercase());
-        seen_song_meta.insert((track.artist.to_lowercase(), track.title.to_lowercase()));
-        music_items.push(FinderEntry {
-            title: track.title.clone(),
-            detail: track.artist.clone(),
+        let id_key = track
+            .song_id
+            .as_deref()
+            .unwrap_or(&track.track_id)
+            .to_lowercase();
+        let meta_key = (track.artist.to_lowercase(), track.title.to_lowercase());
+        if by_id.contains_key(&id_key) || by_meta.contains_key(&meta_key) {
+            continue;
+        }
+        let idx = candidates.len();
+        by_id.insert(id_key, idx);
+        by_meta.insert(meta_key, idx);
+        let detail = track.artist.clone();
+        candidates.push(TrackCandidate {
             kind_label: "Song",
-            cover: track.cover.clone(),
-            kind: FinderEntryKind::Song(track),
+            track,
+            detail,
+        });
+    }
+
+    let secondary_lib: Vec<Track> = results
+        .library
+        .iter()
+        .map(api::FinderLibrarySong::to_native)
+        .collect();
+    for track in merge_finder_tracks(library, &secondary_lib) {
+        let id_key = track
+            .song_id
+            .as_deref()
+            .unwrap_or(&track.track_id)
+            .to_lowercase();
+        let meta_key = (track.artist.to_lowercase(), track.title.to_lowercase());
+        if let Some(&existing_idx) = by_id.get(&id_key).or_else(|| by_meta.get(&meta_key)) {
+            let existing = &mut candidates[existing_idx];
+            if existing.track.song_id.is_none() {
+                existing.track.song_id = track.song_id;
+            }
+            if existing.track.album.is_none() {
+                existing.track.album = track.album;
+            }
+            if existing.track.duration.is_none() {
+                existing.track.duration = track.duration;
+            }
+            if existing.track.cover.is_none() {
+                existing.track.cover = track.cover;
+            }
+            if existing.track.local_path.is_none() {
+                existing.track.local_path = track.local_path;
+            }
+            existing.detail = match &existing.track.album {
+                Some(album) if !album.is_empty() => format!("{} · {}", existing.track.artist, album),
+                _ => existing.track.artist.clone(),
+            };
+            by_id.entry(id_key).or_insert(existing_idx);
+            by_meta.entry(meta_key).or_insert(existing_idx);
+            continue;
+        }
+        let idx = candidates.len();
+        by_id.insert(id_key, idx);
+        by_meta.insert(meta_key, idx);
+        let detail = match &track.album {
+            Some(album) if !album.is_empty() => format!("{} · {}", track.artist, album),
+            _ => track.artist.clone(),
+        };
+        candidates.push(TrackCandidate {
+            kind_label: "Library",
+            track,
+            detail,
+        });
+    }
+
+    for entry in local_tracks {
+        let haystack = match &entry.track.album {
+            Some(album) if !album.is_empty() => {
+                format!("{} {} {}", entry.track.title, entry.track.artist, album)
+            }
+            _ => format!("{} {}", entry.track.title, entry.track.artist),
+        };
+        if fuzzy_score(wanted, &haystack).is_none() {
+            continue;
+        }
+        let track = entry.track.clone();
+        let detail = match &track.album {
+            Some(album) if !album.is_empty() => format!("{} · {}", track.artist, album),
+            _ => track.artist.clone(),
+        };
+        candidates.push(TrackCandidate {
+            kind_label: "Local",
+            track,
+            detail,
+        });
+    }
+
+    let mut scored_tracks: Vec<(f32, TrackCandidate)> = candidates
+        .into_iter()
+        .map(|candidate| {
+            let score = score_finder_track(wanted, &candidate.track.title, &candidate.track.artist);
+            (score, candidate)
+        })
+        .collect();
+    scored_tracks.sort_by(|(score_a, a), (score_b, b)| {
+        score_b
+            .total_cmp(score_a)
+            .then_with(|| a.track.title.to_lowercase().cmp(&b.track.title.to_lowercase()))
+            .then_with(|| a.track.artist.to_lowercase().cmp(&b.track.artist.to_lowercase()))
+            .then_with(|| {
+                a.track
+                    .track_id
+                    .to_lowercase()
+                    .cmp(&b.track.track_id.to_lowercase())
+            })
+    });
+
+    let mut music_items = Vec::new();
+    for (_, candidate) in scored_tracks.into_iter().take(MAX_FINDER_LIBRARY_ITEMS) {
+        music_items.push(FinderEntry {
+            title: candidate.track.title.clone(),
+            detail: candidate.detail,
+            kind_label: candidate.kind_label,
+            cover: candidate.track.cover.clone(),
+            kind: FinderEntryKind::Song(candidate.track),
         });
     }
 
@@ -677,64 +932,6 @@ pub fn build_finder_items(
                 title: album.title.clone(),
                 cover: album.cover.clone(),
             },
-        });
-    }
-
-    let secondary_lib: Vec<Track> = results
-        .library
-        .iter()
-        .map(api::FinderLibrarySong::to_native)
-        .collect();
-    for track in merge_finder_tracks(library, &secondary_lib) {
-        let id_key = track
-            .song_id
-            .as_deref()
-            .unwrap_or(&track.track_id)
-            .to_lowercase();
-        let meta_key = (track.artist.to_lowercase(), track.title.to_lowercase());
-        if seen_song_ids.contains(&id_key) || seen_song_meta.contains(&meta_key) {
-            continue;
-        }
-        seen_song_ids.insert(id_key);
-        seen_song_meta.insert(meta_key);
-        let detail = match &track.album {
-            Some(album) if !album.is_empty() => format!("{} · {}", track.artist, album),
-            _ => track.artist.clone(),
-        };
-        music_items.push(FinderEntry {
-            title: track.title.clone(),
-            detail,
-            kind_label: "Library",
-            cover: track.cover.clone(),
-            kind: FinderEntryKind::Song(track),
-        });
-    }
-
-    let mut local_matches: Vec<(f32, &soundscape_core::native::LocalTrack)> = local_tracks
-        .iter()
-        .filter_map(|entry| {
-            let haystack = match &entry.track.album {
-                Some(album) if !album.is_empty() => {
-                    format!("{} {} {}", entry.track.title, entry.track.artist, album)
-                }
-                _ => format!("{} {}", entry.track.title, entry.track.artist),
-            };
-            fuzzy_score(wanted, &haystack).map(|score| (score, entry))
-        })
-        .collect();
-    local_matches.sort_by(|(a, _), (b, _)| b.total_cmp(a));
-    for (_, entry) in local_matches.into_iter().take(12) {
-        let track = entry.track.clone();
-        let detail = match &track.album {
-            Some(album) if !album.is_empty() => format!("{} · {}", track.artist, album),
-            _ => track.artist.clone(),
-        };
-        music_items.push(FinderEntry {
-            title: track.title.clone(),
-            detail,
-            kind_label: "Local",
-            cover: track.cover.clone(),
-            kind: FinderEntryKind::Song(track),
         });
     }
 
@@ -872,11 +1069,73 @@ mod tests {
         assert_eq!(page_first[0].kind_label, "Page");
 
         let music_first = build_finder_items("mag", &resp, &lib, &playlists, &[]);
-        assert_eq!(music_first[0].kind_label, "Song");
+        assert_eq!(music_first[0].kind_label, "Library");
+        assert_eq!(music_first[0].title, "Death & Romance");
         assert!(
             music_first
                 .iter()
-                .any(|e| e.title == "Death & Romance" && e.kind_label == "Library")
+                .any(|e| e.title == "Settings Song" && e.kind_label == "Song")
         );
+    }
+
+    #[test]
+    fn ranks_played_unplayed_and_local_tracks_equally() {
+        let mut resp = FinderResponse::default();
+        resp.songs.push(api::FinderSong {
+            track_id: "played-1".into(),
+            title: "Eternal War".into(),
+            artist: "Bolt Thrower".into(),
+            cover: None,
+            plays: 99,
+        });
+        resp.songs.push(api::FinderSong {
+            track_id: "played-tie".into(),
+            title: "Alpha".into(),
+            artist: "Artist B".into(),
+            cover: None,
+            plays: 50,
+        });
+
+        let lib = vec![Track {
+            track_id: "lib-war".into(),
+            song_id: Some("nav-war".into()),
+            title: "War".into(),
+            artist: "Heaven Pierce Her".into(),
+            album: None,
+            cover: None,
+            gain: None,
+            duration: None,
+            local_path: None,
+        }];
+
+        let local = vec![soundscape_core::native::LocalTrack {
+            folder: "/music".into(),
+            file_name: "alpha.flac".into(),
+            track_number: None,
+            disc_number: None,
+            track: Track {
+                track_id: "local:alpha".into(),
+                song_id: None,
+                title: "Alpha".into(),
+                artist: "Artist A".into(),
+                album: None,
+                cover: None,
+                gain: None,
+                duration: None,
+                local_path: Some("/music/alpha.flac".into()),
+            },
+        }];
+
+        let war_items = build_finder_items("war", &resp, &lib, &[], &local);
+        assert_eq!(war_items[0].title, "War");
+        assert_eq!(war_items[0].kind_label, "Library");
+        assert_eq!(war_items[1].title, "Eternal War");
+        assert_eq!(war_items[1].kind_label, "Song");
+
+        let alpha_items = build_finder_items("alpha", &resp, &lib, &[], &local);
+        assert_eq!(alpha_items[0].kind_label, "Local");
+        assert_eq!(alpha_items[0].detail, "Artist A");
+        assert_eq!(alpha_items[1].kind_label, "Song");
+        assert_eq!(alpha_items[1].detail, "Artist B");
     }
 }

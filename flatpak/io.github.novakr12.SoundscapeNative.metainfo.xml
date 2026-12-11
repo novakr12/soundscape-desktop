@@ -34,6 +34,13 @@
   <content_rating type="oars-1.1" />
 
   <releases>
+    <release version="0.1.10" date="2026-12-11">
+      <description>
+        <ul>
+          <li>Rank played, unplayed Navidrome library, and local tracks equally in the Ctrl+P fuzzy finder by match quality instead of preferring played tracks</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.1.9" date="2026-12-11">
       <description>
         <ul>

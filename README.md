@@ -36,6 +36,16 @@ flatpak install --user soundscape-native-<version>-x86_64.flatpak
 
 On first launch, enter your Soundscape server address, log in, and approve the connection. To match the Flatpak launcher icon to your accent color, download [`flatpak/icon-color.sh`](flatpak/icon-color.sh) and run `bash icon-color.sh <color|#rrggbb>` (`green` resets) — or use [`flatpak/icon-color-native.sh`](flatpak/icon-color-native.sh) for Soundscape Native.
 
+### NVIDIA high-refresh displays (Linux)
+
+On Linux systems with an NVIDIA GPU on high-refresh-rate displays (120 Hz+), WebKitGTK may lock smooth scrolling and animations to ~60 Hz if the kernel driver does not expose VBlank events. If you experience 60 fps-capped scrolling in Soundscape Desktop, you can optionally enable the experimental NVIDIA DRM VBlank kernel parameter (at your own discretion; kernel updates apply cleanly with `grubby`):
+
+```bash
+sudo grubby --update-kernel=ALL --args="nvidia_drm.vblank=1"
+```
+
+Reboot for the kernel parameter to take effect.
+
 ## Shortcuts
 
 Soundscape Desktop:

@@ -2,7 +2,7 @@
 %global _lto_cflags %{nil}
 
 Name:           soundscape-native
-Version:        0.1.9
+Version:        0.1.10
 Release:        1%{?dist}
 Summary:        Low-RAM native desktop player for Soundscape
 
@@ -88,6 +88,9 @@ desktop-file-validate \
 %{_datadir}/icons/hicolor/512x512/apps/io.github.novakr12.SoundscapeNative.png
 
 %changelog
+* Fri Dec 11 2026 novakr12 <novakr12@users.noreply.github.com> - 0.1.10-1
+- Rank played, unplayed Navidrome library, and local tracks equally in fuzzy finder (0.1.10)
+
 * Fri Dec 11 2026 novakr12 <novakr12@users.noreply.github.com> - 0.1.9-1
 - Add automatic non-Flatpak launcher icon recoloring on accent change (0.1.9)
 

@@ -1,10 +1,12 @@
 use crate::api::RadioSeed;
 use crate::app::{App, Message};
-use crate::drag_list::drag_list;
+use crate::drag_list::{drag_list, drag_list_from};
 use crate::icons::{self, Icon};
+use crate::one_line::one_line;
 use crate::smooth_scroll::smooth_scroll;
 use crate::theme;
-use iced::widget::{button, column, container, row, scrollable, text};
+use crate::virtual_list::{OVERSCAN_ROWS, VIRTUALIZE_THRESHOLD, VisibleWindow, visible_window};
+use iced::widget::{Column, button, column, container, row, scrollable, space, text};
 use iced::{Alignment, Element, Fill};
 
 impl App {
@@ -76,8 +78,28 @@ impl App {
             )
             .into()
         } else {
-            let mut rows = Vec::with_capacity(self.queue_tracks.len());
-            for (i, track) in self.queue_tracks.iter().enumerate() {
+            let total = self.queue_tracks.len();
+            let virtualized = total > VIRTUALIZE_THRESHOLD;
+            let win = if virtualized {
+                visible_window(
+                    total,
+                    66.0,
+                    0.0,
+                    self.queue_scroll,
+                    self.window.height,
+                    OVERSCAN_ROWS,
+                )
+            } else {
+                VisibleWindow {
+                    start: 0,
+                    end: total,
+                    top_spacer: 0.0,
+                    bottom_spacer: 0.0,
+                }
+            };
+            let mut rows = Vec::with_capacity(win.end.saturating_sub(win.start));
+            for (offset, track) in self.queue_tracks[win.start..win.end].iter().enumerate() {
+                let i = win.start + offset;
                 let is_current = current_idx == Some(i);
                 let mut controls = row![].spacing(4).align_y(Alignment::Center);
                 if i > 0 {
@@ -87,7 +109,7 @@ impl App {
                             .on_press(Message::QueueMove(i, i - 1)),
                     );
                 }
-                if i + 1 < self.queue_tracks.len() {
+                if i + 1 < total {
                     controls = controls.push(
                         button(text("↓").size(12))
                             .style(theme::ghost_button)
@@ -103,7 +125,7 @@ impl App {
                     );
                 }
 
-                let q_title_label = text(&track.title).size(14).color(if is_current {
+                let q_title_label = one_line(track.title.clone()).size(14).color(if is_current {
                     theme.palette().primary
                 } else {
                     theme.palette().text
@@ -118,7 +140,7 @@ impl App {
                 .on_press(Message::OpenSong(track.clone()));
 
                 let mut row_items = row![].spacing(10).align_y(Alignment::Center);
-                if self.queue_tracks.len() >= 2 {
+                if total >= 2 {
                     row_items = row_items
                         .push(container(icons::icon(Icon::Grip, 14.0, muted)).padding([0, 4]));
                 }
@@ -127,7 +149,7 @@ impl App {
                     .push(
                         column![
                             q_title_btn,
-                            button(text(&track.artist).size(12))
+                            button(one_line(track.artist.clone()).size(12))
                                 .style(theme::link_button)
                                 .padding(0)
                                 .on_press(Message::OpenArtist {
@@ -153,17 +175,41 @@ impl App {
                 rows.push(
                     container(row_items)
                         .width(Fill)
+                        .height(58.0)
                         .padding([8, 10])
                         .style(theme::song_row(is_current))
                         .into(),
                 );
             }
 
+            let list_content: Element<'_, Message> = if virtualized {
+                let mut wrapped = Column::new().spacing(0);
+                if win.top_spacer > 0.0 {
+                    wrapped = wrapped.push(space().height(win.top_spacer));
+                }
+                wrapped = wrapped.push(drag_list_from(
+                    rows,
+                    8.0,
+                    accent,
+                    win.start,
+                    Message::QueueMove,
+                ));
+                if win.bottom_spacer > 0.0 {
+                    wrapped = wrapped.push(space().height(win.bottom_spacer));
+                }
+                wrapped.into()
+            } else {
+                drag_list(rows, 8.0, accent, Message::QueueMove)
+            };
+
             smooth_scroll(
-                scrollable(drag_list(rows, 8.0, accent, Message::QueueMove))
+                scrollable(list_content)
                     .direction(scrollable::Direction::Vertical(
                         scrollable::Scrollbar::default().spacing(10),
                     ))
+                    .on_scroll(|vp| {
+                        Message::QueueScrolled(vp.absolute_offset().y, vp.bounds().height)
+                    })
                     .height(Fill),
             )
         };

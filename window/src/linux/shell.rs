@@ -351,6 +351,7 @@ impl Shell {
 
         let s = self.clone();
         self.window.connect_close_request(move |_| {
+            s.hide_window();
             s.link.send(FromWindow::Close);
             glib::Propagation::Stop
         });

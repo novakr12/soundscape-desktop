@@ -91,6 +91,7 @@ impl Engine {
                     album.as_deref(),
                     cover.as_deref(),
                 );
+                queue.bump();
             }
             Command::Enqueue(track, next) => {
                 let mut queue = self.queue.locked();
@@ -105,8 +106,10 @@ impl Engine {
                 }
                 queue.tracks.insert(at, *track);
                 queue.coming = shifted(queue.coming, at);
+                queue.bump();
             }
             Command::EnqueueMany(batch, next) => {
+                let changed = !batch.is_empty();
                 let needs_reload = {
                     let mut queue = self.queue.locked();
                     let at = queue.at;
@@ -118,6 +121,9 @@ impl Engine {
                     let (next_coming, reload) =
                         enqueue_many(tracks, at, batch, next, coming, &repeat, unshuffled);
                     queue.coming = next_coming;
+                    if changed {
+                        queue.bump();
+                    }
                     reload
                 };
                 if needs_reload {
@@ -125,6 +131,7 @@ impl Engine {
                 }
             }
             Command::AppendRadio(batch) => {
+                let changed = !batch.is_empty();
                 let needs_reload = {
                     let mut queue = self.queue.locked();
                     let mut at = queue.at;
@@ -137,6 +144,9 @@ impl Engine {
                         append_radio(tracks, &mut at, batch, coming, &repeat, unshuffled);
                     queue.at = at;
                     queue.coming = next_coming;
+                    if changed {
+                        queue.bump();
+                    }
                     reload
                 };
                 if needs_reload {
@@ -216,6 +226,7 @@ impl Engine {
                         remove_upcoming(tracks, at, ahead, coming, unshuffled)
                     {
                         queue.coming = next_coming;
+                        queue.bump();
                         reload
                     } else {
                         false
@@ -238,6 +249,7 @@ impl Engine {
                     {
                         queue.at = at;
                         queue.coming = next_coming;
+                        queue.bump();
                         reload
                     } else {
                         false
@@ -257,6 +269,7 @@ impl Engine {
                         move_upcoming(&mut queue.tracks, at, from, to, coming, &repeat)
                     {
                         queue.coming = next_coming;
+                        queue.bump();
                         reload
                     } else {
                         false
@@ -277,6 +290,7 @@ impl Engine {
                     {
                         queue.at = at;
                         queue.coming = next_coming;
+                        queue.bump();
                         reload
                     } else {
                         false

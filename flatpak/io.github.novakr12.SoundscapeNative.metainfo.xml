@@ -34,6 +34,16 @@
   <content_rating type="oars-1.1" />
 
   <releases>
+    <release version="0.1.11" date="2026-12-13">
+      <description>
+        <ul>
+          <li>Add smooth VSync scrolling, lyric focus and auto-scroll transitions, visualizer/waveform morphing, and taller mirrored wave bars</li>
+          <li>Virtualize long song/queue/local lists and speed up queue operations for 5,000+ track libraries</li>
+          <li>Increase player bar typography and album cover size to 56px with non-clipping queue counter layout</li>
+          <li>Fix artist detail lookup falling back to unrelated partial-word matches and rank matching artists first in the Ctrl+P fuzzy finder</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.1.10" date="2026-12-11">
       <description>
         <ul>

@@ -100,10 +100,21 @@ pub fn drag_list<'a, Message: 'a>(
     accent: Color,
     on_move: fn(usize, usize) -> Message,
 ) -> Element<'a, Message> {
+    drag_list_from(items, spacing, accent, 0, on_move)
+}
+
+pub fn drag_list_from<'a, Message: 'a>(
+    items: Vec<Element<'a, Message>>,
+    spacing: f32,
+    accent: Color,
+    base_index: usize,
+    on_move: fn(usize, usize) -> Message,
+) -> Element<'a, Message> {
     Element::new(DragList {
         items,
         spacing,
         accent,
+        base_index,
         on_move,
     })
 }
@@ -112,6 +123,7 @@ pub struct DragList<'a, Message, Theme = iced::Theme, Renderer = iced::Renderer>
     items: Vec<Element<'a, Message, Theme, Renderer>>,
     spacing: f32,
     accent: Color,
+    base_index: usize,
     on_move: fn(usize, usize) -> Message,
 }
 
@@ -458,7 +470,10 @@ where
                     }
                     let target = target_index_for_slot(drag.from, drag.slot, self.items.len());
                     if target != drag.from {
-                        shell.publish((self.on_move)(drag.from, target));
+                        shell.publish((self.on_move)(
+                            self.base_index + drag.from,
+                            self.base_index + target,
+                        ));
                     }
                     shell.capture_event();
                     shell.request_redraw();

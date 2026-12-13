@@ -5,6 +5,7 @@ use crate::icons::{self, Icon};
 use crate::one_line::one_line;
 use crate::smooth_scroll::smooth_scroll;
 use crate::theme;
+use crate::virtual_list::{OVERSCAN_ROWS, VIRTUALIZE_THRESHOLD, visible_window};
 use iced::widget::{
     Column, Row, button, column, container, row, scrollable, space, text, text_input,
 };
@@ -175,13 +176,7 @@ impl App {
         }
         keyring::save(&self.config, &self.dir, self.in_keyring);
         if self.config.local_dirs.is_empty() {
-            self.local.tracks.clear();
-            self.local.dir_counts.clear();
-            self.local.warnings.clear();
-            self.local.selected_album = None;
-            self.local.selected_folder = None;
-            self.local.scanning = false;
-            self.local.scanned = true;
+            self.local.clear_tracks();
             if self.finder.open {
                 self.rebuild_finder_items();
             }
@@ -273,17 +268,34 @@ impl App {
             return self.view_local_folder_detail(folder);
         }
 
-        let filtered = filter_local_tracks(&self.local.tracks, &self.local.filter);
-        let albums = group_local_albums(&filtered);
-        let pool: Arc<[Track]> = filtered.iter().map(|t| t.track.clone()).collect();
+        let filter_trimmed = self.local.filter.trim();
+        let (pool, albums_opt, album_count): (
+            Arc<[Track]>,
+            Option<Vec<LocalAlbumGroup<'_>>>,
+            usize,
+        ) = if filter_trimmed.is_empty() {
+            let albums = (self.local.tab == LocalTab::Albums).then(|| {
+                let all: Vec<&LocalTrack> = self.local.tracks.iter().collect();
+                group_local_albums(&all)
+            });
+            let count = albums.as_ref().map_or(self.local.album_count, Vec::len);
+            (Arc::clone(&self.local.songs_pool), albums, count)
+        } else {
+            let filtered = filter_local_tracks(&self.local.tracks, filter_trimmed);
+            let grouped = group_local_albums(&filtered);
+            let count = grouped.len();
+            let albums = (self.local.tab == LocalTab::Albums).then_some(grouped);
+            let pool: Arc<[Track]> = filtered.iter().map(|t| t.track.clone()).collect();
+            (pool, albums, count)
+        };
 
         let summary = if self.local.scanning {
             "Scanning local folders…".to_string()
         } else {
             format!(
                 "{} songs · {} albums · {} folders",
-                filtered.len(),
-                albums.len(),
+                pool.len(),
+                album_count,
                 self.config.local_dirs.len()
             )
         };
@@ -359,7 +371,7 @@ impl App {
 
         match self.local.tab {
             LocalTab::Songs => {
-                if filtered.is_empty() && !self.local.scanning {
+                if pool.is_empty() && !self.local.scanning {
                     body = body.push(
                         text(if self.local.tracks.is_empty() {
                             "No audio files found in your configured local folders."
@@ -369,18 +381,43 @@ impl App {
                         .size(14)
                         .color(muted),
                     );
+                } else if pool.len() > VIRTUALIZE_THRESHOLD {
+                    let win = visible_window(
+                        pool.len(),
+                        68.0,
+                        0.0,
+                        self.local.local_scroll,
+                        self.window.height,
+                        OVERSCAN_ROWS,
+                    );
+                    let mut visible = Column::new().spacing(8).width(Fill);
+                    for (offset, track) in pool[win.start..win.end].iter().enumerate() {
+                        let idx = win.start + offset;
+                        visible = visible.push(self.view_local_track_row(track, None, idx, &pool));
+                    }
+                    let mut wrapped = Column::new().spacing(0).width(Fill);
+                    if win.top_spacer > 0.0 {
+                        wrapped = wrapped.push(space().height(win.top_spacer));
+                    }
+                    wrapped = wrapped.push(visible);
+                    if win.bottom_spacer > 0.0 {
+                        wrapped = wrapped.push(space().height(win.bottom_spacer));
+                    }
+                    body = body.push(wrapped);
                 } else {
-                    for (idx, entry) in filtered.iter().enumerate() {
-                        body = body.push(self.view_local_track_row(&entry.track, None, idx, &pool));
+                    for (idx, track) in pool.iter().enumerate() {
+                        body = body.push(self.view_local_track_row(track, None, idx, &pool));
                     }
                 }
             }
             LocalTab::Albums => {
+                let albums = albums_opt.unwrap_or_default();
                 if albums.is_empty() && !self.local.scanning {
                     body = body.push(text("No local albums found.").size(14).color(muted));
                 } else {
                     let cols = crate::app::format::grid_columns(self.window.width);
-                    for chunk in albums.chunks(cols) {
+                    let rows: Vec<&[LocalAlbumGroup<'_>]> = albums.chunks(cols).collect();
+                    let render_row = |chunk: &[LocalAlbumGroup<'_>]| {
                         let mut grid_row = Row::new().spacing(12);
                         for album in chunk {
                             let album_pool: Arc<[Track]> =
@@ -420,6 +457,7 @@ impl App {
                             grid_row = grid_row.push(
                                 container(card_col)
                                     .width(Fill)
+                                    .height(248.0)
                                     .padding(10)
                                     .style(theme::album_tile),
                             );
@@ -427,7 +465,34 @@ impl App {
                         for _ in chunk.len()..cols {
                             grid_row = grid_row.push(space::horizontal().width(Fill));
                         }
-                        body = body.push(grid_row);
+                        grid_row
+                    };
+                    if rows.len() > 30 {
+                        let win = visible_window(
+                            rows.len(),
+                            256.0,
+                            0.0,
+                            self.local.local_scroll,
+                            self.window.height,
+                            4,
+                        );
+                        let mut visible = Column::new().spacing(8).width(Fill);
+                        for chunk in &rows[win.start..win.end] {
+                            visible = visible.push(render_row(chunk));
+                        }
+                        let mut wrapped = Column::new().spacing(0).width(Fill);
+                        if win.top_spacer > 0.0 {
+                            wrapped = wrapped.push(space().height(win.top_spacer));
+                        }
+                        wrapped = wrapped.push(visible);
+                        if win.bottom_spacer > 0.0 {
+                            wrapped = wrapped.push(space().height(win.bottom_spacer));
+                        }
+                        body = body.push(wrapped);
+                    } else {
+                        for chunk in rows {
+                            body = body.push(render_row(chunk));
+                        }
                     }
                 }
             }
@@ -485,11 +550,22 @@ impl App {
         }
 
         let _ = accent;
-        column![header, tabs, smooth_scroll(scrollable(body).height(Fill)),]
-            .spacing(12)
-            .width(Fill)
-            .height(Fill)
-            .into()
+        column![
+            header,
+            tabs,
+            smooth_scroll(
+                scrollable(body)
+                    .on_scroll(|vp| Message::LocalScrolled(
+                        vp.absolute_offset().y,
+                        vp.bounds().height
+                    ))
+                    .height(Fill)
+            ),
+        ]
+        .spacing(12)
+        .width(Fill)
+        .height(Fill)
+        .into()
     }
 
     fn view_local_album_detail(&self, artist: &str, album_title: &str) -> Element<'_, Message> {
@@ -597,19 +673,52 @@ impl App {
         .align_y(Alignment::Center);
 
         let mut list = Column::new().spacing(8).width(Fill);
-        if folder_tracks.is_empty() {
+        if pool.is_empty() {
             list = list.push(text("No audio files in this folder.").size(14).color(muted));
+        } else if pool.len() > VIRTUALIZE_THRESHOLD {
+            let win = visible_window(
+                pool.len(),
+                68.0,
+                0.0,
+                self.local.local_scroll,
+                self.window.height,
+                OVERSCAN_ROWS,
+            );
+            let mut visible = Column::new().spacing(8).width(Fill);
+            for (offset, track) in pool[win.start..win.end].iter().enumerate() {
+                let idx = win.start + offset;
+                visible = visible.push(self.view_local_track_row(track, None, idx, &pool));
+            }
+            let mut wrapped = Column::new().spacing(0).width(Fill);
+            if win.top_spacer > 0.0 {
+                wrapped = wrapped.push(space().height(win.top_spacer));
+            }
+            wrapped = wrapped.push(visible);
+            if win.bottom_spacer > 0.0 {
+                wrapped = wrapped.push(space().height(win.bottom_spacer));
+            }
+            list = list.push(wrapped);
         } else {
-            for (idx, entry) in folder_tracks.iter().enumerate() {
-                list = list.push(self.view_local_track_row(&entry.track, None, idx, &pool));
+            for (idx, track) in pool.iter().enumerate() {
+                list = list.push(self.view_local_track_row(track, None, idx, &pool));
             }
         }
 
-        column![header, smooth_scroll(scrollable(list).height(Fill))]
-            .spacing(12)
-            .width(Fill)
-            .height(Fill)
-            .into()
+        column![
+            header,
+            smooth_scroll(
+                scrollable(list)
+                    .on_scroll(|vp| Message::LocalScrolled(
+                        vp.absolute_offset().y,
+                        vp.bounds().height
+                    ))
+                    .height(Fill)
+            )
+        ]
+        .spacing(12)
+        .width(Fill)
+        .height(Fill)
+        .into()
     }
 
     fn view_local_track_row(
@@ -709,6 +818,7 @@ impl App {
             );
 
         container(track_row)
+            .height(60.0)
             .padding([6, 10])
             .style(theme::card)
             .into()

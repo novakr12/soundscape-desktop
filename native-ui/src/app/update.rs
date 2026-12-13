@@ -21,6 +21,10 @@ impl App {
                 self.on_lyrics_user_scrolled();
                 Task::none()
             }
+            Message::LyricsScrolled(y) => {
+                self.on_lyrics_viewport_scrolled(y);
+                Task::none()
+            }
             Message::Tick => self.on_tick(),
             Message::KeyEvent(event, captured) => self.on_key(event, captured),
             Message::ScaleFactorChanged(scale) => {
@@ -313,7 +317,9 @@ impl App {
                 self.lyrics.user_scroll_until = None;
                 self.send_command(Command::SeekTo(seconds.max(0.0)));
                 self.sync_player_state();
-                self.schedule_device_report()
+                let lyric_task = self.sync_lyrics_focus(std::time::Instant::now(), false);
+                let report_task = self.schedule_device_report();
+                Task::batch([lyric_task, report_task])
             }
             Message::ToggleShuffle => {
                 self.send_command(Command::Shuffle(None));
@@ -386,7 +392,11 @@ impl App {
                     &track_id,
                 ) {
                     self.lyrics.state = lyrics_state;
-                    self.lyrics.last_idx = None;
+                    self.lyrics.active_idx = None;
+                    self.lyrics.prev_idx = None;
+                    self.lyrics.focus_started = None;
+                    self.lyrics.focus_t = 1.0;
+                    return self.sync_lyrics_focus(std::time::Instant::now(), true);
                 }
                 Task::none()
             }
@@ -416,15 +426,23 @@ impl App {
             }
             Message::ToggleTheaterLyrics => {
                 self.lyrics.theater_shown = !self.lyrics.theater_shown;
-                self.lyrics.last_idx = None;
+                self.lyrics.active_idx = None;
+                self.lyrics.prev_idx = None;
+                self.lyrics.focus_started = None;
+                self.lyrics.focus_t = 1.0;
+                self.lyrics.scroll_glide.stop();
                 self.lyrics.user_scroll_until = None;
-                Task::none()
+                self.sync_lyrics_focus(std::time::Instant::now(), true)
             }
             Message::ToggleLyricsPanel => {
                 self.lyrics.panel_open = !self.lyrics.panel_open;
-                self.lyrics.last_idx = None;
+                self.lyrics.active_idx = None;
+                self.lyrics.prev_idx = None;
+                self.lyrics.focus_started = None;
+                self.lyrics.focus_t = 1.0;
+                self.lyrics.scroll_glide.stop();
                 self.lyrics.user_scroll_until = None;
-                Task::none()
+                self.sync_lyrics_focus(std::time::Instant::now(), true)
             }
             Message::RefreshDevices => self.on_refresh_devices(),
             Message::DevicesLoaded(result) => self.on_devices_loaded(result),
@@ -721,12 +739,14 @@ impl App {
                 self.local.tab = tab;
                 self.local.selected_album = None;
                 self.local.selected_folder = None;
+                self.local.local_scroll.reset();
                 Task::none()
             }
             Message::LocalFilterChanged(filter) => {
                 self.local.filter = filter;
                 self.local.selected_album = None;
                 self.local.selected_folder = None;
+                self.local.local_scroll.reset();
                 if self.nav.screen == Screen::LocalFiles {
                     Task::none()
                 } else {
@@ -741,11 +761,106 @@ impl App {
             Message::OpenLocalFolder(folder) => {
                 self.local.selected_folder = Some(folder);
                 self.local.selected_album = None;
+                self.local.local_scroll.reset();
                 self.navigate_to(Screen::LocalFiles, true)
             }
             Message::LocalBackToList => {
                 self.local.selected_album = None;
                 self.local.selected_folder = None;
+                self.local.local_scroll.reset();
+                Task::none()
+            }
+            Message::LibraryScrolled(offset_y, viewport_h) => {
+                let header_h = if self.nav.current_node.starts_with("album:")
+                    || super::playlists::playlist_id_from_node(&self.nav.current_node).is_some()
+                    || self.nav.current_node.starts_with("library:")
+                {
+                    170.0
+                } else {
+                    0.0
+                };
+                let total = self.nav.page_songs.len();
+                let prev = crate::virtual_list::visible_window(
+                    total,
+                    70.0,
+                    header_h,
+                    self.nav.library_scroll,
+                    self.window.height,
+                    crate::virtual_list::OVERSCAN_ROWS,
+                );
+                self.nav.library_scroll.update(offset_y, viewport_h);
+                if total > crate::virtual_list::VIRTUALIZE_THRESHOLD {
+                    let next = crate::virtual_list::visible_window(
+                        total,
+                        70.0,
+                        header_h,
+                        self.nav.library_scroll,
+                        self.window.height,
+                        crate::virtual_list::OVERSCAN_ROWS,
+                    );
+                    if prev.start != next.start || prev.end != next.end {
+                        let songs = Arc::clone(&self.nav.page_songs);
+                        return self.fetch_visible_track_covers(&songs, next.start, next.end);
+                    }
+                }
+                Task::none()
+            }
+            Message::QueueScrolled(offset_y, viewport_h) => {
+                let total = self.queue_tracks.len();
+                let prev = crate::virtual_list::visible_window(
+                    total,
+                    66.0,
+                    0.0,
+                    self.queue_scroll,
+                    self.window.height,
+                    crate::virtual_list::OVERSCAN_ROWS,
+                );
+                self.queue_scroll.update(offset_y, viewport_h);
+                if total > crate::virtual_list::VIRTUALIZE_THRESHOLD {
+                    let next = crate::virtual_list::visible_window(
+                        total,
+                        66.0,
+                        0.0,
+                        self.queue_scroll,
+                        self.window.height,
+                        crate::virtual_list::OVERSCAN_ROWS,
+                    );
+                    if prev.start != next.start || prev.end != next.end {
+                        return self.fetch_missing_queue_covers();
+                    }
+                }
+                Task::none()
+            }
+            Message::LocalScrolled(offset_y, viewport_h) => {
+                let total = self.local.songs_pool.len();
+                let prev = crate::virtual_list::visible_window(
+                    total,
+                    68.0,
+                    0.0,
+                    self.local.local_scroll,
+                    self.window.height,
+                    crate::virtual_list::OVERSCAN_ROWS,
+                );
+                self.local.local_scroll.update(offset_y, viewport_h);
+                if self.local.tab == crate::app::state::LocalTab::Songs
+                    && self.local.selected_album.is_none()
+                    && self.local.selected_folder.is_none()
+                    && self.local.filter.trim().is_empty()
+                    && total > crate::virtual_list::VIRTUALIZE_THRESHOLD
+                {
+                    let next = crate::virtual_list::visible_window(
+                        total,
+                        68.0,
+                        0.0,
+                        self.local.local_scroll,
+                        self.window.height,
+                        crate::virtual_list::OVERSCAN_ROWS,
+                    );
+                    if prev.start != next.start || prev.end != next.end {
+                        let songs = Arc::clone(&self.local.songs_pool);
+                        return self.fetch_visible_track_covers(&songs, next.start, next.end);
+                    }
+                }
                 Task::none()
             }
             Message::Disconnect => self.on_disconnect(),

@@ -4,6 +4,7 @@ use crate::desktop::ExternalScrobbleStatus;
 use iced::Task;
 use soundscape_core::host::async_runtime;
 use soundscape_core::{keyring, native_link, server};
+use std::sync::Arc;
 use url::Url;
 
 impl App {
@@ -93,7 +94,11 @@ impl App {
         self.snapshot = None;
         self.queue_tracks.clear();
         self.queue_position = 0;
+        self.queue_version = 0;
+        self.queue_scroll.reset();
         self.nav.page = None;
+        self.nav.page_songs = Arc::from([]);
+        self.nav.library_scroll.reset();
         self.nav.page_loading = false;
         self.nav.page_error = None;
         self.cover_queue.clear();
@@ -142,8 +147,11 @@ impl App {
         self.snapshot = None;
         self.queue_tracks.clear();
         self.queue_position = 0;
-        self.lyrics.last_frame = None;
+        self.queue_version = 0;
+        self.queue_scroll.reset();
         self.nav.page = None;
+        self.nav.page_songs = Arc::from([]);
+        self.nav.library_scroll.reset();
         self.nav.sidebar_libraries.clear();
         self.nav.sidebar_playlists.clear();
         self.playlists = Default::default();
@@ -159,13 +167,7 @@ impl App {
         self.extras.reset_waveform(true);
         self.extras.loved_track_id = None;
         self.extras.loved = false;
-        self.lyrics.generation = self.lyrics.generation.wrapping_add(1);
-        self.lyrics.track_id = None;
-        self.lyrics.state = LyricsState::Idle;
-        self.lyrics.last_idx = None;
-        self.lyrics.scroll_current = 0.0;
-        self.lyrics.scroll_target = 0.0;
-        self.lyrics.user_scroll_until = None;
+        self.lyrics.reset_track(None, LyricsState::Idle);
         self.devices.list.clear();
         self.devices.error = None;
         self.devices.last_report_key = None;

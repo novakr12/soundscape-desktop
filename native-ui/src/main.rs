@@ -12,6 +12,7 @@ mod icons;
 mod one_line;
 mod smooth_scroll;
 mod theme;
+mod virtual_list;
 
 use app::App;
 use iced::window;
@@ -66,5 +67,6 @@ fn main() -> iced::Result {
         .title(App::title)
         .theme(App::window_theme)
         .subscription(App::subscription)
+        .antialiasing(true)
         .run()
 }

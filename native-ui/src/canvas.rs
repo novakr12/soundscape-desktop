@@ -10,13 +10,12 @@ use soundscape_core::native::{
 };
 use std::cell::Cell;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
-
-const VISUALIZER_FRAME_INTERVAL: Duration = Duration::from_millis(16);
+use std::time::Instant;
 
 #[derive(Debug, Default)]
 pub struct VisualizerState {
     levels: Vec<f32>,
+    color_mix: Option<f32>,
     last_frame: Option<Instant>,
 }
 
@@ -37,7 +36,9 @@ pub fn visualizer_size(bars: usize, style: VisualizerStyle, compact: bool) -> (f
     match (style, compact) {
         (VisualizerStyle::Dots, true) => (count * 3.5 + (count - 1.0) * 2.0 + 3.0, 18.0),
         (VisualizerStyle::Dots, false) => (count * 5.0 + (count - 1.0) * 4.0 + 4.0, 28.0),
-        (_, true) => (count * 2.5 + (count - 1.0) * 2.0 + 1.0, 18.0),
+        (VisualizerStyle::Wave, true) => (count * 3.0 + (count - 1.0) * 2.0 + 2.0, 24.0),
+        (VisualizerStyle::Wave, false) => (count * 4.0 + (count - 1.0) * 4.0 + 2.0, 36.0),
+        (_, true) => (count * 3.0 + (count - 1.0) * 2.0 + 2.0, 18.0),
         (_, false) => (count * 4.0 + (count - 1.0) * 4.0 + 2.0, 28.0),
     }
 }
@@ -56,6 +57,10 @@ impl Program<Message> for VisualizerCanvas {
             let dt = state.last_frame.map_or(0.016, |prev| {
                 now.saturating_duration_since(prev).as_secs_f32()
             });
+            let goal_mix = if self.playing { 1.0 } else { 0.0 };
+            let cur_mix = *state.color_mix.get_or_insert(goal_mix);
+            let (next_mix, color_moving) = step_towards(cur_mix, goal_mix, dt, 0.08);
+            state.color_mix = Some(next_mix);
             if self.playing {
                 state.last_frame = Some(*now);
                 let target = self
@@ -64,12 +69,12 @@ impl Program<Message> for VisualizerCanvas {
                     .and_then(SpectrumFeed::levels)
                     .unwrap_or_default();
                 smooth_spectrum(&mut state.levels, &target, self.bars, dt, self.bounce);
-                return Some(Action::request_redraw_at(*now + VISUALIZER_FRAME_INTERVAL));
+                return Some(Action::request_redraw());
             }
             let moving = smooth_spectrum(&mut state.levels, &[], self.bars, dt, self.bounce);
-            if moving {
+            if moving || color_moving {
                 state.last_frame = Some(*now);
-                return Some(Action::request_redraw_at(*now + VISUALIZER_FRAME_INTERVAL));
+                return Some(Action::request_redraw());
             }
             state.last_frame = None;
         }
@@ -87,14 +92,14 @@ impl Program<Message> for VisualizerCanvas {
         let mut frame = Frame::new(renderer, bounds.size());
         frame.fill_rectangle(Point::ORIGIN, bounds.size(), Color::TRANSPARENT);
         let count = self.bars.max(1);
-        let color = if self.playing {
-            self.accent
-        } else {
-            Color {
-                a: 0.45,
-                ..self.muted
-            }
+        let mix = state
+            .color_mix
+            .unwrap_or(if self.playing { 1.0 } else { 0.0 });
+        let paused = Color {
+            a: 0.45,
+            ..self.muted
         };
+        let color = mix_color(self.accent, paused, mix);
 
         let w = bounds.width;
         let h = bounds.height;
@@ -109,13 +114,7 @@ impl Program<Message> for VisualizerCanvas {
                     let level = state.levels.get(i).copied().unwrap_or(SPECTRUM_REST);
                     let (x, y, bar_w, bar_h) =
                         visualizer_bar_rect(i, count, w, h, level, self.compact, mirrored);
-                    let radius = (bar_w * 0.5).min(bar_h * 0.5);
-                    let path = Path::rounded_rectangle(
-                        Point::new(x, y),
-                        Size::new(bar_w, bar_h),
-                        radius.into(),
-                    );
-                    frame.fill(&path, color);
+                    fill_pill(&mut frame, x, y, bar_w, bar_h, color);
                 }
             }
             VisualizerStyle::Dots => {
@@ -141,11 +140,36 @@ pub struct TheaterBackdropCanvas {
 #[derive(Default)]
 pub struct BackdropState {
     cache: canvas::Cache,
-    drawn: Cell<Option<(Color, Color)>>,
+    drawn: Cell<Option<([u8; 4], [u8; 4])>>,
+    current_tint: Option<Color>,
+    last_frame: Option<Instant>,
 }
 
 impl Program<Message> for TheaterBackdropCanvas {
     type State = BackdropState;
+
+    fn update(
+        &self,
+        state: &mut Self::State,
+        event: &canvas::Event,
+        _bounds: Rectangle,
+        _cursor: mouse::Cursor,
+    ) -> Option<Action<Message>> {
+        if let canvas::Event::Window(window::Event::RedrawRequested(now)) = event {
+            let cur = *state.current_tint.get_or_insert(self.tint);
+            let dt = state.last_frame.map_or(1.0 / 60.0, |prev| {
+                now.saturating_duration_since(prev).as_secs_f32()
+            });
+            let (next, moving) = step_color_towards(cur, self.tint, dt, 0.16);
+            state.current_tint = Some(next);
+            if moving {
+                state.last_frame = Some(*now);
+                return Some(Action::request_redraw());
+            }
+            state.last_frame = None;
+        }
+        None
+    }
 
     fn draw(
         &self,
@@ -156,7 +180,9 @@ impl Program<Message> for TheaterBackdropCanvas {
         _cursor: mouse::Cursor,
     ) -> Vec<Geometry> {
         let background = theme.palette().background;
-        if state.drawn.replace(Some((self.tint, background))) != Some((self.tint, background)) {
+        let tint = state.current_tint.unwrap_or(self.tint);
+        let key = (color_bytes(tint), color_bytes(background));
+        if state.drawn.replace(Some(key)) != Some(key) {
             state.cache.clear();
         }
         vec![state.cache.draw(renderer, bounds.size(), |frame| {
@@ -167,7 +193,7 @@ impl Program<Message> for TheaterBackdropCanvas {
             if width < 2 || height < 2 {
                 return;
             }
-            let pixels = glow_pixels(self.tint, background, width, height);
+            let pixels = glow_pixels(tint, background, width, height);
             frame.draw_image(
                 area,
                 canvas::Image::new(Handle::from_rgba(width, height, pixels)),
@@ -243,14 +269,16 @@ pub fn visualizer_bar_rect(
     mirrored: bool,
 ) -> (f32, f32, f32, f32) {
     let count = count.max(1);
-    let h_pad = if compact { 0.5 } else { 1.0 };
+    let h_pad = 1.0;
     let inner_w = (width - h_pad * 2.0).max(2.0);
-    let target_w = if compact { 2.5 } else { 4.0 };
+    let target_w = if compact { 3.0 } else { 4.0 };
     let target_gap = if compact { 2.0 } else { 4.0 };
     let (bar_w, gap, start_x) = centered_layout(count, inner_w, h_pad, target_w, target_gap);
     let amp = level.clamp(SPECTRUM_REST, 1.0);
     let bar_h = (amp * height).clamp(2.0, height);
-    let x = start_x + index as f32 * (bar_w + gap);
+    let x = (start_x + index as f32 * (bar_w + gap))
+        .round()
+        .clamp(0.0, (width - bar_w).max(0.0));
     let y = if mirrored {
         (height - bar_h) * 0.5
     } else {
@@ -310,6 +338,7 @@ struct WaveformKey {
     peaks_ptr: usize,
     peaks_len: usize,
     progress_milli: u16,
+    morph_milli: u16,
     accent: [u8; 4],
     text: [u8; 4],
     hover_px: Option<i32>,
@@ -318,9 +347,11 @@ struct WaveformKey {
 }
 
 impl WaveformKey {
+    #[allow(clippy::too_many_arguments)]
     fn new(
         peaks: Option<&Arc<[u8]>>,
         progress: f32,
+        morph_eased: f32,
         accent: Color,
         text: Color,
         hover_px: Option<i32>,
@@ -331,12 +362,52 @@ impl WaveformKey {
             peaks_ptr: peaks.map_or(0, |s| s.as_ptr() as usize),
             peaks_len: peaks.map_or(0, |s| s.len()),
             progress_milli: (progress.clamp(0.0, 1.0) * 1000.0).round() as u16,
+            morph_milli: (morph_eased.clamp(0.0, 1.0) * 1000.0).round() as u16,
             accent: color_bytes(accent),
             text: color_bytes(text),
             hover_px,
             enabled,
             loading,
         }
+    }
+}
+
+fn ease_out_cubic(t: f32) -> f32 {
+    let inv = 1.0 - t.clamp(0.0, 1.0);
+    1.0 - inv * inv * inv
+}
+
+fn color_distance(a: Color, b: Color) -> f32 {
+    (a.r - b.r)
+        .abs()
+        .max((a.g - b.g).abs())
+        .max((a.b - b.b).abs())
+        .max((a.a - b.a).abs())
+}
+
+fn step_towards(cur: f32, goal: f32, dt: f32, tau_secs: f32) -> (f32, bool) {
+    if (goal - cur).abs() <= 0.002 {
+        return (goal, false);
+    }
+    let pull = 1.0 - (-dt.clamp(0.001, 0.05) / tau_secs).exp();
+    let next = cur + (goal - cur) * pull;
+    if (goal - next).abs() <= 0.002 {
+        (goal, false)
+    } else {
+        (next, true)
+    }
+}
+
+fn step_color_towards(cur: Color, goal: Color, dt: f32, tau_secs: f32) -> (Color, bool) {
+    if color_distance(cur, goal) <= 0.002 {
+        return (goal, false);
+    }
+    let pull = 1.0 - (-dt.clamp(0.001, 0.05) / tau_secs).exp();
+    let next = mix_color(goal, cur, pull);
+    if color_distance(next, goal) <= 0.002 {
+        (goal, false)
+    } else {
+        (next, true)
     }
 }
 
@@ -370,11 +441,28 @@ fn color_bytes(c: Color) -> [u8; 4] {
     ]
 }
 
-#[derive(Default)]
 pub struct WaveformState {
     dragging: bool,
     cache: canvas::Cache,
     drawn: Cell<Option<WaveformKey>>,
+    prev_peaks: Option<Arc<[u8]>>,
+    active_peaks: Option<Arc<[u8]>>,
+    morph_t: f32,
+    last_frame: Option<Instant>,
+}
+
+impl Default for WaveformState {
+    fn default() -> Self {
+        Self {
+            dragging: false,
+            cache: canvas::Cache::default(),
+            drawn: Cell::default(),
+            prev_peaks: None,
+            active_peaks: None,
+            morph_t: 1.0,
+            last_frame: None,
+        }
+    }
 }
 
 impl WaveformCanvas {
@@ -397,6 +485,44 @@ impl Program<Message> for WaveformCanvas {
         cursor: mouse::Cursor,
     ) -> Option<Action<Message>> {
         match event {
+            canvas::Event::Window(window::Event::RedrawRequested(now)) => {
+                if self.enabled
+                    && let Some(peaks) = &self.peaks
+                {
+                    let same = state
+                        .active_peaks
+                        .as_ref()
+                        .is_some_and(|cur| Arc::ptr_eq(cur, peaks));
+                    if !same {
+                        state.prev_peaks = state.active_peaks.take();
+                        state.active_peaks = Some(Arc::clone(peaks));
+                        state.morph_t = 0.0;
+                        state.last_frame = Some(*now);
+                        return Some(Action::request_redraw());
+                    }
+                } else if self.peaks.is_none() {
+                    state.prev_peaks = None;
+                    state.active_peaks = None;
+                    state.morph_t = 1.0;
+                    state.last_frame = None;
+                }
+                if state.morph_t < 1.0 {
+                    let dt = state
+                        .last_frame
+                        .map_or(1.0 / 60.0, |prev| {
+                            now.saturating_duration_since(prev).as_secs_f32()
+                        })
+                        .clamp(0.001, 0.05);
+                    state.morph_t = (state.morph_t + dt / 0.22).min(1.0);
+                    if state.morph_t >= 1.0 {
+                        state.prev_peaks = None;
+                        state.last_frame = None;
+                    } else {
+                        state.last_frame = Some(*now);
+                        return Some(Action::request_redraw());
+                    }
+                }
+            }
             canvas::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
                 if let Some(secs) = self.target_seconds(cursor, bounds) {
                     state.dragging = true;
@@ -444,9 +570,11 @@ impl Program<Message> for WaveformCanvas {
     ) -> Vec<Geometry> {
         let text_color = theme.palette().text;
         let hover_pos = cursor.position_in(bounds);
+        let morph_eased = ease_out_cubic(state.morph_t);
         let key = WaveformKey::new(
             self.peaks.as_ref(),
             self.progress,
+            morph_eased,
             self.accent,
             text_color,
             hover_pos.map(|p| p.x.round() as i32),
@@ -480,12 +608,29 @@ impl Program<Message> for WaveformCanvas {
             {
                 let bars = ((w / 5.0).floor() as usize).clamp(32, WAVEFORM_BARS);
                 let resampled = resample_peaks(peaks, bars);
+                let prev_resampled = (morph_eased < 1.0).then(|| {
+                    state
+                        .prev_peaks
+                        .as_ref()
+                        .filter(|p| !p.is_empty())
+                        .map(|p| resample_peaks(p, bars))
+                });
                 let step = w / bars as f32;
                 let bar_w = (step - 2.0).max(1.5);
                 let max_peak = f32::from(WAVEFORM_MAX_PEAK);
                 for (i, &peak) in resampled.iter().enumerate() {
-                    let norm = WAVEFORM_MIN_BAR_FRAC
+                    let target_norm = WAVEFORM_MIN_BAR_FRAC
                         + (f32::from(peak) / max_peak) * (1.0 - WAVEFORM_MIN_BAR_FRAC);
+                    let norm = match &prev_resampled {
+                        Some(Some(prev_bars)) => {
+                            let prev_norm = WAVEFORM_MIN_BAR_FRAC
+                                + (f32::from(prev_bars[i]) / max_peak)
+                                    * (1.0 - WAVEFORM_MIN_BAR_FRAC);
+                            prev_norm + (target_norm - prev_norm) * morph_eased
+                        }
+                        Some(None) => 0.22 + (target_norm - 0.22) * morph_eased,
+                        None => target_norm,
+                    };
                     let bar_h = (norm * inner_h).clamp(2.0, inner_h);
                     let x = i as f32 * step + (step - bar_w) * 0.5;
                     let y = (h - bar_h) * 0.5;
@@ -565,7 +710,7 @@ pub fn smooth_spectrum(
 ) -> bool {
     let count = bars.max(1);
     current.resize(count, SPECTRUM_REST);
-    let dt_ms = (dt_secs * 1000.0).clamp(1.0, 100.0);
+    let dt_ms = (dt_secs * 1000.0).clamp(0.25, 100.0);
     let (rise_ms, fall_ms) = bounce.glide_ms();
     let mut moving = false;
     for (i, cur) in current.iter_mut().enumerate() {
@@ -577,7 +722,7 @@ pub fn smooth_spectrum(
         let tau = if goal > *cur { rise_ms } else { fall_ms };
         let pull = 1.0 - (-dt_ms / tau).exp();
         let next = *cur + (goal - *cur) * pull;
-        if (goal - next).abs() < 0.002 {
+        if (goal - next).abs() < 0.001 {
             *cur = goal;
         } else {
             *cur = next;
@@ -652,9 +797,12 @@ mod tests {
     #[test]
     fn bar_rect_stays_inset_from_widget_edges_and_mirrors_wave_center() {
         for compact in [true, false] {
-            let max_w = if compact { 2.5 } else { 4.0 };
+            let max_w = if compact { 3.0 } else { 4.0 };
             for count in [4, 6, 8, 12] {
                 let (width, height) = visualizer_size(count, VisualizerStyle::Bars, compact);
+                let (wave_w, wave_h) = visualizer_size(count, VisualizerStyle::Wave, compact);
+                assert_eq!(wave_w, width);
+                assert!(wave_h > height, "mirrored wave should be taller than bars");
                 for level in [SPECTRUM_REST, 0.5, 1.0] {
                     for index in 0..count {
                         let (x, y, bar_w, bar_h) =
@@ -673,13 +821,13 @@ mod tests {
                         );
 
                         let (_, my, _, mh) =
-                            visualizer_bar_rect(index, count, width, height, level, compact, true);
+                            visualizer_bar_rect(index, count, wave_w, wave_h, level, compact, true);
                         assert!(
-                            my >= 0.0 && my + mh <= height + 0.01,
+                            my >= 0.0 && my + mh <= wave_h + 0.01,
                             "mirrored vertical overflow: y={my} h={mh}"
                         );
                         assert!(
-                            ((my + mh * 0.5) - height * 0.5).abs() < 0.01,
+                            ((my + mh * 0.5) - wave_h * 0.5).abs() < 0.01,
                             "mirrored bar should center vertically"
                         );
                     }
@@ -708,34 +856,76 @@ mod tests {
         let accent = Color::from_rgb8(0x1d, 0xb9, 0x54);
         let text = Color::from_rgb8(0xee, 0xee, 0xee);
 
-        let base = WaveformKey::new(Some(&peaks), 0.25, accent, text, None, true, false);
+        let base = WaveformKey::new(Some(&peaks), 0.25, 1.0, accent, text, None, true, false);
         assert_eq!(
             base,
-            WaveformKey::new(Some(&peaks), 0.25, accent, text, None, true, false)
+            WaveformKey::new(Some(&peaks), 0.25, 1.0, accent, text, None, true, false)
         );
         assert_ne!(
             base,
-            WaveformKey::new(Some(&peaks), 0.26, accent, text, None, true, false)
+            WaveformKey::new(Some(&peaks), 0.25, 0.5, accent, text, None, true, false)
         );
         assert_ne!(
             base,
-            WaveformKey::new(Some(&other), 0.25, accent, text, None, true, false)
+            WaveformKey::new(Some(&peaks), 0.26, 1.0, accent, text, None, true, false)
         );
         assert_ne!(
             base,
-            WaveformKey::new(Some(&peaks), 0.25, accent, text, Some(42), true, false)
+            WaveformKey::new(Some(&other), 0.25, 1.0, accent, text, None, true, false)
         );
         assert_ne!(
             base,
-            WaveformKey::new(Some(&peaks), 0.25, accent, text, None, false, false)
+            WaveformKey::new(Some(&peaks), 0.25, 1.0, accent, text, Some(42), true, false)
         );
         assert_ne!(
             base,
-            WaveformKey::new(Some(&peaks), 0.25, accent, text, None, true, true)
+            WaveformKey::new(Some(&peaks), 0.25, 1.0, accent, text, None, false, false)
         );
         assert_ne!(
             base,
-            WaveformKey::new(None, 0.25, accent, text, None, true, false)
+            WaveformKey::new(Some(&peaks), 0.25, 1.0, accent, text, None, true, true)
         );
+        assert_ne!(
+            base,
+            WaveformKey::new(None, 0.25, 1.0, accent, text, None, true, false)
+        );
+    }
+
+    #[test]
+    fn color_and_scalar_transitions_converge_monotonically_and_settle() {
+        let mut mix = 0.0;
+        for _ in 0..80 {
+            let (next, moving) = step_towards(mix, 1.0, 0.016, 0.08);
+            assert!(next >= mix && next <= 1.0);
+            mix = next;
+            if !moving {
+                break;
+            }
+        }
+        assert_eq!(mix, 1.0);
+        assert_eq!(step_towards(1.0, 1.0, 0.016, 0.08), (1.0, false));
+
+        let from = Color::from_rgb8(0x1d, 0xb9, 0x54);
+        let to = Color::from_rgb8(0xe0, 0x40, 0x80);
+        let mut cur = from;
+        let mut prev_dist = color_distance(cur, to);
+        let mut settled = false;
+        for _ in 0..160 {
+            let (next, moving) = step_color_towards(cur, to, 0.016, 0.16);
+            let dist = color_distance(next, to);
+            assert!(dist <= prev_dist + 1e-6);
+            cur = next;
+            prev_dist = dist;
+            if !moving {
+                settled = true;
+                break;
+            }
+        }
+        assert!(settled);
+        assert_eq!(cur, to);
+
+        assert_eq!(ease_out_cubic(0.0), 0.0);
+        assert_eq!(ease_out_cubic(1.0), 1.0);
+        assert!(ease_out_cubic(0.5) > 0.5);
     }
 }

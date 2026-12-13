@@ -1,5 +1,5 @@
 use crate::api::{self, ApiError, LibraryItem, RadioSeed};
-use crate::app::finder::merge_finder_tracks;
+use crate::app::finder::{merge_finder_tracks, normalize_finder_text, strip_finder_punct};
 use crate::app::format::grid_columns;
 use crate::app::{App, ArtistAlbumCard, ArtistDetail, Message};
 use crate::icons::{self, Icon};
@@ -237,11 +237,7 @@ impl App {
                 );
                 let finder = finder_res.unwrap_or_default();
                 let lib_page = lib_res?;
-                let matched_artist = finder
-                    .artists
-                    .iter()
-                    .find(|a| a.name.eq_ignore_ascii_case(&name))
-                    .or_else(|| finder.artists.first());
+                let matched_artist = find_matching_artist(&finder.artists, &name);
 
                 let mut lib_album_nodes: HashMap<String, String> = HashMap::new();
                 let mut songs: Vec<Track> = lib_page
@@ -353,5 +349,61 @@ impl App {
             },
             move |res| Message::ArtistDetailLoaded(key_name.clone(), Box::new(res)),
         )
+    }
+}
+
+fn find_matching_artist<'a>(
+    artists: &'a [api::FinderArtist],
+    name: &str,
+) -> Option<&'a api::FinderArtist> {
+    if let Some(exact) = artists.iter().find(|a| a.name.eq_ignore_ascii_case(name)) {
+        return Some(exact);
+    }
+    let wanted_norm = normalize_finder_text(name);
+    if !wanted_norm.is_empty()
+        && let Some(norm) = artists
+            .iter()
+            .find(|a| normalize_finder_text(&a.name) == wanted_norm)
+    {
+        return Some(norm);
+    }
+    let wanted_strip = strip_finder_punct(name);
+    if !wanted_strip.is_empty() {
+        return artists
+            .iter()
+            .find(|a| strip_finder_punct(&a.name) == wanted_strip);
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::find_matching_artist;
+    use crate::api;
+
+    fn artist(id: &str, name: &str) -> api::FinderArtist {
+        api::FinderArtist {
+            artist_id: id.into(),
+            name: name.into(),
+            cover: None,
+            plays: 10,
+            listeners: 1,
+        }
+    }
+
+    #[test]
+    fn ignores_unrelated_artist_results_on_partial_word_match() {
+        let artists = vec![artist("machine-girl", "Machine Girl")];
+        assert!(find_matching_artist(&artists, "Conway the Machine").is_none());
+    }
+
+    #[test]
+    fn matches_exact_and_punctuation_equivalent_artist_names() {
+        let artists = vec![
+            artist("machine-girl", "Machine Girl"),
+            artist("guns-n-roses", "Guns N’ Roses"),
+        ];
+        let matched = find_matching_artist(&artists, "guns n' roses").expect("should match");
+        assert_eq!(matched.artist_id, "guns-n-roses");
     }
 }

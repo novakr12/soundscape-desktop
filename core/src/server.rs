@@ -84,8 +84,16 @@ pub async fn answer(
     request: reqwest::RequestBuilder,
     token: &str,
 ) -> Result<reqwest::Response, Failure> {
+    answer_with_timeout(request, token, TIMEOUT).await
+}
+
+pub async fn answer_with_timeout(
+    request: reqwest::RequestBuilder,
+    token: &str,
+    timeout: Duration,
+) -> Result<reqwest::Response, Failure> {
     let response = request
-        .timeout(TIMEOUT)
+        .timeout(timeout)
         .header("authorization", format!("Token {token}"))
         .send()
         .await
@@ -104,11 +112,21 @@ pub async fn get_json<T: DeserializeOwned>(
     path: &str,
     query: &[(&str, &str)],
 ) -> Result<T, Failure> {
+    get_json_with_timeout(server, token, path, query, TIMEOUT).await
+}
+
+pub async fn get_json_with_timeout<T: DeserializeOwned>(
+    server: &Url,
+    token: &str,
+    path: &str,
+    query: &[(&str, &str)],
+    timeout: Duration,
+) -> Result<T, Failure> {
     let mut target = address(server, path)?;
     if !query.is_empty() {
         target.query_pairs_mut().extend_pairs(query);
     }
-    answer(client().get(target), token)
+    answer_with_timeout(client().get(target), token, timeout)
         .await?
         .json::<T>()
         .await

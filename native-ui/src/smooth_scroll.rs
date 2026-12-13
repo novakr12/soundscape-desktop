@@ -14,7 +14,6 @@ const SHORTEST_MS: f32 = 100.0;
 const LONGEST_MS: f32 = 200.0;
 const RAMP_START_PX: f32 = 120.0;
 const RAMP_END_PX: f32 = 480.0;
-const FRAME_INTERVAL: Duration = Duration::from_micros(8_000);
 const HOVER_PAUSE: Duration = Duration::from_millis(150);
 const WHEEL_NOTIFY_INTERVAL: Duration = Duration::from_secs(1);
 
@@ -377,7 +376,7 @@ where
                     }
                 }
                 if state.active() {
-                    shell.request_redraw_at(*now + FRAME_INTERVAL);
+                    shell.request_redraw();
                 }
                 return;
             }

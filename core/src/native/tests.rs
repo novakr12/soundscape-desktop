@@ -167,8 +167,10 @@ fn shuffles_only_what_is_still_to_come_and_puts_it_back() {
         coming: None,
         unshuffled: None,
         sleep_after_song: false,
+        version: 1,
     };
     queue.set_shuffle(true);
+    assert_eq!(queue.version, 2);
     assert_eq!(ids(&queue.tracks[..2]), ["a", "b"]);
     let mut rest: Vec<&str> = ids(&queue.tracks[2..]);
     assert_ne!(rest, ["c", "d", "e", "f", "g", "h"]);
@@ -177,6 +179,7 @@ fn shuffles_only_what_is_still_to_come_and_puts_it_back() {
     queue.at = 3;
     let playing = queue.tracks[3].track_id.clone();
     queue.set_shuffle(false);
+    assert_eq!(queue.version, 3);
     assert!(queue.unshuffled.is_none());
     assert_eq!(queue.tracks[3].track_id, playing);
     let after = ids(&queue.tracks[4..]);
@@ -196,6 +199,7 @@ fn keeps_the_song_already_lined_up_next() {
         coming: Some(1),
         unshuffled: None,
         sleep_after_song: false,
+        version: 1,
     };
     queue.set_shuffle(true);
     assert_eq!(ids(&queue.tracks[..2]), ["a", "b"]);
@@ -755,4 +759,32 @@ fn enqueues_batches_and_appends_radio_with_trimming() {
     assert_eq!(radio_tracks.len(), 86);
     assert_eq!(radio_tracks[0].track_id, "t15");
     assert_eq!(radio_tracks.last().unwrap().track_id, "r6");
+}
+
+#[test]
+fn restores_large_queue_with_duplicates_and_extras_in_linear_time() {
+    let total = 5_000usize;
+    let labels: Vec<String> = (0..total).map(|i| format!("t{i}")).collect();
+    let label_refs: Vec<&str> = labels.iter().map(String::as_str).collect();
+    let mut tracks = named(&label_refs);
+    tracks[10].title = "first-dup".into();
+    let mut original: Vec<(String, Option<String>)> = labels
+        .iter()
+        .map(|id| (id.clone(), Some(format!("nd-{id}"))))
+        .collect();
+    original.push(("t10".to_string(), Some("nd-t10".to_string())));
+
+    let mut dup_second = named(&["t10"]).pop().unwrap();
+    dup_second.title = "second-dup".into();
+    tracks.push(dup_second);
+    tracks.push(named(&["extra-added"]).pop().unwrap());
+
+    // Reverse upcoming list so every entry requires indexing rather than linear prefix hits.
+    tracks.reverse();
+    let restored = restore_order(&original, tracks);
+    assert_eq!(restored.len(), total + 2);
+    assert_eq!(restored[0].track_id, "t0");
+    assert_eq!(restored[10].title, "second-dup");
+    assert_eq!(restored[total].title, "first-dup");
+    assert_eq!(restored[total + 1].track_id, "extra-added");
 }

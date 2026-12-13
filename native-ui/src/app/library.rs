@@ -6,6 +6,7 @@ use crate::icons::{self, Icon};
 use crate::one_line::one_line;
 use crate::smooth_scroll::smooth_scroll;
 use crate::theme;
+use crate::virtual_list::{OVERSCAN_ROWS, VIRTUALIZE_THRESHOLD, visible_window};
 use iced::widget::{Column, Row, button, column, container, image, row, scrollable, space, text};
 use iced::{Alignment, Element, Fill, Task};
 use soundscape_core::native::Track;
@@ -33,13 +34,11 @@ impl App {
                 if node.starts_with("album:") {
                     api::sort_album_items(&mut page.items);
                 }
-                let tracks = if play_shuffle {
-                    page_songs(&page)
-                } else {
-                    Arc::from([])
-                };
+                let tracks = page_songs(&page);
+                self.nav.page_songs = Arc::clone(&tracks);
+                self.nav.library_scroll.reset();
                 self.nav.page = Some(page);
-                if !tracks.is_empty() {
+                if play_shuffle && !tracks.is_empty() {
                     return Task::batch([
                         self.update(Message::PlayTracks(tracks, 0)),
                         self.fetch_missing_page_covers(),
@@ -173,7 +172,7 @@ impl App {
                         .color(muted),
                 );
             } else {
-                let song_pool = page_songs(page);
+                let song_pool = &self.nav.page_songs;
 
                 if self.nav.current_node == "playlists" {
                     body = body.push(self.view_playlist_create_bar());
@@ -232,13 +231,13 @@ impl App {
                                 button(text("▶ Play").size(13))
                                     .style(theme::play_pill)
                                     .padding([8, 18])
-                                    .on_press(Message::PlayTracks(Arc::clone(&song_pool), 0)),
+                                    .on_press(Message::PlayTracks(Arc::clone(song_pool), 0)),
                             )
                             .push(
                                 button(text("Shuffle").size(13))
                                     .style(theme::subtle_button)
                                     .padding([8, 14])
-                                    .on_press(Message::PlayShuffled(Arc::clone(&song_pool))),
+                                    .on_press(Message::PlayShuffled(Arc::clone(song_pool))),
                             )
                             .push(
                                 button(
@@ -251,7 +250,7 @@ impl App {
                                 )
                                 .style(theme::subtle_button)
                                 .padding([8, 14])
-                                .on_press(Message::EnqueueTracks(Arc::clone(&song_pool), false)),
+                                .on_press(Message::EnqueueTracks(Arc::clone(song_pool), false)),
                             );
                     }
                     if is_playlist {
@@ -291,11 +290,11 @@ impl App {
                             button(text("▶ Play").size(13))
                                 .style(theme::play_pill)
                                 .padding([7, 16])
-                                .on_press(Message::PlayTracks(Arc::clone(&song_pool), 0)),
+                                .on_press(Message::PlayTracks(Arc::clone(song_pool), 0)),
                             button(text("Shuffle").size(13))
                                 .style(theme::subtle_button)
                                 .padding([7, 12])
-                                .on_press(Message::PlayShuffled(Arc::clone(&song_pool))),
+                                .on_press(Message::PlayShuffled(Arc::clone(song_pool))),
                         ]
                         .spacing(8),
                     );
@@ -369,6 +368,39 @@ impl App {
                         }
                         body = body.push(grid_row);
                     }
+                } else if page.items.len() > VIRTUALIZE_THRESHOLD
+                    && page.items.len() == song_pool.len()
+                {
+                    let header_h = if is_detail { 170.0 } else { 0.0 };
+                    let win = visible_window(
+                        song_pool.len(),
+                        70.0,
+                        header_h,
+                        self.nav.library_scroll,
+                        self.window.height,
+                        OVERSCAN_ROWS,
+                    );
+                    let mut visible = Column::new().spacing(10);
+                    for (offset, native) in song_pool[win.start..win.end].iter().enumerate() {
+                        let song_idx = win.start + offset;
+                        let number = is_detail.then_some(song_idx + 1);
+                        visible = visible.push(self.view_track_row_internal(
+                            native,
+                            number,
+                            Some(song_idx),
+                            song_pool,
+                            playlist_id.map(|pid| (pid, song_idx)),
+                        ));
+                    }
+                    let mut wrapped = Column::new().spacing(0);
+                    if win.top_spacer > 0.0 {
+                        wrapped = wrapped.push(space().height(win.top_spacer));
+                    }
+                    wrapped = wrapped.push(visible);
+                    if win.bottom_spacer > 0.0 {
+                        wrapped = wrapped.push(space().height(win.bottom_spacer));
+                    }
+                    body = body.push(wrapped);
                 } else {
                     let mut song_idx = 0usize;
                     for item in &page.items {
@@ -406,13 +438,16 @@ impl App {
                                     .push(container(actions).padding([8, 12]).style(theme::card));
                             }
                             LibraryItem::Song { track } => {
-                                let native = track.clone().into_native();
+                                let native = song_pool
+                                    .get(song_idx)
+                                    .cloned()
+                                    .unwrap_or_else(|| track.clone().into_native());
                                 let number = is_detail.then_some(song_idx + 1);
                                 body = body.push(self.view_track_row_internal(
                                     &native,
                                     number,
                                     Some(song_idx),
-                                    &song_pool,
+                                    song_pool,
                                     playlist_id.map(|pid| (pid, song_idx)),
                                 ));
                                 song_idx += 1;
@@ -423,10 +458,20 @@ impl App {
             }
         }
 
-        let library_content = column![header, smooth_scroll(scrollable(body).height(Fill))]
-            .spacing(12)
-            .width(Fill)
-            .height(Fill);
+        let library_content = column![
+            header,
+            smooth_scroll(
+                scrollable(body)
+                    .on_scroll(|vp| Message::LibraryScrolled(
+                        vp.absolute_offset().y,
+                        vp.bounds().height
+                    ))
+                    .height(Fill)
+            )
+        ]
+        .spacing(12)
+        .width(Fill)
+        .height(Fill);
 
         let sources = [
             ("Recent", "albums:added"),
@@ -659,6 +704,7 @@ impl App {
         }
 
         container(track_row)
+            .height(60.0)
             .padding([9, 10])
             .style(theme::song_row(playing_this))
             .into()

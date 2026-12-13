@@ -1,14 +1,59 @@
 use crate::api::{self, LibraryItem};
 use crate::app::{App, Message};
 use crate::covers;
+use crate::virtual_list::{OVERSCAN_ROWS, VIRTUALIZE_THRESHOLD, visible_window};
 use iced::Task;
-use soundscape_core::native::is_local_cover_key;
+use soundscape_core::native::{Track, is_local_cover_key};
 use std::collections::HashSet;
 
 const MAX_IN_FLIGHT_COVERS: usize = 12;
 
 impl App {
+    pub(super) fn fetch_visible_track_covers(
+        &mut self,
+        tracks: &[Track],
+        start: usize,
+        end: usize,
+    ) -> Task<Message> {
+        let s = start.min(tracks.len());
+        let e = end.min(tracks.len());
+        if s >= e {
+            return Task::none();
+        }
+        let keys: Vec<String> = tracks[s..e]
+            .iter()
+            .filter_map(|t| t.cover.clone())
+            .collect();
+        self.request_cover_batch(keys)
+    }
+
     pub(super) fn fetch_missing_page_covers(&mut self) -> Task<Message> {
+        if let Some(page) = &self.nav.page
+            && page.items.len() > VIRTUALIZE_THRESHOLD
+            && page.items.len() == self.nav.page_songs.len()
+        {
+            let header_h = if self.nav.current_node.starts_with("album:")
+                || super::playlists::playlist_id_from_node(&self.nav.current_node).is_some()
+                || self.nav.current_node.starts_with("library:")
+            {
+                170.0
+            } else {
+                0.0
+            };
+            let win = visible_window(
+                self.nav.page_songs.len(),
+                70.0,
+                header_h,
+                self.nav.library_scroll,
+                self.window.height,
+                OVERSCAN_ROWS,
+            );
+            let keys: Vec<String> = self.nav.page_songs[win.start..win.end]
+                .iter()
+                .filter_map(|t| t.cover.clone())
+                .collect();
+            return self.request_cover_batch(keys);
+        }
         let mut keys = Vec::new();
         if let Some(page) = &self.nav.page {
             for item in &page.items {
@@ -36,6 +81,21 @@ impl App {
     }
 
     pub(super) fn fetch_missing_queue_covers(&mut self) -> Task<Message> {
+        if self.queue_tracks.len() > VIRTUALIZE_THRESHOLD {
+            let win = visible_window(
+                self.queue_tracks.len(),
+                66.0,
+                0.0,
+                self.queue_scroll,
+                self.window.height,
+                OVERSCAN_ROWS,
+            );
+            let keys: Vec<String> = self.queue_tracks[win.start..win.end]
+                .iter()
+                .filter_map(|t| t.cover.clone())
+                .collect();
+            return self.request_cover_batch(keys);
+        }
         let keys: Vec<String> = self
             .queue_tracks
             .iter()
@@ -85,6 +145,21 @@ impl App {
     }
 
     pub(super) fn fetch_missing_local_covers(&mut self) -> Task<Message> {
+        if self.local.tracks.len() > VIRTUALIZE_THRESHOLD {
+            let win = visible_window(
+                self.local.tracks.len(),
+                68.0,
+                0.0,
+                self.local.local_scroll,
+                self.window.height,
+                OVERSCAN_ROWS,
+            );
+            let keys: Vec<String> = self.local.tracks[win.start..win.end]
+                .iter()
+                .filter_map(|t| t.track.cover.clone())
+                .collect();
+            return self.request_cover_batch(keys);
+        }
         let keys: Vec<String> = self
             .local
             .tracks

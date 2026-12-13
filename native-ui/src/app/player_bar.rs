@@ -129,7 +129,7 @@ impl App {
         let layout = BarLayout::for_window(self.window.width, sleep.is_some());
 
         let mut left = row![
-            button(self.cover_thumb(cover, 48.0))
+            button(self.cover_thumb(cover, 56.0))
                 .style(theme::ghost_button)
                 .padding(0)
                 .on_press(Message::SwitchScreen(Screen::Theater)),
@@ -170,8 +170,8 @@ impl App {
                 .filter(|_| self.queue_tracks.len() > 1)
                 .map(|pos| format!(" · {} of {}", pos + 1, self.queue_tracks.len()))
                 .unwrap_or_default();
-            let mut subtitle_row = row![
-                button(one_line(s.track.artist.clone()).size(12))
+            let mut artist_album = row![
+                button(one_line(s.track.artist.clone()).size(13))
                     .style(theme::link_button)
                     .padding(0)
                     .on_press(if is_local {
@@ -187,15 +187,15 @@ impl App {
             if let Some(album_name) = s.track.album.as_deref()
                 && !album_name.is_empty()
             {
-                subtitle_row = subtitle_row
+                artist_album = artist_album
                     .push(
                         text(" · ")
-                            .size(12)
+                            .size(13)
                             .color(muted)
                             .wrapping(iced::widget::text::Wrapping::None),
                     )
                     .push(
-                        button(one_line(album_name.to_string()).size(12))
+                        button(one_line(album_name.to_string()).size(13))
                             .style(theme::link_button)
                             .padding(0)
                             .on_press(if is_local {
@@ -212,28 +212,32 @@ impl App {
                             }),
                     );
             }
-            if !position.is_empty() {
-                subtitle_row = subtitle_row.push(
+            let subtitle: Element<'_, Message> = if position.is_empty() {
+                artist_album.into()
+            } else {
+                hug_trailing_shrink(
+                    artist_album,
                     text(position)
-                        .size(11)
+                        .size(12)
                         .color(muted)
                         .wrapping(iced::widget::text::Wrapping::None),
-                );
-            }
+                    0.0,
+                )
+            };
 
             let meta = column![
                 button(
                     one_line(title.to_string())
-                        .size(13)
+                        .size(15)
                         .font(theme::BOLD_FONT)
                         .color(fg),
                 )
                 .style(theme::link_button)
                 .padding(0)
                 .on_press(Message::OpenSong(s.track.clone())),
-                subtitle_row,
+                subtitle,
             ]
-            .spacing(2);
+            .spacing(3);
             let heart = button(icons::icon(
                 if !is_local && self.extras.loved {
                     Icon::HeartFilled
@@ -255,10 +259,10 @@ impl App {
             left = left.push(hug_trailing(meta, heart, 8.0));
         } else {
             let meta = column![
-                one_line(title.to_string()).size(13).font(theme::BOLD_FONT),
-                one_line(artist.to_string()).size(12).color(muted),
+                one_line(title.to_string()).size(15).font(theme::BOLD_FONT),
+                one_line(artist.to_string()).size(13).color(muted),
             ]
-            .spacing(2);
+            .spacing(3);
             let heart = button(icons::icon(Icon::Heart, 16.0, Color { a: 0.35, ..muted }))
                 .style(theme::icon_button)
                 .padding([6, 6]);
@@ -528,6 +532,7 @@ impl App {
 struct HugTrailing<'a, Message, Theme, Renderer> {
     children: [Element<'a, Message, Theme, Renderer>; 2],
     spacing: f32,
+    width: Length,
 }
 
 fn hug_trailing<'a, Message: 'a>(
@@ -538,6 +543,19 @@ fn hug_trailing<'a, Message: 'a>(
     Element::new(HugTrailing {
         children: [leading.into(), trailing.into()],
         spacing,
+        width: Length::Fill,
+    })
+}
+
+fn hug_trailing_shrink<'a, Message: 'a>(
+    leading: impl Into<Element<'a, Message>>,
+    trailing: impl Into<Element<'a, Message>>,
+    spacing: f32,
+) -> Element<'a, Message> {
+    Element::new(HugTrailing {
+        children: [leading.into(), trailing.into()],
+        spacing,
+        width: Length::Shrink,
     })
 }
 
@@ -578,7 +596,7 @@ where
     }
 
     fn size(&self) -> Size<Length> {
-        Size::new(Length::Fill, Length::Shrink)
+        Size::new(self.width, Length::Shrink)
     }
 
     fn layout(
@@ -613,7 +631,7 @@ where
         trailing_node.move_to_mut(trailing_pos);
 
         layout::Node::with_children(
-            limits.resolve(Length::Fill, Length::Shrink, natural),
+            limits.resolve(self.width, Length::Shrink, natural),
             vec![leading_node, trailing_node],
         )
     }

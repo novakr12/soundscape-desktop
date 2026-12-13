@@ -54,16 +54,34 @@ impl Player {
         self.queue.locked().at
     }
 
+    pub fn queue_version(&self) -> u64 {
+        self.queue.locked().version
+    }
+
     pub fn saved_state(&self, server: &str) -> Option<SavedQueue> {
+        const SAVED_QUEUE_WINDOW: usize = 500;
         let time = self.snapshot().map_or(0.0, |snapshot| snapshot.time);
         let queue = self.queue.locked();
-        if queue.tracks.is_empty() || queue.at >= queue.tracks.len() {
+        let len = queue.tracks.len();
+        if len == 0 || queue.at >= len {
             return None;
         }
+        let from = queue
+            .at
+            .saturating_sub(SAVED_QUEUE_WINDOW / 2)
+            .min(len.saturating_sub(SAVED_QUEUE_WINDOW));
+        let to = (from + SAVED_QUEUE_WINDOW).min(len);
+        let tracks = queue.tracks[from..to].to_vec();
+        let position = queue.at - from;
+        let unshuffled = if len <= SAVED_QUEUE_WINDOW {
+            queue.unshuffled.clone()
+        } else {
+            None
+        };
         Some(SavedQueue {
             server: server.to_string(),
-            tracks: queue.tracks.clone(),
-            position: queue.at,
+            tracks,
+            position,
             time: if time.is_finite() && time > 0.0 {
                 time
             } else {
@@ -71,7 +89,7 @@ impl Player {
             },
             repeat: queue.repeat.clone(),
             shuffle: queue.unshuffled.is_some(),
-            unshuffled: queue.unshuffled.clone(),
+            unshuffled,
         })
     }
 }
@@ -93,21 +111,23 @@ pub fn start(
     gst::init().map_err(|error| error.to_string())?;
     let relay = Relay::start(server.clone(), token)?;
 
+    let handover_len = handover.tracks.len();
     let mut first = Queue {
-        tracks: handover.tracks.clone(),
+        tracks: handover.tracks,
         at: handover.position,
-        repeat: handover.repeat.clone(),
+        repeat: handover.repeat,
         crossfade: handover.crossfade.max(0.0),
         coming: None,
         unshuffled: None,
         sleep_after_song: false,
+        version: 1,
     };
     if handover.restored {
         if handover.shuffle {
-            first.unshuffled = handover.unshuffled.clone().or_else(|| {
-                let from = (handover.position + 1).min(handover.tracks.len());
+            first.unshuffled = handover.unshuffled.or_else(|| {
+                let from = (handover.position + 1).min(handover_len);
                 Some(
-                    handover.tracks[from..]
+                    first.tracks[from..]
                         .iter()
                         .map(|track| (track.track_id.clone(), track.song_id.clone()))
                         .collect(),

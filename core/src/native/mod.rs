@@ -33,8 +33,8 @@ use std::time::{Duration, Instant};
 use url::Url;
 
 const TICK: Duration = Duration::from_millis(250);
-pub const SPECTRUM_TICK: Duration = Duration::from_millis(15);
-pub const SPECTRUM_EVERY: Duration = Duration::from_millis(30);
+pub const SPECTRUM_TICK: Duration = Duration::from_millis(8);
+pub const SPECTRUM_EVERY: Duration = Duration::from_millis(24);
 const FADE_TICK: Duration = Duration::from_millis(20);
 const SLEEP_FADE: Duration = Duration::from_secs(10);
 const SPECTRUM_BAR_CHOICES: [usize; 4] = [4, 6, 8, 12];

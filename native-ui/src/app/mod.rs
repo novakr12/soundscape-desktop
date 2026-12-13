@@ -24,8 +24,9 @@ use devices::{generate_device_id, is_valid_device_id};
 use format::push_history;
 use settings::{BounceChoice, CrossfadeChoice, StyleChoice, saved_crossfade, saved_visualizer};
 use state::{
-    DeviceSyncState, FinderState, LocalLibraryState, LocalTab, LyricsViewState, NavState,
-    PlaybackPrefs, PlaylistUiState, RadioState, SetupState, SocialState, TrackExtras, WindowState,
+    DeviceSyncState, FinderState, LocalLibraryState, LocalTab, LyricScrollGlide, LyricsViewState,
+    NavState, PlaybackPrefs, PlaylistUiState, RadioState, SetupState, SocialState, TrackExtras,
+    WindowState,
 };
 
 use crate::api::{
@@ -35,6 +36,7 @@ use crate::api::{
 use crate::covers::CoverCache;
 use crate::desktop::{DesktopBridge, ExternalScrobbleStatus};
 use crate::theme::{self, DEFAULT_ACCENT};
+use crate::virtual_list::ListScroll;
 use iced::keyboard;
 use iced::time::{self, Duration};
 use iced::widget::{Column, button, column, container, image, row, space, stack, text};
@@ -195,6 +197,7 @@ pub enum Message {
     Tick,
     LyricScrollFrame(std::time::Instant),
     LyricsUserScrolled,
+    LyricsScrolled(f32),
     KeyEvent(keyboard::Event, bool),
     WindowResized(f32, f32),
     ScaleFactorChanged(f32),
@@ -367,6 +370,9 @@ pub enum Message {
     OpenLocalAlbum(String, String),
     OpenLocalFolder(String),
     LocalBackToList,
+    LibraryScrolled(f32, f32),
+    QueueScrolled(f32, f32),
+    LocalScrolled(f32, f32),
     Disconnect,
 }
 
@@ -386,6 +392,8 @@ pub struct App {
     snapshot: Option<Snapshot>,
     queue_tracks: Vec<Track>,
     queue_position: usize,
+    queue_version: u64,
+    queue_scroll: ListScroll,
     radio: RadioState,
     local: LocalLibraryState,
     extras: TrackExtras,
@@ -466,6 +474,8 @@ impl App {
                 current_node: "albums:added".into(),
                 play_shuffle_when_loaded: false,
                 page: None,
+                page_songs: Arc::from([]),
+                library_scroll: ListScroll::default(),
                 sidebar_libraries: Vec::new(),
                 sidebar_playlists: Vec::new(),
                 page_loading: false,
@@ -493,6 +503,8 @@ impl App {
             snapshot: None,
             queue_tracks: Vec::new(),
             queue_position: 0,
+            queue_version: 0,
+            queue_scroll: ListScroll::default(),
             radio: RadioState::default(),
             local: LocalLibraryState::default(),
             extras: TrackExtras::default(),
@@ -500,10 +512,12 @@ impl App {
                 generation: 0,
                 track_id: None,
                 state: LyricsState::Idle,
-                last_idx: None,
+                active_idx: None,
+                prev_idx: None,
+                focus_started: None,
+                focus_t: 1.0,
                 scroll_current: 0.0,
-                scroll_target: 0.0,
-                last_frame: None,
+                scroll_glide: LyricScrollGlide::default(),
                 user_scroll_until: None,
                 panel_open: false,
                 theater_shown: true,
@@ -788,6 +802,7 @@ impl App {
                     self.load_song_detail(stub)
                 }
             }
+            Screen::Theater => self.sync_lyrics_focus(std::time::Instant::now(), true),
             _ => Task::none(),
         }
     }
@@ -811,6 +826,8 @@ impl App {
             self.playlists.add_loading = false;
         }
         self.cover_queue.clear();
+        self.nav.library_scroll.reset();
+        self.nav.page_songs = Arc::from([]);
         self.nav.current_node = node.clone();
         self.nav.screen = Screen::Library(node.clone());
         self.nav.page_loading = true;
@@ -869,11 +886,8 @@ impl App {
                 _ => None,
             }),
         ];
-        let lyric_scrolling = self.lyrics_on_screen()
-            && (self.lyrics.scroll_current - self.lyrics.scroll_target).abs()
-                > lyrics::LYRIC_SCROLL_EPSILON;
-        if !self.window.hidden_to_tray && lyric_scrolling {
-            subs.push(time::every(Duration::from_millis(16)).map(Message::LyricScrollFrame));
+        if !self.window.hidden_to_tray && self.lyrics_animating() {
+            subs.push(window::frames().map(Message::LyricScrollFrame));
         }
         if let (Some(server), Some(token)) = (&self.server, &self.token)
             && !self.signed_out

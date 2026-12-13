@@ -98,6 +98,15 @@
   </supports>
 
   <releases>
+    <release version="0.17.12" date="2026-12-13">
+      <description>
+        <ul>
+          <li>Hide the GTK 4 window immediately on close requests so window manager closes work reliably</li>
+          <li>Switch the default NVIDIA Linux GSK_RENDERER from deprecated ngl to gl</li>
+          <li>Optimize queue state handling for large libraries (5,000+ tracks)</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.17.11" date="2026-12-11">
       <description>
         <ul>

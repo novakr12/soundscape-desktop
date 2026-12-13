@@ -1,5 +1,4 @@
 use crate::api::{self, ApiError, HandedTrack, LyricsState, RemoteCommand};
-use crate::app::lyrics::lyrics_scroll_offset;
 use crate::app::{App, Message, Screen};
 use crate::desktop::DesktopAction;
 use iced::widget::operation;
@@ -100,17 +99,12 @@ impl App {
         self.snapshot = None;
         self.queue_tracks.clear();
         self.queue_position = 0;
+        self.queue_version = 0;
+        self.queue_scroll.reset();
         self.extras.reset_waveform(false);
         self.extras.loved_track_id = None;
         self.extras.loved = false;
-        self.lyrics.generation = self.lyrics.generation.wrapping_add(1);
-        self.lyrics.track_id = None;
-        self.lyrics.state = LyricsState::Idle;
-        self.lyrics.last_idx = None;
-        self.lyrics.scroll_current = 0.0;
-        self.lyrics.scroll_target = 0.0;
-        self.lyrics.last_frame = None;
-        self.lyrics.user_scroll_until = None;
+        self.lyrics.reset_track(None, LyricsState::Idle);
         self.covers.pin(None);
         native_link::clear_saved_queue(&self.dir);
         self.schedule_device_report()
@@ -164,10 +158,8 @@ impl App {
             tasks.push(self.handle_desktop_action(action));
         }
 
-        if let Some(player) = &self.player {
-            self.snapshot = player.snapshot();
-            self.queue_tracks = player.queue_tracks();
-            self.queue_position = player.queue_position();
+        if self.player.is_some() {
+            self.sync_queue_from_player();
             tasks.extend(self.ensure_current_track_meta());
             self.save_counter = self.save_counter.wrapping_add(1);
             if self.save_counter.is_multiple_of(30) {
@@ -182,20 +174,7 @@ impl App {
             }
         }
 
-        if self.lyrics_on_screen()
-            && !self
-                .lyrics
-                .user_scroll_until
-                .is_some_and(|until| std::time::Instant::now() < until)
-            && let Some(snapshot) = &self.snapshot
-            && let LyricsState::Found(lyrics) = &self.lyrics.state
-            && lyrics.synced
-            && let Some(active) = api::active_lyric_index(&lyrics.lines, snapshot.time.max(0.0))
-            && self.lyrics.last_idx != Some(active)
-        {
-            self.lyrics.last_idx = Some(active);
-            self.lyrics.scroll_target = lyrics_scroll_offset(active, lyrics.lines.len());
-        }
+        tasks.push(self.sync_lyrics_focus(std::time::Instant::now(), false));
 
         let preview = self.current_preview();
         self.desktop.sync(
@@ -284,6 +263,7 @@ impl App {
         let player = native::start(server_url, tok, handover, report)?;
         self.snapshot = player.snapshot();
         self.queue_tracks = player.queue_tracks();
+        self.queue_version = player.queue_version();
         self.queue_position = player.queue_position();
         self.player = Some(player);
         Ok(())
@@ -295,15 +275,35 @@ impl App {
         }
     }
 
-    pub(super) fn sync_player_state(&mut self) {
+    pub(super) fn sync_queue_from_player(&mut self) {
         if let Some(player) = &self.player {
             self.snapshot = player.snapshot();
-            self.queue_tracks = player.queue_tracks();
             self.queue_position = player.queue_position();
+            let ver = player.queue_version();
+            if ver != self.queue_version {
+                self.queue_tracks = player.queue_tracks();
+                self.queue_version = ver;
+            }
         }
     }
 
+    pub(super) fn sync_player_state(&mut self) {
+        self.sync_queue_from_player();
+    }
+
     pub(super) fn persist_queue(&self) {
+        let (Some(player), Some(server_url)) = (&self.player, &self.server) else {
+            return;
+        };
+        if let Some(saved) = player.saved_state(server_url.as_str()) {
+            let dir = self.dir.clone();
+            tokio::task::spawn_blocking(move || {
+                let _ = native_link::save_saved_queue(&dir, &saved);
+            });
+        }
+    }
+
+    pub(super) fn persist_queue_sync(&self) {
         let (Some(player), Some(server_url)) = (&self.player, &self.server) else {
             return;
         };
@@ -350,7 +350,7 @@ impl App {
     }
 
     pub(super) fn quit_app(&mut self) -> Task<Message> {
-        self.persist_queue();
+        self.persist_queue_sync();
         self.flush_window_size();
         self.desktop.shutdown();
         if let (Some(server_url), Some(tok)) = (self.server.clone(), self.token.clone()) {
@@ -647,15 +647,9 @@ impl App {
         let is_local = track.is_local();
         self.extras.loved_track_id = Some(track.track_id.clone());
         self.extras.loved = false;
-        self.lyrics.generation = self.lyrics.generation.wrapping_add(1);
+        self.lyrics
+            .reset_track(Some(track.track_id.clone()), LyricsState::Loading);
         let lyrics_gen = self.lyrics.generation;
-        self.lyrics.track_id = Some(track.track_id.clone());
-        self.lyrics.state = LyricsState::Loading;
-        self.lyrics.last_idx = None;
-        self.lyrics.scroll_current = 0.0;
-        self.lyrics.scroll_target = 0.0;
-        self.lyrics.last_frame = None;
-        self.lyrics.user_scroll_until = None;
         tasks.push(operation::snap_to(
             Self::lyrics_scroll_id(),
             operation::RelativeOffset {
@@ -674,6 +668,7 @@ impl App {
 
         if let Some(found @ LyricsState::Found(_)) = local_lrc {
             self.lyrics.state = found;
+            tasks.push(self.sync_lyrics_focus(std::time::Instant::now(), true));
         } else if let (Some(server_url), Some(tok)) = (self.server.clone(), self.token.clone()) {
             let lyrics_id = track.track_id.clone();
             let lyrics_server = server_url.clone();

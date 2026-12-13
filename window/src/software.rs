@@ -87,7 +87,7 @@ pub fn to_set_for(
     } else {
         vars.push((VBLANK_TIMER, "0"));
         if nvidia {
-            vars.push((GSK_RENDERER, "ngl"));
+            vars.push((GSK_RENDERER, "gl"));
         }
     }
     vars.into_iter()
@@ -137,7 +137,7 @@ mod tests {
             to_set_for(false, true, |_| false),
             vec![
                 (VBLANK_TIMER, "0".to_string()),
-                (GSK_RENDERER, "ngl".to_string()),
+                (GSK_RENDERER, "gl".to_string()),
             ]
         );
         assert_eq!(
@@ -146,7 +146,7 @@ mod tests {
         );
         assert_eq!(
             to_set_for(false, true, |name| name == VBLANK_TIMER),
-            vec![(GSK_RENDERER, "ngl".to_string())]
+            vec![(GSK_RENDERER, "gl".to_string())]
         );
         assert_eq!(
             to_set_for(true, true, |_| false),

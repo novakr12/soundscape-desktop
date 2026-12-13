@@ -3,6 +3,7 @@ use crate::api::{
 };
 use crate::app::finder::FinderEntry;
 use crate::app::{AlbumDetail, ArtistDetail, Screen, SongDetail};
+use crate::virtual_list::ListScroll;
 use iced::window;
 use soundscape_core::friends::Friend;
 use soundscape_core::native::{Equalizer, LocalScanResult, LocalTrack, Track, Visualizer};
@@ -26,6 +27,8 @@ pub(super) struct NavState {
     pub current_node: String,
     pub play_shuffle_when_loaded: bool,
     pub page: Option<LibraryPage>,
+    pub page_songs: Arc<[Track]>,
+    pub library_scroll: ListScroll,
     pub sidebar_libraries: Vec<(String, String)>,
     pub sidebar_playlists: Vec<(String, String)>,
     pub page_loading: bool,
@@ -67,17 +70,43 @@ pub(super) struct FinderState {
     pub search_task: Option<iced::task::Handle>,
 }
 
+#[derive(Debug, Default, Clone, Copy)]
+pub(super) struct LyricScrollGlide {
+    pub start: Option<std::time::Instant>,
+    pub duration_ms: f32,
+    pub from: f32,
+    pub total: f32,
+    pub lead: f32,
+}
+
 pub(super) struct LyricsViewState {
     pub generation: u64,
     pub track_id: Option<String>,
     pub state: LyricsState,
-    pub last_idx: Option<usize>,
+    pub active_idx: Option<usize>,
+    pub prev_idx: Option<usize>,
+    pub focus_started: Option<std::time::Instant>,
+    pub focus_t: f32,
     pub scroll_current: f32,
-    pub scroll_target: f32,
-    pub last_frame: Option<std::time::Instant>,
+    pub scroll_glide: LyricScrollGlide,
     pub user_scroll_until: Option<std::time::Instant>,
     pub panel_open: bool,
     pub theater_shown: bool,
+}
+
+impl LyricsViewState {
+    pub(super) fn reset_track(&mut self, track_id: Option<String>, state: LyricsState) {
+        self.generation = self.generation.wrapping_add(1);
+        self.track_id = track_id;
+        self.state = state;
+        self.active_idx = None;
+        self.prev_idx = None;
+        self.focus_started = None;
+        self.focus_t = 1.0;
+        self.scroll_current = 0.0;
+        self.scroll_glide = LyricScrollGlide::default();
+        self.user_scroll_until = None;
+    }
 }
 
 pub(super) struct PlaybackPrefs {
@@ -184,6 +213,8 @@ pub enum LocalTab {
 #[derive(Default)]
 pub(super) struct LocalLibraryState {
     pub tracks: Vec<LocalTrack>,
+    pub songs_pool: Arc<[Track]>,
+    pub album_count: usize,
     pub dir_counts: Vec<(String, usize)>,
     pub warnings: Vec<String>,
     pub scanning: bool,
@@ -192,6 +223,7 @@ pub(super) struct LocalLibraryState {
     pub filter: String,
     pub selected_album: Option<(String, String)>,
     pub selected_folder: Option<String>,
+    pub local_scroll: ListScroll,
     pub dir_input: String,
     pub picker_busy: bool,
     pub picker_error: Option<String>,
@@ -199,10 +231,39 @@ pub(super) struct LocalLibraryState {
 
 impl LocalLibraryState {
     pub fn apply_scan(&mut self, result: LocalScanResult) {
+        self.songs_pool = result.tracks.iter().map(|t| t.track.clone()).collect();
+        let mut albums: std::collections::HashSet<(String, String)> =
+            std::collections::HashSet::new();
+        for entry in &result.tracks {
+            if let Some(title) = entry
+                .track
+                .album
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                albums.insert((entry.track.artist.to_lowercase(), title.to_lowercase()));
+            }
+        }
+        self.album_count = albums.len();
         self.tracks = result.tracks;
         self.dir_counts = result.dir_counts;
         self.warnings = result.warnings;
         self.scanning = false;
         self.scanned = true;
+        self.local_scroll.reset();
+    }
+
+    pub fn clear_tracks(&mut self) {
+        self.tracks.clear();
+        self.songs_pool = Arc::from([]);
+        self.album_count = 0;
+        self.dir_counts.clear();
+        self.warnings.clear();
+        self.selected_album = None;
+        self.selected_folder = None;
+        self.scanning = false;
+        self.scanned = true;
+        self.local_scroll.reset();
     }
 }

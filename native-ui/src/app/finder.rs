@@ -531,7 +531,7 @@ pub fn fuzzy_score(query: &str, text: &str) -> Option<f32> {
     Some(score - first_idx * 0.25 - extra_len * 0.02)
 }
 
-fn normalize_finder_text(text: &str) -> String {
+pub(in crate::app) fn normalize_finder_text(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut last_space = true;
     for ch in text.to_lowercase().chars() {
@@ -556,7 +556,7 @@ fn normalize_finder_text(text: &str) -> String {
     out
 }
 
-fn strip_finder_punct(text: &str) -> String {
+pub(in crate::app) fn strip_finder_punct(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut last_space = true;
     for ch in normalize_finder_text(text).chars() {
@@ -664,6 +664,48 @@ pub fn score_finder_track(query: &str, title: &str, artist: &str) -> f32 {
     tier + squash_fuzzy(fuzzy_score(query, title))
         + 0.25 * squash_fuzzy(fuzzy_score(query, &artist_title_raw))
         - length_penalty
+}
+
+pub fn score_finder_artist(query: &str, name: &str) -> f32 {
+    let q_norm = normalize_finder_text(query);
+    let name_norm = normalize_finder_text(name);
+    if q_norm.is_empty() || name_norm.is_empty() {
+        return 0.0;
+    }
+    let q_strip = strip_finder_punct(query);
+    let name_strip = strip_finder_punct(name);
+    let q_tokens = tokenize_finder(query);
+
+    let tier = if name_norm == q_norm {
+        1000.0
+    } else if !q_strip.is_empty() && name_strip == q_strip {
+        800.0
+    } else if name_norm.starts_with(&q_norm)
+        || (!q_strip.is_empty() && name_strip.starts_with(&q_strip))
+    {
+        500.0
+    } else if name_norm.contains(&q_norm) || (!q_strip.is_empty() && name_strip.contains(&q_strip))
+    {
+        350.0
+    } else {
+        let name_tokens = tokenize_finder(name);
+        let (exact, prefix) = all_tokens_match(&q_tokens, &name_tokens);
+        if exact {
+            300.0
+        } else if prefix {
+            200.0
+        } else if fuzzy_score(query, name).is_some() {
+            100.0
+        } else {
+            0.0
+        }
+    };
+
+    if tier == 0.0 {
+        return 0.0;
+    }
+    let length_penalty = ((name_norm.chars().count() as f32) * 0.04).min(5.0);
+    tier + squash_fuzzy(fuzzy_score(query, name)) - length_penalty
 }
 
 pub fn build_finder_items(
@@ -898,7 +940,100 @@ pub fn build_finder_items(
             })
     });
 
+    const ARTIST_TIE_BONUS: f32 = 20.0;
+
+    struct ArtistCandidate {
+        name: String,
+        cover: Option<String>,
+        plays: u64,
+        listeners: u64,
+        score: f32,
+    }
+
+    let mut artist_candidates: Vec<ArtistCandidate> = Vec::new();
+    let mut artist_by_key: HashMap<String, usize> = HashMap::new();
+    for artist in &results.artists {
+        let key = normalize_finder_text(&artist.name);
+        if key.is_empty() || artist_by_key.contains_key(&key) {
+            continue;
+        }
+        let idx = artist_candidates.len();
+        artist_by_key.insert(key, idx);
+        artist_candidates.push(ArtistCandidate {
+            name: artist.name.clone(),
+            cover: artist.cover.clone(),
+            plays: artist.plays,
+            listeners: artist.listeners,
+            score: score_finder_artist(wanted, &artist.name),
+        });
+    }
+    for track in library.iter().chain(secondary_lib.iter()) {
+        let key = normalize_finder_text(&track.artist);
+        if key.is_empty() {
+            continue;
+        }
+        if let Some(&existing_idx) = artist_by_key.get(&key) {
+            if artist_candidates[existing_idx].cover.is_none() && track.cover.is_some() {
+                artist_candidates[existing_idx].cover = track.cover.clone();
+            }
+            continue;
+        }
+        let score = score_finder_artist(wanted, &track.artist);
+        if score > 0.0 {
+            let idx = artist_candidates.len();
+            artist_by_key.insert(key, idx);
+            artist_candidates.push(ArtistCandidate {
+                name: track.artist.clone(),
+                cover: track.cover.clone(),
+                plays: 0,
+                listeners: 0,
+                score,
+            });
+        }
+    }
+
+    artist_candidates.sort_by(|a, b| {
+        b.score
+            .total_cmp(&a.score)
+            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+    });
+
+    let top_song_score = scored_tracks
+        .first()
+        .map(|(score, _)| *score)
+        .unwrap_or(0.0);
+    let mut promoted_artists = Vec::new();
+    let mut other_artists = Vec::new();
+    for artist in artist_candidates {
+        if artist.score > 0.0 && artist.score + ARTIST_TIE_BONUS >= top_song_score {
+            promoted_artists.push(artist);
+        } else {
+            other_artists.push(artist);
+        }
+    }
+
+    let artist_to_entry = |artist: ArtistCandidate| {
+        let detail = if artist.plays > 0 {
+            format!("{} plays · {} listeners", artist.plays, artist.listeners)
+        } else {
+            String::new()
+        };
+        FinderEntry {
+            title: artist.name.clone(),
+            detail,
+            kind_label: "Artist",
+            cover: artist.cover.clone(),
+            kind: FinderEntryKind::Artist {
+                name: artist.name,
+                cover: artist.cover,
+            },
+        }
+    };
+
     let mut music_items = Vec::new();
+    for artist in promoted_artists {
+        music_items.push(artist_to_entry(artist));
+    }
     for (_, candidate) in scored_tracks.into_iter().take(MAX_FINDER_LIBRARY_ITEMS) {
         music_items.push(FinderEntry {
             title: candidate.track.title.clone(),
@@ -909,22 +1044,8 @@ pub fn build_finder_items(
         });
     }
 
-    for artist in &results.artists {
-        let detail = if artist.plays > 0 {
-            format!("{} plays · {} listeners", artist.plays, artist.listeners)
-        } else {
-            String::new()
-        };
-        music_items.push(FinderEntry {
-            title: artist.name.clone(),
-            detail,
-            kind_label: "Artist",
-            cover: artist.cover.clone(),
-            kind: FinderEntryKind::Artist {
-                name: artist.name.clone(),
-                cover: artist.cover.clone(),
-            },
-        });
+    for artist in other_artists {
+        music_items.push(artist_to_entry(artist));
     }
 
     for album in &results.albums {
@@ -1080,13 +1201,87 @@ mod tests {
         assert_eq!(page_first[0].kind_label, "Page");
 
         let music_first = build_finder_items("mag", &resp, &lib, &playlists, &[]);
-        assert_eq!(music_first[0].kind_label, "Library");
-        assert_eq!(music_first[0].title, "Death & Romance");
+        assert_eq!(music_first[0].kind_label, "Artist");
+        assert_eq!(music_first[0].title, "Magdalena Bay");
+        assert_eq!(music_first[1].kind_label, "Library");
+        assert_eq!(music_first[1].title, "Death & Romance");
         assert!(
             music_first
                 .iter()
                 .any(|e| e.title == "Settings Song" && e.kind_label == "Song")
         );
+    }
+
+    #[test]
+    fn promotes_matching_artist_first_without_promoting_unrelated_or_weak_artists() {
+        let mut resp = FinderResponse::default();
+        resp.artists.push(api::FinderArtist {
+            artist_id: "machine-girl".into(),
+            name: "Machine Girl".into(),
+            cover: None,
+            plays: 40,
+            listeners: 2,
+        });
+        resp.songs.push(api::FinderSong {
+            track_id: "conway-intro".into(),
+            title: "Conway Intro".into(),
+            artist: "Conway the Machine".into(),
+            cover: None,
+            plays: 8,
+        });
+        let lib = vec![Track {
+            track_id: "lib-conway".into(),
+            song_id: Some("nav-conway".into()),
+            title: "Scatter Brain".into(),
+            artist: "Conway the Machine".into(),
+            album: None,
+            cover: Some("/covers/conway.jpg".into()),
+            gain: None,
+            duration: None,
+            local_path: None,
+        }];
+
+        let conway_full = build_finder_items("conway the machine", &resp, &lib, &[], &[]);
+        assert_eq!(conway_full[0].kind_label, "Artist");
+        assert_eq!(conway_full[0].title, "Conway the Machine");
+        assert_eq!(conway_full[0].cover.as_deref(), Some("/covers/conway.jpg"));
+
+        let conway_prefix = build_finder_items("conway", &resp, &lib, &[], &[]);
+        assert_eq!(conway_prefix[0].kind_label, "Artist");
+        assert_eq!(conway_prefix[0].title, "Conway the Machine");
+        assert_eq!(conway_prefix[1].title, "Conway Intro");
+
+        let mut war_resp = FinderResponse::default();
+        war_resp.songs.push(api::FinderSong {
+            track_id: "war-song".into(),
+            title: "War".into(),
+            artist: "IDLES".into(),
+            cover: None,
+            plays: 5,
+        });
+        war_resp.artists.push(api::FinderArtist {
+            artist_id: "warlock".into(),
+            name: "Warlock".into(),
+            cover: None,
+            plays: 25,
+            listeners: 2,
+        });
+        let war_prefix_artist = build_finder_items("war", &war_resp, &[], &[], &[]);
+        assert_eq!(war_prefix_artist[0].kind_label, "Song");
+        assert_eq!(war_prefix_artist[0].title, "War");
+        assert_eq!(war_prefix_artist[1].kind_label, "Artist");
+        assert_eq!(war_prefix_artist[1].title, "Warlock");
+
+        war_resp.artists.push(api::FinderArtist {
+            artist_id: "war".into(),
+            name: "War".into(),
+            cover: None,
+            plays: 10,
+            listeners: 1,
+        });
+        let war_exact_artist = build_finder_items("war", &war_resp, &[], &[], &[]);
+        assert_eq!(war_exact_artist[0].kind_label, "Artist");
+        assert_eq!(war_exact_artist[0].title, "War");
     }
 
     #[test]

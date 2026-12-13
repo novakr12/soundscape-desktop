@@ -20,14 +20,24 @@ pub fn shuffle_tracks(tracks: &mut [Track], seed: u64) {
 }
 
 pub fn restore_order(original: &[(String, Option<String>)], upcoming: Vec<Track>) -> Vec<Track> {
+    let mut slots: std::collections::HashMap<
+        (String, Option<String>),
+        std::collections::VecDeque<usize>,
+    > = std::collections::HashMap::with_capacity(upcoming.len());
+    for (idx, track) in upcoming.iter().enumerate() {
+        slots
+            .entry((track.track_id.clone(), track.song_id.clone()))
+            .or_default()
+            .push_back(idx);
+    }
     let mut left: Vec<Option<Track>> = upcoming.into_iter().map(Some).collect();
     let mut out = Vec::with_capacity(left.len());
-    for (track_id, song_id) in original {
-        let found = left.iter_mut().find(|slot| {
-            slot.as_ref()
-                .is_some_and(|track| track.track_id == *track_id && track.song_id == *song_id)
-        });
-        if let Some(track) = found.and_then(Option::take) {
+    for key in original {
+        if let Some(track) = slots
+            .get_mut(key)
+            .and_then(|indices| indices.pop_front())
+            .and_then(|idx| left[idx].take())
+        {
             out.push(track);
         }
     }
@@ -248,9 +258,14 @@ pub(super) struct Queue {
     pub(super) coming: Option<usize>,
     pub(super) unshuffled: Option<Vec<(String, Option<String>)>>,
     pub(super) sleep_after_song: bool,
+    pub(super) version: u64,
 }
 
 impl Queue {
+    pub(super) fn bump(&mut self) {
+        self.version = self.version.wrapping_add(1).max(1);
+    }
+
     pub(super) fn shuffle_from(&self) -> usize {
         self.coming.unwrap_or(self.at).max(self.at) + 1
     }
@@ -266,10 +281,12 @@ impl Queue {
                         .collect(),
                 );
                 shuffle_tracks(&mut self.tracks[from..], seed());
+                self.bump();
             }
             (false, Some(original)) => {
                 let upcoming = self.tracks.split_off(from);
                 self.tracks.extend(restore_order(&original, upcoming));
+                self.bump();
             }
             (_, kept) => self.unshuffled = kept,
         }

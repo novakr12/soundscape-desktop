@@ -19,6 +19,7 @@ use url::Url;
 
 const COVER_MAX_PX: u32 = 192;
 const IMAGE_TIMEOUT_SECS: u64 = 15;
+const LIBRARY_TIMEOUT_SECS: u64 = 60;
 const WAVEFORM_DECODE_DELAY_MS: u64 = 180;
 const WAVEFORM_AUDIO_TIMEOUT_SECS: u64 = 60;
 
@@ -53,9 +54,15 @@ pub async fn validate_connection(server: &Url, token: &str) -> Result<String, St
 }
 
 pub async fn fetch_library(server: &Url, token: &str, node: &str) -> Result<LibraryPage, ApiError> {
-    server::get_json(server, token, "/api/app/library", &[("node", node)])
-        .await
-        .map_err(ApiError::from)
+    server::get_json_with_timeout(
+        server,
+        token,
+        "/api/app/library",
+        &[("node", node)],
+        Duration::from_secs(LIBRARY_TIMEOUT_SECS),
+    )
+    .await
+    .map_err(ApiError::from)
 }
 
 pub async fn fetch_album_by_name(

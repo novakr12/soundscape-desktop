@@ -326,17 +326,31 @@ pub fn icon_button(theme: &Theme, status: button::Status) -> button::Style {
     }
 }
 
-pub fn lyric_row_button(theme: &Theme, status: button::Status) -> button::Style {
-    let p = theme.palette();
-    let hover = matches!(status, button::Status::Hovered | button::Status::Pressed);
-    button::Style {
-        background: hover.then_some(Background::Color(Color {
-            a: 0.10,
-            ..muted_color(theme)
-        })),
-        text_color: p.text,
-        border: border::rounded(6),
-        ..button::Style::default()
+pub fn lyric_row_button(focus: f32) -> impl Fn(&Theme, button::Status) -> button::Style {
+    let focus = focus.clamp(0.0, 1.0);
+    move |theme, status| {
+        let p = theme.palette();
+        let hover = matches!(status, button::Status::Hovered | button::Status::Pressed);
+        let bg = if focus > 0.005 {
+            let alpha = 0.08 * focus + if hover { 0.05 } else { 0.0 };
+            Some(Background::Color(Color {
+                a: alpha,
+                ..p.primary
+            }))
+        } else if hover {
+            Some(Background::Color(Color {
+                a: 0.10,
+                ..muted_color(theme)
+            }))
+        } else {
+            None
+        };
+        button::Style {
+            background: bg,
+            text_color: p.text,
+            border: border::rounded(6),
+            ..button::Style::default()
+        }
     }
 }
 

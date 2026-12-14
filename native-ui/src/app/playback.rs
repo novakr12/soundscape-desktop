@@ -106,6 +106,7 @@ impl App {
         self.extras.loved = false;
         self.lyrics.reset_track(None, LyricsState::Idle);
         self.covers.pin(None);
+        self.sync_dynamic_accent();
         native_link::clear_saved_queue(&self.dir);
         self.schedule_device_report()
     }
@@ -283,6 +284,9 @@ impl App {
             if ver != self.queue_version {
                 self.queue_tracks = player.queue_tracks();
                 self.queue_version = ver;
+            }
+            if self.snapshot.is_none() {
+                self.sync_dynamic_accent();
             }
         }
     }
@@ -704,6 +708,7 @@ impl App {
         } else {
             self.covers.pin(None);
         }
+        self.sync_dynamic_accent();
         tasks
     }
 }

@@ -16,7 +16,10 @@ use std::sync::Arc;
 impl App {
     pub fn update(&mut self, message: Message) -> Task<Message> {
         match message {
-            Message::LyricScrollFrame(now) => self.on_lyric_frame(now),
+            Message::LyricScrollFrame(now) => {
+                self.accent.step(now);
+                self.on_lyric_frame(now)
+            }
             Message::LyricsUserScrolled => {
                 self.on_lyrics_user_scrolled();
                 Task::none()
@@ -30,7 +33,10 @@ impl App {
             Message::ScaleFactorChanged(scale) => {
                 if (scale - self.window.scale_factor).abs() > f32::EPSILON {
                     self.window.scale_factor = scale;
-                    self.brand_logo = brand_logo(self.config.icon_accent, scale);
+                    self.brand_logo = brand_logo(
+                        (self.accent.logo_hex != DEFAULT_ACCENT).then_some(self.accent.logo_hex),
+                        scale,
+                    );
                 }
                 Task::none()
             }
@@ -635,12 +641,18 @@ impl App {
                 self.config.icon_accent = (hex != DEFAULT_ACCENT).then_some(hex);
                 keyring::save(&self.config, &self.dir, self.in_keyring);
                 self.desktop.recolor(self.config.icon_accent);
-                self.brand_logo = brand_logo(self.config.icon_accent, self.window.scale_factor);
+                self.sync_dynamic_accent();
                 let icon = crate::app_icon(self.config.icon_accent);
                 window::latest().then(move |id| match (id, icon.clone()) {
                     (Some(wid), Some(ic)) => window::set_icon(wid, ic),
                     _ => Task::none(),
                 })
+            }
+            Message::ToggleAccentFromCover(on) => {
+                self.config.accent_from_cover = on;
+                keyring::save(&self.config, &self.dir, self.in_keyring);
+                self.sync_dynamic_accent();
+                Task::none()
             }
             Message::ToggleKeepRunning(on) => {
                 self.config.keep_running = on;

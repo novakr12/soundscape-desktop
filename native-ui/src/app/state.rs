@@ -267,3 +267,98 @@ impl LocalLibraryState {
         self.local_scroll.reset();
     }
 }
+
+const ACCENT_TRANSITION_MS: f32 = 420.0;
+
+pub(super) struct AccentTransition {
+    pub current: iced::Color,
+    pub target: iced::Color,
+    from: iced::Color,
+    started: Option<std::time::Instant>,
+    pub logo_hex: u32,
+}
+
+impl AccentTransition {
+    pub fn new(initial: iced::Color, initial_hex: u32) -> Self {
+        Self {
+            current: initial,
+            target: initial,
+            from: initial,
+            started: None,
+            logo_hex: initial_hex,
+        }
+    }
+
+    pub fn is_animating(&self) -> bool {
+        self.started.is_some()
+    }
+
+    pub fn set_target(&mut self, target: iced::Color, now: std::time::Instant) -> bool {
+        if (self.target.r - target.r).abs() <= 0.002
+            && (self.target.g - target.g).abs() <= 0.002
+            && (self.target.b - target.b).abs() <= 0.002
+        {
+            return false;
+        }
+        self.from = self.current;
+        self.target = target;
+        self.started = Some(now);
+        true
+    }
+
+    pub fn step(&mut self, now: std::time::Instant) -> bool {
+        let Some(start) = self.started else {
+            return false;
+        };
+        let elapsed_ms = now.saturating_duration_since(start).as_secs_f32() * 1000.0;
+        let t = (elapsed_ms / ACCENT_TRANSITION_MS).clamp(0.0, 1.0);
+        let ease = 1.0 - (1.0 - t).powi(3);
+        if t >= 1.0 {
+            self.current = self.target;
+            self.from = self.target;
+            self.started = None;
+            return false;
+        }
+        self.current = iced::Color {
+            r: self.from.r + (self.target.r - self.from.r) * ease,
+            g: self.from.g + (self.target.g - self.from.g) * ease,
+            b: self.from.b + (self.target.b - self.from.b) * ease,
+            a: 1.0,
+        };
+        true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::AccentTransition;
+    use iced::Color;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn eases_monotonically_settles_and_retargets_smoothly() {
+        let start = Instant::now();
+        let red = Color::from_rgb(0.9, 0.2, 0.2);
+        let blue = Color::from_rgb(0.2, 0.5, 0.95);
+        let green = Color::from_rgb(0.11, 0.72, 0.33);
+
+        let mut anim = AccentTransition::new(red, 0xe63333);
+        assert!(!anim.set_target(red, start));
+        assert!(!anim.is_animating());
+
+        assert!(anim.set_target(blue, start));
+        assert!(anim.is_animating());
+
+        assert!(anim.step(start + Duration::from_millis(120)));
+        assert!(anim.current.r < red.r && anim.current.r > blue.r);
+        assert!(anim.current.b > red.b && anim.current.b < blue.b);
+
+        let mid = anim.current;
+        assert!(anim.set_target(green, start + Duration::from_millis(120)));
+        assert_eq!(anim.current, mid);
+
+        assert!(!anim.step(start + Duration::from_millis(600)));
+        assert_eq!(anim.current, green);
+        assert!(!anim.is_animating());
+    }
+}

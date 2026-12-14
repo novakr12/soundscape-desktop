@@ -228,6 +228,9 @@ impl App {
                 scrollable(accent_row).direction(scrollable::Direction::Horizontal(
                     scrollable::Scrollbar::default(),
                 )),
+                toggler(self.config.accent_from_cover)
+                    .label("Match album cover color")
+                    .on_toggle(Message::ToggleAccentFromCover),
             ]
             .spacing(12),
         )

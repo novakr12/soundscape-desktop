@@ -17,8 +17,14 @@ pub fn rgb(hex: u32) -> Color {
     )
 }
 
-pub fn soundscape_theme(dark: bool, accent_hex: Option<u32>) -> Theme {
-    let accent = rgb(accent_hex.unwrap_or(DEFAULT_ACCENT));
+pub fn color_to_hex(color: Color) -> u32 {
+    let r = (color.r.clamp(0.0, 1.0) * 255.0).round() as u32;
+    let g = (color.g.clamp(0.0, 1.0) * 255.0).round() as u32;
+    let b = (color.b.clamp(0.0, 1.0) * 255.0).round() as u32;
+    (r << 16) | (g << 8) | b
+}
+
+pub fn soundscape_theme_color(dark: bool, accent: Color) -> Theme {
     if dark {
         Theme::custom(
             "Soundscape Dark",
@@ -468,5 +474,11 @@ mod tests {
         assert_eq!(accent_fg(rgb(DEFAULT_ACCENT)), Color::BLACK);
         assert_eq!(accent_fg(rgb(0xeab308)), Color::BLACK);
         assert_eq!(accent_fg(rgb(0x5b21b6)), Color::WHITE);
+    }
+
+    #[test]
+    fn converts_colors_back_to_hex() {
+        assert_eq!(color_to_hex(rgb(DEFAULT_ACCENT)), DEFAULT_ACCENT);
+        assert_eq!(color_to_hex(rgb(0xec4899)), 0xec4899);
     }
 }

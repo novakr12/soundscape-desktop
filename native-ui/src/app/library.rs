@@ -88,6 +88,7 @@ impl App {
             let tint = covers::extract_ambient_tint(&rgba);
             self.covers
                 .insert(key, image::Handle::from_rgba(w, h, rgba), tint);
+            self.sync_dynamic_accent();
         } else {
             self.covers.mark_failed(&key);
         }

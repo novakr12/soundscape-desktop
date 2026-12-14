@@ -112,6 +112,8 @@ pub struct Config {
     pub crossfade: u8,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub icon_accent: Option<u32>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub accent_from_cover: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub volume: Option<u8>,
     #[serde(default, skip_serializing_if = "is_false")]
@@ -189,6 +191,7 @@ impl Default for Config {
             levelling: true,
             crossfade: 0,
             icon_accent: None,
+            accent_from_cover: false,
             volume: None,
             muted: false,
             equalizer: None,
@@ -295,6 +298,7 @@ mod tests {
         assert!(config.visualizer_bounce.is_none());
         assert!(config.visualizer_bars.is_none());
         assert!(config.volume.is_none() && !config.muted);
+        assert!(!config.accent_from_cover);
         assert!(config.equalizer.is_none());
         let _ = fs::remove_dir_all(&dir);
     }
@@ -314,6 +318,7 @@ mod tests {
             crossfade: 6,
             volume: Some(15),
             muted: true,
+            accent_from_cover: true,
             equalizer: Some(SavedEqualizer {
                 on: true,
                 bands: [50, 45, 35, 20, 5, 0, -5, -10, 15, 25],

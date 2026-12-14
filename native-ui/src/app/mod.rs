@@ -24,9 +24,9 @@ use devices::{generate_device_id, is_valid_device_id};
 use format::push_history;
 use settings::{BounceChoice, CrossfadeChoice, StyleChoice, saved_crossfade, saved_visualizer};
 use state::{
-    DeviceSyncState, FinderState, LocalLibraryState, LocalTab, LyricScrollGlide, LyricsViewState,
-    NavState, PlaybackPrefs, PlaylistUiState, RadioState, SetupState, SocialState, TrackExtras,
-    WindowState,
+    AccentTransition, DeviceSyncState, FinderState, LocalLibraryState, LocalTab, LyricScrollGlide,
+    LyricsViewState, NavState, PlaybackPrefs, PlaylistUiState, RadioState, SetupState, SocialState,
+    TrackExtras, WindowState,
 };
 
 use crate::api::{
@@ -343,6 +343,7 @@ pub enum Message {
     ToggleTheme(bool),
     SleepPicked(SleepChoice),
     AccentPicked(u32),
+    ToggleAccentFromCover(bool),
     ToggleKeepRunning(bool),
     ToggleAutostart(bool),
     AutostartApplied(Result<bool, String>),
@@ -406,6 +407,7 @@ pub struct App {
     devices: DeviceSyncState,
     discord_app_id_input: String,
     social: SocialState,
+    accent: AccentTransition,
     brand_logo: Option<image::Handle>,
     scrobble_status: ExternalScrobbleStatus,
     autostart_error: Option<String>,
@@ -457,6 +459,7 @@ impl App {
             config.players.clone(),
             config.fixes.clone(),
         );
+        let initial_accent_hex = config.icon_accent.unwrap_or(DEFAULT_ACCENT);
         let brand_logo = brand_logo(config.icon_accent, 1.0);
 
         let mut app = Self {
@@ -559,6 +562,7 @@ impl App {
                 friends: Vec::new(),
                 sync_ticks: 0,
             },
+            accent: AccentTransition::new(theme::rgb(initial_accent_hex), initial_accent_hex),
             brand_logo,
             scrobble_status: ExternalScrobbleStatus::default(),
             autostart_error: None,
@@ -703,11 +707,40 @@ impl App {
     }
 
     pub fn theme(&self) -> Theme {
-        theme::soundscape_theme(self.window.dark, self.config.icon_accent)
+        theme::soundscape_theme_color(self.window.dark, self.accent.current)
     }
 
     pub(super) fn accent_color(&self) -> iced::Color {
-        theme::rgb(self.config.icon_accent.unwrap_or(DEFAULT_ACCENT))
+        self.accent.current
+    }
+
+    fn target_accent_color(&self) -> iced::Color {
+        let fallback = theme::rgb(self.config.icon_accent.unwrap_or(DEFAULT_ACCENT));
+        if !self.config.accent_from_cover {
+            return fallback;
+        }
+        self.snapshot
+            .as_ref()
+            .and_then(|s| s.track.cover.as_deref())
+            .and_then(|key| self.covers.tint(key))
+            .unwrap_or(fallback)
+    }
+
+    pub(super) fn sync_dynamic_accent(&mut self) {
+        let target = self.target_accent_color();
+        self.accent.set_target(target, std::time::Instant::now());
+        let target_hex = theme::color_to_hex(target);
+        if target_hex != self.accent.logo_hex {
+            self.accent.logo_hex = target_hex;
+            self.brand_logo = brand_logo(
+                (target_hex != DEFAULT_ACCENT).then_some(target_hex),
+                self.window.scale_factor,
+            );
+        }
+    }
+
+    pub(super) fn accent_animating(&self) -> bool {
+        self.accent.is_animating()
     }
 
     pub(super) fn leave_screen(&mut self) -> Task<Message> {
@@ -886,7 +919,7 @@ impl App {
                 _ => None,
             }),
         ];
-        if !self.window.hidden_to_tray && self.lyrics_animating() {
+        if !self.window.hidden_to_tray && (self.lyrics_animating() || self.accent_animating()) {
             subs.push(window::frames().map(Message::LyricScrollFrame));
         }
         if let (Some(server), Some(token)) = (&self.server, &self.token)

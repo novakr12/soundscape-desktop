@@ -34,6 +34,13 @@
   <content_rating type="oars-1.1" />
 
   <releases>
+    <release version="0.1.13" date="2026-12-15">
+      <description>
+        <ul>
+          <li>Deduplicate featured and multi-artist song variants and prefer Navidrome album covers in the Ctrl+P fuzzy finder</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.1.12" date="2026-12-14">
       <description>
         <ul>

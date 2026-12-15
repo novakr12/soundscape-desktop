@@ -2,7 +2,7 @@
 %global _lto_cflags %{nil}
 
 Name:           soundscape-native
-Version:        0.1.12
+Version:        0.1.13
 Release:        1%{?dist}
 Summary:        Low-RAM native desktop player for Soundscape
 
@@ -88,6 +88,9 @@ desktop-file-validate \
 %{_datadir}/icons/hicolor/512x512/apps/io.github.novakr12.SoundscapeNative.png
 
 %changelog
+* Tue Dec 15 2026 novakr12 <novakr12@users.noreply.github.com> - 0.1.13-1
+- Deduplicate featured/multi-artist song variants and prefer Navidrome covers in Ctrl+P finder (0.1.13)
+
 * Mon Dec 14 2026 novakr12 <novakr12@users.noreply.github.com> - 0.1.12-1
 - Add "Match album cover color" option with smooth VSync crossfades (0.1.12)
 

@@ -605,6 +605,239 @@ fn squash_fuzzy(score: Option<f32>) -> f32 {
     }
 }
 
+fn is_credit_label(label: &str) -> bool {
+    let lower = label.trim().to_lowercase();
+    [
+        "feat.",
+        "feat ",
+        "ft.",
+        "ft ",
+        "featuring ",
+        "with ",
+        "prod.",
+        "produced by ",
+    ]
+    .iter()
+    .any(|prefix| lower.starts_with(prefix))
+}
+
+fn is_same_recording_label(label: &str) -> bool {
+    let lower = label.trim().to_lowercase();
+    if lower == "edit" {
+        return true;
+    }
+    let words: Vec<&str> = lower.split_whitespace().collect();
+    let is_year = |w: &str| w.len() == 4 && w.bytes().all(|b| b.is_ascii_digit());
+    let mut slice = words.as_slice();
+    if let Some(first) = slice.first()
+        && is_year(first)
+    {
+        slice = &slice[1..];
+    }
+    if let Some(first) = slice.first()
+        && matches!(*first, "digital" | "digitally")
+    {
+        slice = &slice[1..];
+    }
+    if let Some(first) = slice.first()
+        && matches!(*first, "remaster" | "remastered")
+    {
+        let mut rest = &slice[1..];
+        if let Some(next) = rest.first()
+            && is_year(next)
+        {
+            rest = &rest[1..];
+        }
+        return rest.is_empty() || rest == ["version"];
+    }
+    match words.as_slice() {
+        [kind] => matches!(
+            *kind,
+            "radio"
+                | "single"
+                | "album"
+                | "original"
+                | "short"
+                | "clean"
+                | "explicit"
+                | "dirty"
+                | "mono"
+                | "stereo"
+        ),
+        [kind, suffix] => {
+            matches!(
+                *kind,
+                "radio"
+                    | "single"
+                    | "album"
+                    | "original"
+                    | "short"
+                    | "clean"
+                    | "explicit"
+                    | "dirty"
+                    | "mono"
+                    | "stereo"
+            ) && matches!(*suffix, "edit" | "version" | "mix")
+        }
+        _ => false,
+    }
+}
+
+fn strip_credit_markers(text: &str) -> String {
+    let mut without_brackets = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(open_idx) = rest.find(['(', '[']) {
+        let close_char = if rest.as_bytes()[open_idx] == b'(' {
+            ')'
+        } else {
+            ']'
+        };
+        let after_open = &rest[open_idx + 1..];
+        if let Some(close_rel) = after_open.find(close_char) {
+            let inner = &after_open[..close_rel];
+            if is_credit_label(inner) {
+                without_brackets.push_str(rest[..open_idx].trim_end());
+                rest = &after_open[close_rel + 1..];
+                if !rest.is_empty() && !rest.starts_with(char::is_whitespace) {
+                    without_brackets.push(' ');
+                }
+                continue;
+            }
+        }
+        without_brackets.push_str(&rest[..open_idx + 1]);
+        rest = after_open;
+    }
+    without_brackets.push_str(rest);
+
+    let lower = without_brackets.to_lowercase();
+    let bytes = lower.as_bytes();
+    let mut cut_at = None;
+    for i in 1..bytes.len() {
+        if !matches!(bytes[i - 1], b' ' | b'\t' | b',' | b';' | b':' | b'-') {
+            continue;
+        }
+        let tail = &lower[i..];
+        let matched_kw = [
+            "feat.",
+            "feat ",
+            "ft.",
+            "ft ",
+            "featuring ",
+            "prod.",
+            "produced by ",
+        ]
+        .iter()
+        .any(|kw| tail.starts_with(kw));
+        if matched_kw {
+            let mut start = i;
+            while start > 0 && matches!(bytes[start - 1], b' ' | b'\t' | b',' | b';' | b':' | b'-')
+            {
+                start -= 1;
+            }
+            cut_at = Some(start);
+            break;
+        }
+    }
+    let result = match cut_at {
+        Some(idx) if idx > 0 => without_brackets[..idx].trim(),
+        _ => without_brackets.trim(),
+    };
+    if result.is_empty() {
+        text.trim().to_string()
+    } else {
+        result.to_string()
+    }
+}
+
+fn without_trailing_labels(title: &str) -> String {
+    let mut current = title.to_string();
+    loop {
+        let trimmed = current.trim_end();
+        let next = if trimmed.ends_with(')') || trimmed.ends_with(']') {
+            let open = if trimmed.ends_with(')') { '(' } else { '[' };
+            trimmed.rfind(open).and_then(|start| {
+                let inner = &trimmed[start + 1..trimmed.len() - 1];
+                (is_same_recording_label(inner) || is_credit_label(inner))
+                    .then(|| trimmed[..start].to_string())
+            })
+        } else {
+            trimmed.rfind(" - ").and_then(|dash| {
+                let label = &trimmed[dash + 3..];
+                (!label.contains('-') && (is_same_recording_label(label) || is_credit_label(label)))
+                    .then(|| trimmed[..dash].to_string())
+            })
+        };
+        let Some(updated) = next else {
+            return current;
+        };
+        current = updated;
+    }
+}
+
+fn clean_title_key(title: &str) -> String {
+    let trimmed = title.trim();
+    let step1 = without_trailing_labels(trimmed);
+    let step2 = strip_credit_markers(&step1);
+    let step3 = without_trailing_labels(&step2);
+    let cleaned = step3.trim();
+    let effective = if cleaned.is_empty() { trimmed } else { cleaned };
+    strip_finder_punct(effective)
+}
+
+fn primary_artist_key(artist: &str) -> String {
+    let clean = strip_credit_markers(artist);
+    let lower = clean.to_lowercase();
+    let bytes = lower.as_bytes();
+    let mut split_at = clean.len();
+    for (idx, ch) in clean.char_indices() {
+        if matches!(ch, ',' | '&' | ';' | '/' | '•' | '·' | '×') {
+            split_at = idx;
+            break;
+        }
+        if (ch == 'x' || ch == 'X') && idx > 0 {
+            let prev_space = bytes[idx - 1].is_ascii_whitespace();
+            let next_space = bytes
+                .get(idx + ch.len_utf8())
+                .is_some_and(u8::is_ascii_whitespace);
+            if prev_space && next_space {
+                split_at = idx;
+                break;
+            }
+        }
+    }
+    let primary = clean[..split_at].trim();
+    let effective = if primary.is_empty() {
+        artist.trim()
+    } else {
+        primary
+    };
+    strip_finder_punct(effective)
+}
+
+fn is_primary_artist_only(artist: &str) -> bool {
+    strip_finder_punct(artist) == primary_artist_key(artist)
+}
+
+fn canonical_track_key(artist: &str, title: &str) -> Option<(String, String)> {
+    let primary = primary_artist_key(artist);
+    let title = clean_title_key(title);
+    (!primary.is_empty() && !title.is_empty()).then_some((primary, title))
+}
+
+fn is_local_cover(cover: Option<&str>) -> bool {
+    cover.is_some_and(|c| c.starts_with("/api/"))
+}
+
+fn pick_preferred_cover(primary: Option<String>, secondary: Option<String>) -> Option<String> {
+    if is_local_cover(primary.as_deref()) {
+        primary
+    } else if is_local_cover(secondary.as_deref()) {
+        secondary
+    } else {
+        primary.or(secondary)
+    }
+}
+
 pub fn score_finder_track(query: &str, title: &str, artist: &str) -> f32 {
     let q_norm = normalize_finder_text(query);
     if q_norm.is_empty() {
@@ -812,6 +1045,7 @@ pub fn build_finder_items(
     let mut candidates: Vec<TrackCandidate> = Vec::new();
     let mut by_id: HashMap<String, usize> = HashMap::new();
     let mut by_meta: HashMap<(String, String), usize> = HashMap::new();
+    let mut by_canon: HashMap<(String, String), usize> = HashMap::new();
 
     for song in &results.songs {
         let track = song.to_native();
@@ -821,12 +1055,39 @@ pub fn build_finder_items(
             .unwrap_or(&track.track_id)
             .to_lowercase();
         let meta_key = (track.artist.to_lowercase(), track.title.to_lowercase());
-        if by_id.contains_key(&id_key) || by_meta.contains_key(&meta_key) {
+        let canon_key = canonical_track_key(&track.artist, &track.title);
+        let existing_idx = by_id
+            .get(&id_key)
+            .or_else(|| by_meta.get(&meta_key))
+            .or_else(|| canon_key.as_ref().and_then(|k| by_canon.get(k)))
+            .copied();
+        if let Some(existing_idx) = existing_idx {
+            let existing = &mut candidates[existing_idx];
+            if !is_primary_artist_only(&existing.track.artist)
+                && is_primary_artist_only(&track.artist)
+            {
+                let mut preferred = track;
+                preferred.cover =
+                    pick_preferred_cover(preferred.cover, existing.track.cover.take());
+                existing.detail = preferred.artist.clone();
+                existing.track = preferred;
+            } else {
+                existing.track.cover =
+                    pick_preferred_cover(existing.track.cover.take(), track.cover);
+            }
+            by_id.entry(id_key).or_insert(existing_idx);
+            by_meta.entry(meta_key).or_insert(existing_idx);
+            if let Some(ck) = canon_key {
+                by_canon.entry(ck).or_insert(existing_idx);
+            }
             continue;
         }
         let idx = candidates.len();
         by_id.insert(id_key, idx);
         by_meta.insert(meta_key, idx);
+        if let Some(ck) = canon_key {
+            by_canon.insert(ck, idx);
+        }
         let detail = track.artist.clone();
         candidates.push(TrackCandidate {
             kind_label: "Song",
@@ -847,7 +1108,13 @@ pub fn build_finder_items(
             .unwrap_or(&track.track_id)
             .to_lowercase();
         let meta_key = (track.artist.to_lowercase(), track.title.to_lowercase());
-        if let Some(&existing_idx) = by_id.get(&id_key).or_else(|| by_meta.get(&meta_key)) {
+        let canon_key = canonical_track_key(&track.artist, &track.title);
+        let existing_idx = by_id
+            .get(&id_key)
+            .or_else(|| by_meta.get(&meta_key))
+            .or_else(|| canon_key.as_ref().and_then(|k| by_canon.get(k)))
+            .copied();
+        if let Some(existing_idx) = existing_idx {
             let existing = &mut candidates[existing_idx];
             if existing.track.song_id.is_none() {
                 existing.track.song_id = track.song_id;
@@ -858,7 +1125,7 @@ pub fn build_finder_items(
             if existing.track.duration.is_none() {
                 existing.track.duration = track.duration;
             }
-            if existing.track.cover.is_none() {
+            if track.cover.is_some() {
                 existing.track.cover = track.cover;
             }
             if existing.track.local_path.is_none() {
@@ -872,11 +1139,17 @@ pub fn build_finder_items(
             };
             by_id.entry(id_key).or_insert(existing_idx);
             by_meta.entry(meta_key).or_insert(existing_idx);
+            if let Some(ck) = canon_key {
+                by_canon.entry(ck).or_insert(existing_idx);
+            }
             continue;
         }
         let idx = candidates.len();
         by_id.insert(id_key, idx);
         by_meta.insert(meta_key, idx);
+        if let Some(ck) = canon_key {
+            by_canon.insert(ck, idx);
+        }
         let detail = match &track.album {
             Some(album) if !album.is_empty() => format!("{} · {}", track.artist, album),
             _ => track.artist.clone(),
@@ -899,6 +1172,46 @@ pub fn build_finder_items(
             continue;
         }
         let track = entry.track.clone();
+        let id_key = track
+            .song_id
+            .as_deref()
+            .unwrap_or(&track.track_id)
+            .to_lowercase();
+        let meta_key = (track.artist.to_lowercase(), track.title.to_lowercase());
+        let canon_key = canonical_track_key(&track.artist, &track.title);
+        let existing_idx = by_id
+            .get(&id_key)
+            .or_else(|| by_meta.get(&meta_key))
+            .or_else(|| canon_key.as_ref().and_then(|k| by_canon.get(k)))
+            .copied();
+        if let Some(existing_idx) = existing_idx {
+            let existing = &mut candidates[existing_idx];
+            if existing.track.local_path.is_none() {
+                existing.track.local_path = track.local_path;
+            }
+            if existing.track.album.is_none() {
+                existing.track.album = track.album;
+            }
+            if existing.track.duration.is_none() {
+                existing.track.duration = track.duration;
+            }
+            if existing.track.cover.is_none() {
+                existing.track.cover = track.cover;
+            }
+            existing.detail = match &existing.track.album {
+                Some(album) if !album.is_empty() => {
+                    format!("{} · {}", existing.track.artist, album)
+                }
+                _ => existing.track.artist.clone(),
+            };
+            continue;
+        }
+        let idx = candidates.len();
+        by_id.insert(id_key, idx);
+        by_meta.insert(meta_key, idx);
+        if let Some(ck) = canon_key {
+            by_canon.insert(ck, idx);
+        }
         let detail = match &track.album {
             Some(album) if !album.is_empty() => format!("{} · {}", track.artist, album),
             _ => track.artist.clone(),
@@ -1343,5 +1656,129 @@ mod tests {
         assert_eq!(alpha_items[0].detail, "Artist A");
         assert_eq!(alpha_items[1].kind_label, "Song");
         assert_eq!(alpha_items[1].detail, "Artist B");
+    }
+
+    #[test]
+    fn collapses_featured_and_multi_artist_song_variants_while_keeping_remixes() {
+        let mut resp = FinderResponse::default();
+        resp.songs.push(api::FinderSong {
+            track_id: "pendulum-in-flames-self-vs-self".into(),
+            title: "Self vs. Self".into(),
+            artist: "Pendulum • In Flames".into(),
+            cover: None,
+            plays: 2,
+        });
+        resp.songs.push(api::FinderSong {
+            track_id: "pendulum-self-vs-self".into(),
+            title: "Self vs. Self".into(),
+            artist: "Pendulum".into(),
+            cover: None,
+            plays: 5,
+        });
+        resp.songs.push(api::FinderSong {
+            track_id: "pendulum-self-vs-self-remix".into(),
+            title: "Self vs. Self (Remix)".into(),
+            artist: "Pendulum".into(),
+            cover: None,
+            plays: 1,
+        });
+        let lib = vec![Track {
+            track_id: "pendulum-in-flames-self-vs-self".into(),
+            song_id: Some("nav-self".into()),
+            title: "Self vs. Self (feat. In Flames)".into(),
+            artist: "Pendulum • In Flames".into(),
+            album: Some("Immersion".into()),
+            cover: Some("/covers/immersion.jpg".into()),
+            gain: None,
+            duration: Some(285.0),
+            local_path: None,
+        }];
+        let local = vec![soundscape_core::native::LocalTrack {
+            folder: "/music".into(),
+            file_name: "self.flac".into(),
+            track_number: None,
+            disc_number: None,
+            track: Track {
+                track_id: "local:self".into(),
+                song_id: None,
+                title: "Self vs. Self".into(),
+                artist: "Pendulum feat. In Flames".into(),
+                album: Some("Immersion".into()),
+                cover: None,
+                gain: None,
+                duration: Some(285.0),
+                local_path: Some("/music/self.flac".into()),
+            },
+        }];
+
+        let items = build_finder_items("self vs self", &resp, &lib, &[], &local);
+        let song_items: Vec<_> = items
+            .iter()
+            .filter(|item| matches!(item.kind, super::FinderEntryKind::Song(_)))
+            .collect();
+        assert_eq!(song_items.len(), 2);
+        assert_eq!(song_items[0].title, "Self vs. Self");
+        assert_eq!(song_items[0].detail, "Pendulum · Immersion");
+        if let super::FinderEntryKind::Song(track) = &song_items[0].kind {
+            assert_eq!(track.song_id.as_deref(), Some("nav-self"));
+            assert_eq!(track.local_path.as_deref(), Some("/music/self.flac"));
+        } else {
+            panic!("expected song entry");
+        }
+        assert_eq!(song_items[1].title, "Self vs. Self (Remix)");
+    }
+
+    #[test]
+    fn prefers_navidrome_and_local_covers_over_stale_external_cover() {
+        let mut resp = FinderResponse::default();
+        resp.songs.push(api::FinderSong {
+            track_id: "pendulum-self-vs-self".into(),
+            title: "Self vs. Self".into(),
+            artist: "Pendulum".into(),
+            cover: Some("https://cdn.example/rock-defiance.jpg".into()),
+            plays: 2,
+        });
+        resp.songs.push(api::FinderSong {
+            track_id: "pendulum-in-flames-self-vs-self".into(),
+            title: "Self vs. Self".into(),
+            artist: "Pendulum • In Flames".into(),
+            cover: Some("/api/cover/pendulum-in-flames-self-vs-self".into()),
+            plays: 7,
+        });
+
+        let song_only_items = build_finder_items("self vs self", &resp, &[], &[], &[]);
+        let song_only: Vec<_> = song_only_items
+            .iter()
+            .filter(|item| matches!(item.kind, super::FinderEntryKind::Song(_)))
+            .collect();
+        assert_eq!(song_only.len(), 1);
+        assert_eq!(song_only[0].detail, "Pendulum");
+        assert_eq!(
+            song_only[0].cover.as_deref(),
+            Some("/api/cover/pendulum-in-flames-self-vs-self")
+        );
+
+        let lib = vec![Track {
+            track_id: "pendulum-self-vs-self".into(),
+            song_id: Some("nav-self".into()),
+            title: "Self vs. Self".into(),
+            artist: "Pendulum".into(),
+            album: Some("Immersion".into()),
+            cover: Some("/api/music/cover/immersion".into()),
+            gain: None,
+            duration: Some(285.0),
+            local_path: None,
+        }];
+        let with_lib_items = build_finder_items("self vs self", &resp, &lib, &[], &[]);
+        let with_lib: Vec<_> = with_lib_items
+            .iter()
+            .filter(|item| matches!(item.kind, super::FinderEntryKind::Song(_)))
+            .collect();
+        assert_eq!(with_lib.len(), 1);
+        assert_eq!(with_lib[0].detail, "Pendulum · Immersion");
+        assert_eq!(
+            with_lib[0].cover.as_deref(),
+            Some("/api/music/cover/immersion")
+        );
     }
 }

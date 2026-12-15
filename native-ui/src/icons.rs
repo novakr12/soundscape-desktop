@@ -25,6 +25,7 @@ pub enum Icon {
     QueueAdd,
     PlaylistAdd,
     Expand,
+    MiniPlayer,
     Fullscreen,
     ExitFullscreen,
     Close,
@@ -487,6 +488,21 @@ impl<Message> Program<Message> for IconCanvas {
                     b.line_to(pt(s, 10.0, 14.0));
                 });
                 frame.stroke(&p, line);
+            }
+            Icon::MiniPlayer => {
+                use iced::Size;
+                let outer = Path::rounded_rectangle(
+                    pt(s, 3.5, 4.5),
+                    Size::new(17.0 * s, 15.0 * s),
+                    (2.2 * s).into(),
+                );
+                frame.stroke(&outer, line);
+                let inner = Path::rounded_rectangle(
+                    pt(s, 12.0, 12.0),
+                    Size::new(6.0 * s, 5.0 * s),
+                    (1.2 * s).into(),
+                );
+                frame.fill(&inner, c);
             }
             Icon::Fullscreen => {
                 let p = Path::new(|b| {

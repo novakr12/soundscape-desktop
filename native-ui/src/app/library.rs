@@ -31,7 +31,14 @@ impl App {
                 } else if node == "libraries" {
                     self.nav.sidebar_libraries = playlist_entries(&page);
                 }
-                if node.starts_with("album:") {
+                if let Some(album_id) = node.strip_prefix("album:") {
+                    for item in &mut page.items {
+                        if let LibraryItem::Song { track } = item
+                            && track.album_id.is_none()
+                        {
+                            track.album_id = Some(album_id.to_string());
+                        }
+                    }
                     api::sort_album_items(&mut page.items);
                 }
                 let tracks = page_songs(&page);

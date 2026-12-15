@@ -2,7 +2,8 @@ use crate::api::{self, LibraryItem};
 use crate::app::chrome::brand_logo;
 use crate::app::format::{now_seed, pop_back, pop_forward, push_history};
 use crate::app::{
-    App, Message, NATIVE_VERSION, SHUFFLE_NODE, Screen, SleepChoice, UpdateCheckState,
+    App, FULL_MIN_SIZE, MINI_DEFAULT_SIZE, MINI_MIN_SIZE, Message, NATIVE_VERSION, SHUFFLE_NODE,
+    Screen, SleepChoice, UpdateCheckState,
 };
 use crate::theme::DEFAULT_ACCENT;
 use iced::widget::operation;
@@ -24,10 +25,11 @@ impl App {
                 self.on_lyrics_user_scrolled();
                 Task::none()
             }
-            Message::LyricsScrolled(y) => {
-                self.on_lyrics_viewport_scrolled(y);
-                Task::none()
-            }
+            Message::LyricsScrolled {
+                relative_y,
+                viewport_height,
+                content_height,
+            } => self.on_lyrics_viewport_scrolled(relative_y, viewport_height, content_height),
             Message::Tick => self.on_tick(),
             Message::KeyEvent(event, captured) => self.on_key(event, captured),
             Message::ScaleFactorChanged(scale) => {
@@ -43,7 +45,9 @@ impl App {
             Message::WindowResized(width, height) => {
                 self.window.width = width;
                 self.window.height = height;
-                if !self.window.fullscreen && !self.window.hidden_to_tray {
+                self.lyrics.viewport_height = None;
+                self.lyrics.content_height = None;
+                if !self.window.fullscreen && !self.window.hidden_to_tray && !self.window.mini {
                     self.window.size_dirty = true;
                 }
                 Task::none()
@@ -62,22 +66,50 @@ impl App {
             Message::SwitchScreen(screen) => self.navigate_to(screen, true),
             Message::ToggleScreen(screen) => self.toggle_screen(screen),
             Message::NavBack => {
+                let was_theater = matches!(self.nav.screen, Screen::Theater);
                 if let Some(target) = pop_back(
                     &mut self.nav.back,
                     &mut self.nav.forward,
                     &mut self.nav.screen,
                 ) {
-                    return self.open_screen(target);
+                    let open_task = self.open_screen(target);
+                    if was_theater
+                        && !matches!(self.nav.screen, Screen::Theater)
+                        && self.lyrics.panel_open
+                    {
+                        self.lyrics.viewport_height = None;
+                        self.lyrics.content_height = None;
+                        self.lyrics.user_scroll_until = None;
+                        return Task::batch([
+                            open_task,
+                            self.sync_lyrics_focus(std::time::Instant::now(), true),
+                        ]);
+                    }
+                    return open_task;
                 }
                 Task::none()
             }
             Message::NavForward => {
+                let was_theater = matches!(self.nav.screen, Screen::Theater);
                 if let Some(target) = pop_forward(
                     &mut self.nav.back,
                     &mut self.nav.forward,
                     &mut self.nav.screen,
                 ) {
-                    return self.open_screen(target);
+                    let open_task = self.open_screen(target);
+                    if was_theater
+                        && !matches!(self.nav.screen, Screen::Theater)
+                        && self.lyrics.panel_open
+                    {
+                        self.lyrics.viewport_height = None;
+                        self.lyrics.content_height = None;
+                        self.lyrics.user_scroll_until = None;
+                        return Task::batch([
+                            open_task,
+                            self.sync_lyrics_focus(std::time::Instant::now(), true),
+                        ]);
+                    }
+                    return open_task;
                 }
                 Task::none()
             }
@@ -278,14 +310,21 @@ impl App {
             }
             Message::FolderPlayLoaded(node, result) => match result {
                 Ok(mut page) => {
-                    if node.starts_with("album:") {
+                    let node_album_id = node.strip_prefix("album:").map(str::to_string);
+                    if node_album_id.is_some() {
                         api::sort_album_items(&mut page.items);
                     }
                     let tracks: Arc<[Track]> = page
                         .items
                         .into_iter()
                         .filter_map(|item| match item {
-                            LibraryItem::Song { track } => Some(track.into_native()),
+                            LibraryItem::Song { track } => {
+                                let mut native_track = track.into_native();
+                                if native_track.album_id.is_none() {
+                                    native_track.album_id = node_album_id.clone();
+                                }
+                                Some(native_track)
+                            }
                             LibraryItem::Folder { .. } => None,
                         })
                         .collect::<Vec<_>>()
@@ -430,6 +469,64 @@ impl App {
                     id.map_or_else(Task::none, move |wid| window::set_mode(wid, mode))
                 })
             }
+            Message::ToggleMiniMode => {
+                if !self.window.mini {
+                    self.window.restore_size = Some((
+                        self.window.width.max(FULL_MIN_SIZE.width),
+                        self.window.height.max(FULL_MIN_SIZE.height),
+                    ));
+                    self.window.mini = true;
+                    let was_fullscreen = self.window.fullscreen;
+                    self.window.fullscreen = false;
+                    self.reset_finder();
+                    self.close_playlist_picker();
+                    self.window.width = MINI_DEFAULT_SIZE.width;
+                    self.window.height = MINI_DEFAULT_SIZE.height;
+                    window::latest().then(move |id| {
+                        let Some(wid) = id else {
+                            return Task::none();
+                        };
+                        let mut tasks = Vec::new();
+                        if was_fullscreen {
+                            tasks.push(window::set_mode(wid, window::Mode::Windowed));
+                        }
+                        tasks.push(window::set_min_size(wid, Some(MINI_MIN_SIZE)));
+                        tasks.push(window::resize(wid, MINI_DEFAULT_SIZE));
+                        tasks.push(window::set_level(wid, window::Level::AlwaysOnTop));
+                        Task::batch(tasks)
+                    })
+                } else {
+                    self.window.mini = false;
+                    let (rw, rh) = self.window.restore_size.take().unwrap_or_else(|| {
+                        let (w, h) = self.config.window_size.unwrap_or((1100, 720));
+                        (w as f32, h as f32)
+                    });
+                    let target = iced::Size::new(rw.clamp(760.0, 3840.0), rh.clamp(520.0, 2160.0));
+                    self.window.width = target.width;
+                    self.window.height = target.height;
+                    let win_task = window::latest().then(move |id| {
+                        let Some(wid) = id else {
+                            return Task::none();
+                        };
+                        Task::batch([
+                            window::set_level(wid, window::Level::Normal),
+                            window::set_min_size(wid, Some(FULL_MIN_SIZE)),
+                            window::resize(wid, target),
+                        ])
+                    });
+                    if self.lyrics_on_screen() {
+                        self.lyrics.viewport_height = None;
+                        self.lyrics.content_height = None;
+                        self.lyrics.user_scroll_until = None;
+                        Task::batch([
+                            win_task,
+                            self.sync_lyrics_focus(std::time::Instant::now(), true),
+                        ])
+                    } else {
+                        win_task
+                    }
+                }
+            }
             Message::ToggleTheaterLyrics => {
                 self.lyrics.theater_shown = !self.lyrics.theater_shown;
                 self.lyrics.active_idx = None;
@@ -438,6 +535,10 @@ impl App {
                 self.lyrics.focus_t = 1.0;
                 self.lyrics.scroll_glide.stop();
                 self.lyrics.user_scroll_until = None;
+                self.lyrics.pending_snap = false;
+                self.lyrics.needs_measured_snap = false;
+                self.lyrics.viewport_height = None;
+                self.lyrics.content_height = None;
                 self.sync_lyrics_focus(std::time::Instant::now(), true)
             }
             Message::ToggleLyricsPanel => {
@@ -448,6 +549,10 @@ impl App {
                 self.lyrics.focus_t = 1.0;
                 self.lyrics.scroll_glide.stop();
                 self.lyrics.user_scroll_until = None;
+                self.lyrics.pending_snap = false;
+                self.lyrics.needs_measured_snap = false;
+                self.lyrics.viewport_height = None;
+                self.lyrics.content_height = None;
                 self.sync_lyrics_focus(std::time::Instant::now(), true)
             }
             Message::RefreshDevices => self.on_refresh_devices(),
@@ -625,6 +730,7 @@ impl App {
                 self.window.dark = dark;
                 self.config.theme = Some(if dark { "dark" } else { "light" }.into());
                 keyring::save(&self.config, &self.dir, self.in_keyring);
+                self.sync_dynamic_accent();
                 Task::none()
             }
             Message::SleepPicked(choice) => {

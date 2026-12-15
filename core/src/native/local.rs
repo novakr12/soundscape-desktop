@@ -351,6 +351,7 @@ fn build_local_track(path: &Path, folder: &str, folder_cover: Option<String>) ->
             title,
             artist,
             album,
+            album_id: None,
             cover,
             gain: None,
             duration: meta.duration.filter(|d| d.is_finite() && *d > 0.0),

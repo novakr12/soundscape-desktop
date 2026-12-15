@@ -343,7 +343,11 @@ impl App {
     }
 
     pub(super) fn flush_window_size(&mut self) {
-        if !self.window.size_dirty || self.window.fullscreen || self.window.hidden_to_tray {
+        if !self.window.size_dirty
+            || self.window.fullscreen
+            || self.window.hidden_to_tray
+            || self.window.mini
+        {
             return;
         }
         let w = (self.window.width.round() as u32).clamp(760, 3840);

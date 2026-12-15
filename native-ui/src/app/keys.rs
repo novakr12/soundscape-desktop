@@ -55,6 +55,12 @@ impl App {
             let alt = modifiers.alt();
             if matches!(key.as_ref(), keyboard::Key::Character("p")) && ctrl {
                 self.close_playlist_picker();
+                if self.window.mini {
+                    return Task::batch([
+                        self.update(Message::ToggleMiniMode),
+                        self.update(Message::OpenFinder),
+                    ]);
+                }
                 return self.update(Message::ToggleFinder);
             }
             if self.finder.open {
@@ -126,7 +132,9 @@ impl App {
                     return self.update(Message::NavHome);
                 }
                 keyboard::Key::Named(key::Named::Escape) => {
-                    if self.window.fullscreen {
+                    if self.window.mini {
+                        return self.update(Message::ToggleMiniMode);
+                    } else if self.window.fullscreen {
                         return self.update(Message::ToggleFullscreen);
                     } else if self.nav.screen == Screen::Theater {
                         return self.leave_screen();
@@ -134,6 +142,11 @@ impl App {
                 }
                 keyboard::Key::Named(key::Named::Space) => {
                     self.send_command(Command::Toggle);
+                }
+                keyboard::Key::Character(c)
+                    if !ctrl && !alt && modifiers.shift() && c.eq_ignore_ascii_case("m") =>
+                {
+                    return self.update(Message::ToggleMiniMode);
                 }
                 keyboard::Key::Character("m") if !ctrl => {
                     return self.update(Message::ToggleMute);

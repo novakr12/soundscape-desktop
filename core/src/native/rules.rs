@@ -101,11 +101,117 @@ pub fn gain_level(gain: Option<&Gain>, by_album: bool) -> f64 {
     (level * 1000.0).round() / 1000.0
 }
 
-pub(super) fn same_album(a: Option<&Track>, b: Option<&Track>) -> bool {
-    match (a, b) {
-        (Some(a), Some(b)) => a.album.is_some() && a.album == b.album && a.artist == b.artist,
-        _ => false,
+fn normalized_album(value: Option<&str>) -> Option<String> {
+    let text = value?.trim();
+    if text.is_empty() {
+        return None;
     }
+    let collapsed = text
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase();
+    (!collapsed.is_empty()).then_some(collapsed)
+}
+
+fn normalized_album_id(value: Option<&str>) -> Option<&str> {
+    value.map(str::trim).filter(|s| !s.is_empty())
+}
+
+fn same_local_album_dir(a: &Track, b: &Track) -> bool {
+    let (Some(pa), Some(pb)) = (a.local_path.as_deref(), b.local_path.as_deref()) else {
+        return false;
+    };
+    let (Some(da), Some(db)) = (
+        std::path::Path::new(pa).parent(),
+        std::path::Path::new(pb).parent(),
+    ) else {
+        return false;
+    };
+    !da.as_os_str().is_empty() && da == db
+}
+
+fn artist_credits(artist: &str) -> Vec<String> {
+    let mut credits = Vec::new();
+    let full = artist
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase();
+    if full.is_empty() {
+        return credits;
+    }
+    credits.push(full.clone());
+
+    let mut normalized = String::with_capacity(full.len() + 16);
+    for ch in full.chars() {
+        match ch {
+            '(' | ')' | '[' | ']' | '•' | '·' | ';' | ',' | '/' | '&' | '×' => {
+                normalized.push('\n');
+            }
+            _ => normalized.push(ch),
+        }
+    }
+    let mut with_joiners = String::with_capacity(normalized.len() + 16);
+    for segment in normalized.split('\n') {
+        let words: Vec<&str> = segment.split_whitespace().collect();
+        let mut current: Vec<&str> = Vec::new();
+        for word in words {
+            if matches!(
+                word,
+                "feat." | "feat" | "ft." | "ft" | "featuring" | "with" | "x"
+            ) {
+                if !current.is_empty() {
+                    with_joiners.push_str(&current.join(" "));
+                    with_joiners.push('\n');
+                    current.clear();
+                }
+            } else {
+                current.push(word);
+            }
+        }
+        if !current.is_empty() {
+            with_joiners.push_str(&current.join(" "));
+            with_joiners.push('\n');
+        }
+    }
+    for piece in with_joiners.split('\n') {
+        let trimmed = piece.trim();
+        if !trimmed.is_empty() && !credits.iter().any(|existing| existing == trimmed) {
+            credits.push(trimmed.to_string());
+        }
+    }
+    credits
+}
+
+fn artists_overlap(a: &str, b: &str) -> bool {
+    let ca = artist_credits(a);
+    let cb = artist_credits(b);
+    ca.iter().any(|item| cb.iter().any(|other| other == item))
+}
+
+pub(super) fn same_album(a: Option<&Track>, b: Option<&Track>) -> bool {
+    let (Some(a), Some(b)) = (a, b) else {
+        return false;
+    };
+    if let (Some(id_a), Some(id_b)) = (
+        normalized_album_id(a.album_id.as_deref()),
+        normalized_album_id(b.album_id.as_deref()),
+    ) {
+        if id_a == id_b {
+            return true;
+        }
+    }
+    let (Some(alb_a), Some(alb_b)) = (
+        normalized_album(a.album.as_deref()),
+        normalized_album(b.album.as_deref()),
+    ) else {
+        return false;
+    };
+    if alb_a != alb_b {
+        return false;
+    }
+    same_local_album_dir(a, b) || artists_overlap(&a.artist, &b.artist)
 }
 
 pub fn playing_an_album(tracks: &[Track], at: usize) -> bool {

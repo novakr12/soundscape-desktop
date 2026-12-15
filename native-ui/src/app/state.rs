@@ -90,6 +90,10 @@ pub(super) struct LyricsViewState {
     pub scroll_current: f32,
     pub scroll_glide: LyricScrollGlide,
     pub user_scroll_until: Option<std::time::Instant>,
+    pub pending_snap: bool,
+    pub needs_measured_snap: bool,
+    pub viewport_height: Option<f32>,
+    pub content_height: Option<f32>,
     pub panel_open: bool,
     pub theater_shown: bool,
 }
@@ -106,6 +110,10 @@ impl LyricsViewState {
         self.scroll_current = 0.0;
         self.scroll_glide = LyricScrollGlide::default();
         self.user_scroll_until = None;
+        self.pending_snap = false;
+        self.needs_measured_snap = false;
+        self.viewport_height = None;
+        self.content_height = None;
     }
 }
 
@@ -136,6 +144,8 @@ pub(super) struct WindowState {
     pub hidden_to_tray: bool,
     pub id: Option<window::Id>,
     pub fullscreen: bool,
+    pub mini: bool,
+    pub restore_size: Option<(f32, f32)>,
     pub scale_factor: f32,
     pub dark: bool,
 }

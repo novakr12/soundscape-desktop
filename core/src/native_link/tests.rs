@@ -7,6 +7,7 @@ fn track(id: &str) -> Track {
         title: format!("Song {id}"),
         artist: "Band".into(),
         album: Some("Album".into()),
+        album_id: None,
         cover: Some("/api/navidrome/cover/al-1".into()),
         gain: None,
         duration: Some(200.0),

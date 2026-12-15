@@ -7,6 +7,7 @@ fn track(title: &str, album: Option<&str>) -> Track {
         title: title.into(),
         artist: "Band".into(),
         album: album.map(str::to_string),
+        album_id: None,
         cover: Some("/api/navidrome/cover/al-1".into()),
         gain: None,
         duration: Some(60.0),
@@ -145,6 +146,7 @@ fn named(ids: &[&str]) -> Vec<Track> {
             title: (*id).into(),
             artist: "Band".into(),
             album: None,
+            album_id: None,
             cover: None,
             gain: None,
             duration: None,
@@ -303,6 +305,59 @@ fn switches_gaplessly_for_same_album_and_crossfades_across_albums() {
     assert!(!should_crossfade(6.0, "all", &same, 1, 1, Some(200.0)));
     assert!(!should_crossfade(6.0, "off", &same, 1, 2, Some(15.0)));
     assert!(!should_crossfade(6.0, "off", &same, 1, 2, None));
+
+    // Featured/collab artists on the same album must also switch gaplessly.
+    let mut featured = track("Two", Some("Immersion"));
+    featured.artist = "Pendulum • In Flames".into();
+    let mut main = track("One", Some("Immersion"));
+    main.artist = "Pendulum".into();
+    let collab_album = vec![main, featured];
+    assert!(!should_crossfade(
+        6.0,
+        "off",
+        &collab_album,
+        0,
+        1,
+        Some(200.0)
+    ));
+    assert!(playing_an_album(&collab_album, 0));
+    assert!(playing_an_album(&collab_album, 1));
+
+    // Shared albumId identifies compilation / soundtrack albums across different artists.
+    let mut ost_a = track("Track A", Some("Compilation"));
+    ost_a.artist = "Artist One".into();
+    ost_a.album_id = Some("al-ost-1".into());
+    let mut ost_b = track("Track B", Some("Compilation"));
+    ost_b.artist = "Artist Two".into();
+    ost_b.album_id = Some("al-ost-1".into());
+    let ost = vec![ost_a, ost_b];
+    assert!(!should_crossfade(6.0, "off", &ost, 0, 1, Some(200.0)));
+    assert!(playing_an_album(&ost, 0));
+
+    // Local tracks in the same folder with the same album title stay gapless across guest credits.
+    let mut local_a = track("Local A", Some("Sampler"));
+    local_a.artist = "Artist One".into();
+    local_a.local_path = Some("/music/Sampler/01.flac".into());
+    let mut local_b = track("Local B", Some("Sampler"));
+    local_b.artist = "Artist Two".into();
+    local_b.local_path = Some("/music/Sampler/02.flac".into());
+    let local_album = vec![local_a, local_b];
+    assert!(!should_crossfade(
+        6.0,
+        "off",
+        &local_album,
+        0,
+        1,
+        Some(200.0)
+    ));
+
+    // Unrelated artists sharing an album title without albumId or local folder still crossfade.
+    let mut unrelated_a = track("Song A", Some("One"));
+    unrelated_a.artist = "Band".into();
+    let mut unrelated_b = track("Song B", Some("One"));
+    unrelated_b.artist = "Other".into();
+    let unrelated = vec![unrelated_a, unrelated_b];
+    assert!(should_crossfade(6.0, "off", &unrelated, 0, 1, Some(200.0)));
 }
 
 #[test]

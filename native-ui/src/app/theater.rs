@@ -49,6 +49,12 @@ impl App {
                 .on_press(Message::ToggleTheaterLyrics),
             )
             .push(
+                button(icons::icon(Icon::MiniPlayer, 18.0, muted))
+                    .style(theme::icon_button)
+                    .padding([6, 8])
+                    .on_press(Message::ToggleMiniMode),
+            )
+            .push(
                 button(icons::toggle_icon(
                     if self.window.fullscreen {
                         Icon::ExitFullscreen

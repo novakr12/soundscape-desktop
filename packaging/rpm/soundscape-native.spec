@@ -2,7 +2,7 @@
 %global _lto_cflags %{nil}
 
 Name:           soundscape-native
-Version:        0.1.13
+Version:        0.1.14
 Release:        1%{?dist}
 Summary:        Low-RAM native desktop player for Soundscape
 
@@ -88,6 +88,9 @@ desktop-file-validate \
 %{_datadir}/icons/hicolor/512x512/apps/io.github.novakr12.SoundscapeNative.png
 
 %changelog
+* Tue Dec 15 2026 novakr12 <novakr12@users.noreply.github.com> - 0.1.14-1
+- Add always-on-top Mini player mode, monochrome cover accent fallback, centered lyrics scroll & mid-song snap, album crossfade fix, and compact artist album cards (0.1.14)
+
 * Tue Dec 15 2026 novakr12 <novakr12@users.noreply.github.com> - 0.1.13-1
 - Deduplicate featured/multi-artist song variants and prefer Navidrome covers in Ctrl+P finder (0.1.13)
 

@@ -22,6 +22,8 @@ pub struct Track {
     pub artist: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub album: Option<String>,
+    #[serde(default, rename = "albumId", skip_serializing_if = "Option::is_none")]
+    pub album_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cover: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

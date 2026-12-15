@@ -1,12 +1,11 @@
 use crate::api::{self, ApiError, LibraryItem, RadioSeed};
 use crate::app::finder::{merge_finder_tracks, normalize_finder_text, strip_finder_punct};
-use crate::app::format::grid_columns;
 use crate::app::{App, ArtistAlbumCard, ArtistDetail, Message};
 use crate::icons::{self, Icon};
 use crate::one_line::one_line;
 use crate::smooth_scroll::smooth_scroll;
 use crate::theme;
-use iced::widget::{Column, Row, button, column, container, row, scrollable, space, text};
+use iced::widget::{Column, Row, button, column, container, row, scrollable, text};
 use iced::{Alignment, Element, Fill, Task};
 use soundscape_core::native::Track;
 use std::collections::{HashMap, HashSet};
@@ -158,7 +157,14 @@ impl App {
         } else {
             if !detail.albums.is_empty() {
                 body = body.push(text("Albums").size(16).font(theme::BOLD_FONT));
-                let cols = grid_columns(self.window.width);
+                let sidebar_and_padding = 260.0
+                    + if self.lyrics.panel_open && self.window.width >= 1120.0 {
+                        340.0
+                    } else {
+                        0.0
+                    };
+                let available = (self.window.width - sidebar_and_padding).max(168.0);
+                let cols = (((available + 12.0) / 180.0).floor() as usize).max(1);
                 for chunk in detail.albums.chunks(cols) {
                     let mut grid_row = Row::new().spacing(12);
                     for album in chunk {
@@ -173,7 +179,7 @@ impl App {
                         };
                         let tile = button(
                             column![
-                                self.cover_thumb(album.cover.as_deref(), 132.0),
+                                self.cover_thumb(album.cover.as_deref(), 148.0),
                                 one_line(album.title.clone())
                                     .size(13)
                                     .font(theme::BOLD_FONT),
@@ -182,15 +188,11 @@ impl App {
                             .spacing(5)
                             .align_x(Alignment::Start),
                         )
-                        .width(Fill)
+                        .width(168.0)
                         .padding(10)
                         .style(theme::ghost_button)
                         .on_press(msg);
-                        grid_row =
-                            grid_row.push(container(tile).width(Fill).style(theme::album_tile));
-                    }
-                    for _ in chunk.len()..cols {
-                        grid_row = grid_row.push(space::horizontal().width(Fill));
+                        grid_row = grid_row.push(container(tile).style(theme::album_tile));
                     }
                     body = body.push(grid_row);
                 }

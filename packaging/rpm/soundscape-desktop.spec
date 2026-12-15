@@ -2,7 +2,7 @@
 %global _lto_cflags %{nil}
 
 Name:           soundscape-desktop
-Version:        0.17.12
+Version:        0.17.13
 Release:        1%{?dist}
 Summary:        Desktop app and scrobbler for your Soundscape server
 
@@ -106,6 +106,9 @@ desktop-file-validate \
 %{_datadir}/icons/hicolor/512x512/apps/io.github.novakr12.SoundscapeDesktop.png
 
 %changelog
+* Tue Dec 15 2026 novakr12 <novakr12@users.noreply.github.com> - 0.17.13-1
+- Fix crossfade triggering inside albums with featured/collab credits, shared album IDs, or local album folders (0.17.13)
+
 * Sun Dec 13 2026 novakr12 <novakr12@users.noreply.github.com> - 0.17.12-1
 - Hide window on close request, switch NVIDIA GSK_RENDERER to gl, and optimize large queues (0.17.12)
 

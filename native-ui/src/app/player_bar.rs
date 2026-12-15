@@ -427,6 +427,17 @@ impl App {
             .on_press(Message::ToggleScreen(Screen::Theater))
             .into(),
             button(icons::toggle_icon(
+                Icon::MiniPlayer,
+                17.0,
+                self.window.mini,
+                accent,
+                muted,
+            ))
+            .style(theme::icon_button)
+            .padding(action_padding)
+            .on_press(Message::ToggleMiniMode)
+            .into(),
+            button(icons::toggle_icon(
                 Icon::Devices,
                 17.0,
                 self.nav.screen == Screen::Devices || other_devices > 0,

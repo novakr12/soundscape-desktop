@@ -98,6 +98,13 @@
   </supports>
 
   <releases>
+    <release version="0.17.13" date="2026-12-15">
+      <description>
+        <ul>
+          <li>Prevent crossfade from triggering inside albums across featured/collab artists, shared album IDs, or local album folders</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.17.12" date="2026-12-13">
       <description>
         <ul>

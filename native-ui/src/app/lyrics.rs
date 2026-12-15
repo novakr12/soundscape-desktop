@@ -1,6 +1,6 @@
 use crate::api::{self, LyricsState};
 use crate::app::state::LyricScrollGlide;
-use crate::app::{App, Message};
+use crate::app::{App, Message, Screen};
 use crate::icons::{self, Icon};
 use crate::smooth_scroll::smooth_scroll_with_wheel;
 use crate::theme;
@@ -138,7 +138,55 @@ impl LyricScrollGlide {
 impl App {
     pub(super) fn lyrics_animating(&self) -> bool {
         self.lyrics_on_screen()
-            && (self.lyrics.scroll_glide.active() || self.lyrics.focus_started.is_some())
+            && (self.lyrics.pending_snap
+                || self.lyrics.scroll_glide.active()
+                || self.lyrics.focus_started.is_some())
+    }
+
+    fn lyrics_view_geometry(&self) -> (f32, f32, f32) {
+        match self.nav.screen {
+            Screen::Theater => {
+                let line_size = 20.0;
+                if self.window.width >= 880.0 {
+                    let w = (self.window.width.min(1152.0) - 48.0 - 340.0 - 32.0 - 32.0 - 36.0)
+                        .max(240.0);
+                    let h = (self.window.height - 190.0).max(200.0);
+                    (line_size, w, h)
+                } else {
+                    let w = (self.window.width.min(1152.0) - 48.0 - 32.0 - 36.0).max(220.0);
+                    let h = (self.window.height - 420.0).max(180.0);
+                    (line_size, w, h)
+                }
+            }
+            _ if self.window.width >= LYRICS_DOCK_MIN_WIDTH => {
+                let w = (LYRICS_PANEL_WIDTH - 28.0 - 36.0).max(180.0);
+                let h = (self.window.height - 180.0).max(200.0);
+                (16.0, w, h)
+            }
+            _ => {
+                let w = (LYRICS_PANEL_WIDTH - 28.0 - 36.0).max(180.0);
+                let h = ((self.window.height * 0.6).min(LYRICS_FLOAT_MAX_HEIGHT) - 64.0).max(160.0);
+                (16.0, w, h)
+            }
+        }
+    }
+
+    fn lyrics_scroll_target(&self, active: usize, lyrics: &api::Lyrics) -> f32 {
+        let (line_size, est_width, est_height) = self.lyrics_view_geometry();
+        let viewport_height = self
+            .lyrics
+            .viewport_height
+            .filter(|h| h.is_finite() && *h > 1.0)
+            .unwrap_or(est_height);
+        centered_lyrics_scroll_offset(
+            &lyrics.lines,
+            active,
+            line_size,
+            est_width,
+            viewport_height,
+            self.lyrics.content_height,
+            lyrics_source_label(&lyrics.source).is_some(),
+        )
     }
 
     pub(super) fn sync_lyrics_focus(&mut self, now: Instant, snap: bool) -> Task<Message> {
@@ -169,10 +217,12 @@ impl App {
             self.lyrics.focus_t = 0.0;
         }
         if let Some(active) = next_active {
-            let target = lyrics_scroll_offset(active, lyrics.lines.len());
+            let target = self.lyrics_scroll_target(active, lyrics);
             if snap {
                 self.lyrics.scroll_glide.stop();
                 self.lyrics.scroll_current = target;
+                self.lyrics.pending_snap = true;
+                self.lyrics.needs_measured_snap = true;
                 return operation::snap_to(
                     Self::lyrics_scroll_id(),
                     operation::RelativeOffset {
@@ -199,7 +249,31 @@ impl App {
             self.lyrics.focus_t = 1.0;
             self.lyrics.prev_idx = self.lyrics.active_idx;
             self.lyrics.scroll_glide.stop();
+            self.lyrics.pending_snap = false;
+            self.lyrics.needs_measured_snap = false;
             return Task::none();
+        }
+        if self.lyrics.pending_snap {
+            self.lyrics.pending_snap = false;
+            if let LyricsState::Found(lyrics) = &self.lyrics.state
+                && lyrics.synced
+                && let Some(active) = self.lyrics.active_idx.or_else(|| {
+                    self.snapshot
+                        .as_ref()
+                        .and_then(|s| api::active_lyric_index(&lyrics.lines, s.time.max(0.0)))
+                })
+            {
+                let target = self.lyrics_scroll_target(active, lyrics);
+                self.lyrics.scroll_glide.stop();
+                self.lyrics.scroll_current = target;
+                return operation::snap_to(
+                    Self::lyrics_scroll_id(),
+                    operation::RelativeOffset {
+                        x: Some(0.0),
+                        y: Some(target),
+                    },
+                );
+            }
         }
         if let Some(started) = self.lyrics.focus_started {
             let t = (now.saturating_duration_since(started).as_secs_f32() * 1000.0
@@ -228,13 +302,59 @@ impl App {
 
     pub(super) fn on_lyrics_user_scrolled(&mut self) {
         self.lyrics.scroll_glide.stop();
+        self.lyrics.pending_snap = false;
+        self.lyrics.needs_measured_snap = false;
         self.lyrics.user_scroll_until = Some(Instant::now() + MANUAL_SCROLL_PAUSE);
     }
 
-    pub(super) fn on_lyrics_viewport_scrolled(&mut self, relative_y: f32) {
+    pub(super) fn on_lyrics_viewport_scrolled(
+        &mut self,
+        relative_y: f32,
+        viewport_height: f32,
+        content_height: f32,
+    ) -> Task<Message> {
+        if viewport_height.is_finite()
+            && viewport_height > 0.0
+            && content_height.is_finite()
+            && content_height > 0.0
+        {
+            self.lyrics.viewport_height = Some(viewport_height);
+            self.lyrics.content_height = Some(content_height);
+        }
         if !self.lyrics.scroll_glide.active() && relative_y.is_finite() {
             self.lyrics.scroll_current = relative_y.clamp(0.0, 1.0);
         }
+        if self.lyrics.needs_measured_snap
+            && !self.lyrics.pending_snap
+            && self.lyrics.viewport_height.is_some()
+            && self.lyrics.content_height.is_some()
+        {
+            self.lyrics.needs_measured_snap = false;
+            let now = Instant::now();
+            if self.lyrics_on_screen()
+                && !self.lyrics.scroll_glide.active()
+                && !self
+                    .lyrics
+                    .user_scroll_until
+                    .is_some_and(|until| now < until)
+                && let LyricsState::Found(lyrics) = &self.lyrics.state
+                && lyrics.synced
+                && let Some(active) = self.lyrics.active_idx
+            {
+                let target = self.lyrics_scroll_target(active, lyrics);
+                if (target - self.lyrics.scroll_current).abs() > 0.002 {
+                    self.lyrics.scroll_current = target;
+                    return operation::snap_to(
+                        Self::lyrics_scroll_id(),
+                        operation::RelativeOffset {
+                            x: Some(0.0),
+                            y: Some(target),
+                        },
+                    );
+                }
+            }
+        }
+        Task::none()
     }
 
     pub(super) fn view_main_with_lyrics(&self) -> Element<'_, Message> {
@@ -367,18 +487,95 @@ impl App {
                 .direction(scrollable::Direction::Vertical(
                     scrollable::Scrollbar::default().spacing(10),
                 ))
-                .on_scroll(|vp| Message::LyricsScrolled(vp.relative_offset().y))
+                .on_scroll(|vp| Message::LyricsScrolled {
+                    relative_y: vp.relative_offset().y,
+                    viewport_height: vp.bounds().height,
+                    content_height: vp.content_bounds().height,
+                })
                 .height(Fill),
             || Message::LyricsUserScrolled,
         )
     }
 }
 
+pub(super) fn centered_lyrics_scroll_offset(
+    lines: &[api::LyricLine],
+    active_idx: usize,
+    line_size: f32,
+    viewport_width: f32,
+    viewport_height: f32,
+    content_height: Option<f32>,
+    has_source_footer: bool,
+) -> f32 {
+    if lines.len() <= 1 {
+        return 0.0;
+    }
+    let idx = active_idx.min(lines.len() - 1);
+    let spacing = line_size * 0.5;
+    let avail_w = viewport_width.max(120.0);
+    let char_w = (line_size * 0.52).max(1.0);
+    let line_h = line_size * 1.3;
+
+    let mut y = 0.0f32;
+    let mut active_top = 0.0f32;
+    let mut active_h = line_h;
+
+    for (i, line) in lines.iter().enumerate() {
+        if i > 0 {
+            y += spacing;
+        }
+        let h = if line.text.trim().is_empty() {
+            line_size * 0.5
+        } else {
+            let chars = line.text.chars().count().max(1) as f32;
+            let wrapped = ((chars * char_w) / avail_w).ceil().max(1.0);
+            let pad = if line.at.is_some() { 12.0 } else { 4.0 };
+            wrapped * line_h + pad
+        };
+        if i == idx {
+            active_top = y;
+            active_h = h;
+        }
+        y += h;
+    }
+
+    if has_source_footer {
+        y += spacing + line_size * 0.5 + spacing + 16.0;
+    }
+
+    let est_total_h = y.max(1.0);
+    let total_h = content_height
+        .filter(|h| h.is_finite() && *h > 0.0)
+        .unwrap_or(est_total_h);
+    let max_scroll = total_h - viewport_height;
+    if max_scroll <= 1.0 {
+        return 0.0;
+    }
+
+    let center_frac = ((active_top + active_h * 0.5) / est_total_h).clamp(0.0, 1.0);
+    let active_center_y = center_frac * total_h;
+    let scroll_top = (active_center_y - viewport_height * 0.5).clamp(0.0, max_scroll);
+    (scroll_top / max_scroll).clamp(0.0, 1.0)
+}
+
+#[cfg(test)]
 pub fn lyrics_scroll_offset(active_idx: usize, total_lines: usize) -> f32 {
     if total_lines <= 1 {
         return 0.0;
     }
-    ((active_idx.saturating_sub(2)) as f32 / (total_lines - 1) as f32).clamp(0.0, 1.0)
+    let line_size = 16.0f32;
+    let spacing = line_size * 0.5;
+    let row_h = line_size * 1.3 + 12.0;
+    let step = row_h + spacing;
+    let total_h = total_lines as f32 * row_h + (total_lines - 1) as f32 * spacing;
+    let viewport_h = 420.0f32;
+    let max_scroll = total_h - viewport_h;
+    if max_scroll <= 1.0 {
+        return 0.0;
+    }
+    let idx = active_idx.min(total_lines - 1);
+    let center_y = idx as f32 * step + row_h * 0.5;
+    ((center_y - viewport_h * 0.5) / max_scroll).clamp(0.0, 1.0)
 }
 
 pub(super) fn lyrics_source_label(source: &str) -> Option<&'static str> {
@@ -510,5 +707,62 @@ mod tests {
         assert_eq!(u_color, muted);
         assert_eq!(u_focus, 0.0);
         assert!(!u_bold);
+    }
+
+    #[test]
+    fn centers_active_lyric_without_drifting_below_viewport() {
+        let mut lines = Vec::new();
+        for i in 0..45 {
+            if i == 10 || i == 22 || i == 34 {
+                lines.push(api::LyricLine {
+                    at: Some(i as f64 * 3.0),
+                    text: String::new(),
+                });
+            } else {
+                lines.push(api::LyricLine {
+                    at: Some(i as f64 * 3.0),
+                    text: format!("Lyrics line number {i}"),
+                });
+            }
+        }
+        let viewport_w = 276.0;
+        let viewport_h = 368.0;
+        let line_size = 16.0;
+
+        // First line sits at the top.
+        assert_eq!(
+            centered_lyrics_scroll_offset(
+                &lines, 0, line_size, viewport_w, viewport_h, None, false
+            ),
+            0.0
+        );
+
+        // Compute content height using actual spacing rules, then check line 36 stays centered.
+        let content_h = 1800.0;
+        let rel_36 = centered_lyrics_scroll_offset(
+            &lines,
+            36,
+            line_size,
+            viewport_w,
+            viewport_h,
+            Some(content_h),
+            false,
+        );
+        let scroll_top = rel_36 * (content_h - viewport_h);
+        // Line 36 is ~80% through the song (~1440px), so its center must fall inside the viewport.
+        let approx_line_36_y = 0.79 * content_h;
+        assert!(
+            approx_line_36_y >= scroll_top + viewport_h * 0.35
+                && approx_line_36_y <= scroll_top + viewport_h * 0.65,
+            "expected line 36 ({approx_line_36_y}) centered in [{scroll_top}, {}]",
+            scroll_top + viewport_h
+        );
+
+        // Short lyrics that fit inside the viewport never scroll.
+        let short = &lines[..5];
+        assert_eq!(
+            centered_lyrics_scroll_offset(short, 4, line_size, viewport_w, viewport_h, None, false),
+            0.0
+        );
     }
 }

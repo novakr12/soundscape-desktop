@@ -9,6 +9,7 @@ mod keys;
 mod library;
 mod local;
 mod lyrics;
+mod mini;
 mod playback;
 mod player_bar;
 mod playlists;
@@ -59,6 +60,9 @@ use url::Url;
 
 pub(super) const SHUFFLE_NODE: &str = "shuffle";
 pub(super) const NATIVE_VERSION: &str = env!("CARGO_PKG_VERSION");
+pub(super) const FULL_MIN_SIZE: iced::Size = iced::Size::new(760.0, 520.0);
+pub(super) const MINI_MIN_SIZE: iced::Size = iced::Size::new(300.0, 148.0);
+pub(super) const MINI_DEFAULT_SIZE: iced::Size = iced::Size::new(360.0, 178.0);
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(super) enum UpdateCheckState {
@@ -197,7 +201,11 @@ pub enum Message {
     Tick,
     LyricScrollFrame(std::time::Instant),
     LyricsUserScrolled,
-    LyricsScrolled(f32),
+    LyricsScrolled {
+        relative_y: f32,
+        viewport_height: f32,
+        content_height: f32,
+    },
     KeyEvent(keyboard::Event, bool),
     WindowResized(f32, f32),
     ScaleFactorChanged(f32),
@@ -300,6 +308,7 @@ pub enum Message {
     ToggleLove,
     LoveSaved(String, Result<bool, ApiError>),
     ToggleFullscreen,
+    ToggleMiniMode,
     ToggleTheaterLyrics,
     ToggleLyricsPanel,
     RefreshDevices,
@@ -522,6 +531,10 @@ impl App {
                 scroll_current: 0.0,
                 scroll_glide: LyricScrollGlide::default(),
                 user_scroll_until: None,
+                pending_snap: false,
+                needs_measured_snap: false,
+                viewport_height: None,
+                content_height: None,
                 panel_open: false,
                 theater_shown: true,
             },
@@ -540,6 +553,8 @@ impl App {
                 hidden_to_tray: start_hidden,
                 id: None,
                 fullscreen: false,
+                mini: false,
+                restore_size: None,
                 scale_factor: 1.0,
                 dark,
             },
@@ -657,12 +672,26 @@ impl App {
 
     fn window_settings(&self) -> window::Settings {
         let (width, height) = self.config.window_size.unwrap_or((1100, 720));
+        let (size, min_size, level) = if self.window.mini {
+            (
+                MINI_DEFAULT_SIZE,
+                Some(MINI_MIN_SIZE),
+                window::Level::AlwaysOnTop,
+            )
+        } else {
+            (
+                iced::Size::new(
+                    width.clamp(760, 3840) as f32,
+                    height.clamp(520, 2160) as f32,
+                ),
+                Some(FULL_MIN_SIZE),
+                window::Level::Normal,
+            )
+        };
         window::Settings {
-            size: iced::Size::new(
-                width.clamp(760, 3840) as f32,
-                height.clamp(520, 2160) as f32,
-            ),
-            min_size: Some(iced::Size::new(760.0, 520.0)),
+            size,
+            min_size,
+            level,
             icon: crate::app_icon(self.config.icon_accent),
             exit_on_close_request: false,
             #[cfg(target_os = "linux")]
@@ -723,6 +752,7 @@ impl App {
             .as_ref()
             .and_then(|s| s.track.cover.as_deref())
             .and_then(|key| self.covers.tint(key))
+            .map(|tint| crate::covers::resolve_tint_for_theme(tint, self.window.dark))
             .unwrap_or(fallback)
     }
 
@@ -759,6 +789,7 @@ impl App {
     }
 
     pub(super) fn navigate_to(&mut self, next: Screen, record: bool) -> Task<Message> {
+        let was_theater = matches!(self.nav.screen, Screen::Theater);
         if record {
             push_history(
                 &mut self.nav.back,
@@ -769,7 +800,17 @@ impl App {
         } else {
             self.nav.screen = next.clone();
         }
-        self.open_screen(next)
+        let open_task = self.open_screen(next);
+        if was_theater && !matches!(self.nav.screen, Screen::Theater) && self.lyrics.panel_open {
+            self.lyrics.viewport_height = None;
+            self.lyrics.content_height = None;
+            self.lyrics.user_scroll_until = None;
+            return Task::batch([
+                open_task,
+                self.sync_lyrics_focus(std::time::Instant::now(), true),
+            ]);
+        }
+        open_task
     }
 
     pub(super) fn open_screen(&mut self, screen: Screen) -> Task<Message> {
@@ -827,6 +868,7 @@ impl App {
                         title,
                         artist,
                         album: None,
+                        album_id: None,
                         cover: None,
                         gain: None,
                         duration: None,
@@ -835,7 +877,12 @@ impl App {
                     self.load_song_detail(stub)
                 }
             }
-            Screen::Theater => self.sync_lyrics_focus(std::time::Instant::now(), true),
+            Screen::Theater => {
+                self.lyrics.viewport_height = None;
+                self.lyrics.content_height = None;
+                self.lyrics.user_scroll_until = None;
+                self.sync_lyrics_focus(std::time::Instant::now(), true)
+            }
             _ => Task::none(),
         }
     }
@@ -891,6 +938,9 @@ impl App {
     }
 
     pub(super) fn lyrics_on_screen(&self) -> bool {
+        if self.window.mini {
+            return false;
+        }
         match self.nav.screen {
             Screen::Theater => self.lyrics.theater_shown,
             _ => self.lyrics.panel_open,
@@ -939,6 +989,9 @@ impl App {
     pub fn view(&self, _window: window::Id) -> Element<'_, Message> {
         if self.server.is_none() || self.token.is_none() {
             return self.view_setup();
+        }
+        if self.window.mini {
+            return self.view_mini();
         }
 
         let base: Element<'_, Message> = if self.nav.screen == Screen::Theater {

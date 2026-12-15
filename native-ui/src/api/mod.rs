@@ -12,9 +12,9 @@ pub use client::{
 };
 pub use types::{
     ApiError, ApiTrack, FinderArtist, FinderLibrarySong, FinderResponse, FinderSong, HandedTrack,
-    LibraryItem, LibraryPage, LyricsState, PlaylistSummary, RadioSeed, RemoteCommand, RemoteDevice,
-    active_lyric_index, connect_page_url, navidrome_album_id_from_href, sort_album_api_tracks,
-    sort_album_items,
+    LibraryItem, LibraryPage, LyricLine, Lyrics, LyricsState, PlaylistSummary, RadioSeed,
+    RemoteCommand, RemoteDevice, active_lyric_index, connect_page_url,
+    navidrome_album_id_from_href, sort_album_api_tracks, sort_album_items,
 };
 #[cfg(test)]
 pub use types::{DeviceSleep, DeviceState};

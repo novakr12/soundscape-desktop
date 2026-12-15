@@ -853,6 +853,7 @@ mod tests {
                 title: title.into(),
                 artist: artist.into(),
                 album: album.map(str::to_string),
+                album_id: None,
                 cover: None,
                 gain: None,
                 duration: Some(120.0),

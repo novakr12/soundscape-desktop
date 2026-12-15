@@ -37,6 +37,7 @@ impl App {
                 title: friend.title,
                 artist: friend.artist,
                 album: None,
+                album_id: None,
                 cover: None,
                 gain: None,
                 duration: None,

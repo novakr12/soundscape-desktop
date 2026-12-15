@@ -73,6 +73,7 @@ impl ApiTrack {
             title: self.title,
             artist: self.artist,
             album: self.album,
+            album_id: self.album_id,
             cover: self.cover,
             gain,
             duration: self.duration,
@@ -113,6 +114,7 @@ impl FinderSong {
             title: self.title.clone(),
             artist: self.artist.clone(),
             album: None,
+            album_id: None,
             cover: self.cover.clone(),
             gain: None,
             duration: None,
@@ -147,6 +149,10 @@ impl FinderLibrarySong {
             title: self.title.clone(),
             artist: self.artist.clone(),
             album: self.album.clone(),
+            album_id: self
+                .album_href
+                .as_deref()
+                .and_then(crate::api::navidrome_album_id_from_href),
             cover: self.cover.clone(),
             gain: None,
             duration: self.duration,
@@ -354,6 +360,8 @@ pub struct HandedTrack {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub album: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub album_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cover: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub song_id: Option<String>,
@@ -369,6 +377,7 @@ impl HandedTrack {
             title: self.title,
             artist: self.artist,
             album: self.album,
+            album_id: self.album_id,
             cover: self.cover,
             gain: None,
             duration: self.duration,
@@ -382,6 +391,7 @@ impl HandedTrack {
             title: track.title.clone(),
             artist: track.artist.clone(),
             album: track.album.clone(),
+            album_id: track.album_id.clone(),
             cover: track.cover.clone(),
             song_id: track.song_id.clone(),
             duration: track.duration,

@@ -592,9 +592,11 @@ impl Program<Message> for WaveformCanvas {
                 return;
             }
 
-            let muted = Color {
-                a: 0.28,
-                ..text_color
+            let dark_bg = theme.palette().background.r < 0.5;
+            let muted = if dark_bg {
+                Color::from_rgba(0.45, 0.45, 0.48, 0.30)
+            } else {
+                Color::from_rgba(0.22, 0.22, 0.26, 0.22)
             };
             let progress = self.progress.clamp(0.0, 1.0);
             let inner_h = (h - 4.0).max(1.0);
@@ -658,8 +660,8 @@ impl Program<Message> for WaveformCanvas {
                     ..self.accent
                 };
                 let rest = Color {
-                    a: 0.20,
-                    ..text_color
+                    a: muted.a * 0.7,
+                    ..muted
                 };
                 for i in 0..bars {
                     let x = i as f32 * step + (step - bar_w) * 0.5;

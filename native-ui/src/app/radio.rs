@@ -254,6 +254,7 @@ mod tests {
             title: id.into(),
             artist: "Band".into(),
             album: None,
+            album_id: None,
             cover: None,
             gain: None,
             duration: None,

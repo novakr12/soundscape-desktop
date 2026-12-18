@@ -4655,7 +4655,7 @@ dependencies = [
 
 [[package]]
 name = "soundscape-core"
-version = "0.17.13"
+version = "0.17.14"
 dependencies = [
  "futures-util",
  "gethostname",
@@ -4680,7 +4680,7 @@ dependencies = [
 
 [[package]]
 name = "soundscape-desktop"
-version = "0.17.13"
+version = "0.17.14"
 dependencies = [
  "ab_glyph",
  "fontdb 0.24.0",
@@ -4701,7 +4701,7 @@ dependencies = [
 
 [[package]]
 name = "soundscape-native"
-version = "0.1.14"
+version = "0.1.15"
 dependencies = [
  "iced",
  "image",
@@ -4725,7 +4725,7 @@ dependencies = [
 
 [[package]]
 name = "soundscape-protocol"
-version = "0.17.13"
+version = "0.17.14"
 dependencies = [
  "serde",
  "serde_json",
@@ -4734,7 +4734,7 @@ dependencies = [
 
 [[package]]
 name = "soundscape-window"
-version = "0.17.13"
+version = "0.17.14"
 dependencies = [
  "gtk4",
  "libc",

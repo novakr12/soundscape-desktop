@@ -184,6 +184,8 @@ pub struct FinderAlbum {
     pub cover: Option<String>,
     #[serde(default)]
     pub plays: u64,
+    #[serde(default)]
+    pub href: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]

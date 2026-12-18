@@ -1,7 +1,6 @@
 use super::*;
 use std::sync::atomic::{AtomicIsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
-use windows::core::{w, Interface, HSTRING};
 use windows::Foundation::{TimeSpan, TypedEventHandler};
 use windows::Media::{
     AutoRepeatModeChangeRequestedEventArgs, MediaPlaybackAutoRepeatMode, MediaPlaybackStatus,
@@ -16,15 +15,16 @@ use windows::Storage::Streams::{
 };
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::Com::{
-    CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED, COINIT_MULTITHREADED,
+    COINIT_APARTMENTTHREADED, COINIT_MULTITHREADED, CoInitializeEx, CoUninitialize,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::WinRT::ISystemMediaTransportControlsInterop;
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW, PostMessageW,
-    RegisterClassW, TranslateMessage, MSG, WM_APP, WNDCLASSW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
-    WS_OVERLAPPEDWINDOW,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW, MSG,
+    PostMessageW, RegisterClassW, TranslateMessage, WM_APP, WNDCLASSW, WS_EX_NOACTIVATE,
+    WS_EX_TOOLWINDOW, WS_OVERLAPPEDWINDOW,
 };
+use windows::core::{HSTRING, Interface, w};
 
 const WM_SMTC_UPDATE: u32 = WM_APP + 2;
 const WM_SMTC_STOP: u32 = WM_APP + 3;
@@ -197,17 +197,17 @@ fn apply(smtc: &SystemMediaTransportControls, state: &mut Applied) {
     state.preview = Some(next);
 }
 
-fn run_thread(app: AppHandle) {
+fn run_thread(window_class: &'static str, handler: MediaHandler) {
     let _com = ComGuard::sta();
     let Ok(module) = (unsafe { GetModuleHandleW(None) }) else {
         return;
     };
     let instance: HINSTANCE = module.into();
-    let class_name = w!("SoundscapeSmtcWindow");
+    let class_name = HSTRING::from(window_class);
     let wc = WNDCLASSW {
         lpfnWndProc: Some(wnd_proc),
         hInstance: instance,
-        lpszClassName: class_name,
+        lpszClassName: windows::core::PCWSTR(class_name.as_ptr()),
         ..Default::default()
     };
     unsafe {
@@ -216,7 +216,7 @@ fn run_thread(app: AppHandle) {
     let Ok(hwnd) = (unsafe {
         CreateWindowExW(
             WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
-            class_name,
+            &class_name,
             w!("Soundscape"),
             WS_OVERLAPPEDWINDOW,
             0,
@@ -250,74 +250,69 @@ fn run_thread(app: AppHandle) {
         return;
     };
 
-    let btn_app = app.clone();
+    let btn_handler = handler.clone();
     let _ = smtc.ButtonPressed(&TypedEventHandler::<
         SystemMediaTransportControls,
         SystemMediaTransportControlsButtonPressedEventArgs,
     >::new(move |_sender, args| {
-        if let Some(args) = args.as_ref() {
-            if let Ok(button) = args.Button() {
-                let action = match button {
-                    SystemMediaTransportControlsButton::Play => Some("play"),
-                    SystemMediaTransportControlsButton::Pause => Some("pause"),
-                    SystemMediaTransportControlsButton::Stop => Some("stop"),
-                    SystemMediaTransportControlsButton::Next => Some("next"),
-                    SystemMediaTransportControlsButton::Previous => Some("previous"),
-                    _ => None,
-                };
-                if let Some(action) = action {
-                    control(&btn_app, action);
-                    poke();
-                }
+        if let Some(args) = args.as_ref()
+            && let Ok(button) = args.Button()
+        {
+            let cmd = match button {
+                SystemMediaTransportControlsButton::Play => Some(MediaCommand::Play),
+                SystemMediaTransportControlsButton::Pause => Some(MediaCommand::Pause),
+                SystemMediaTransportControlsButton::Stop => Some(MediaCommand::Stop),
+                SystemMediaTransportControlsButton::Next => Some(MediaCommand::Next),
+                SystemMediaTransportControlsButton::Previous => Some(MediaCommand::Previous),
+                _ => None,
+            };
+            if let Some(cmd) = cmd {
+                (btn_handler)(cmd);
             }
         }
         Ok(())
     }));
 
-    let pos_app = app.clone();
+    let pos_handler = handler.clone();
     let _ = smtc.PlaybackPositionChangeRequested(&TypedEventHandler::<
         SystemMediaTransportControls,
         PlaybackPositionChangeRequestedEventArgs,
     >::new(move |_sender, args| {
-        if let Some(args) = args.as_ref() {
-            if let Ok(pos) = args.RequestedPlaybackPosition() {
-                let seconds = (pos.Duration.max(0) as f64) / 10_000_000.0;
-                control_at(&pos_app, "position", seconds);
-                poke();
-            }
+        if let Some(args) = args.as_ref()
+            && let Ok(pos) = args.RequestedPlaybackPosition()
+        {
+            let seconds = (pos.Duration.max(0) as f64) / 10_000_000.0;
+            (pos_handler)(MediaCommand::SeekTo(seconds));
         }
         Ok(())
     }));
 
-    let shuf_app = app.clone();
+    let shuf_handler = handler.clone();
     let _ = smtc.ShuffleEnabledChangeRequested(&TypedEventHandler::<
         SystemMediaTransportControls,
         ShuffleEnabledChangeRequestedEventArgs,
     >::new(move |_sender, args| {
-        if let Some(args) = args.as_ref() {
-            if let Ok(on) = args.RequestedShuffleEnabled() {
-                set_shuffle(&shuf_app, on);
-                poke();
-            }
+        if let Some(args) = args.as_ref()
+            && let Ok(on) = args.RequestedShuffleEnabled()
+        {
+            (shuf_handler)(MediaCommand::SetShuffle(on));
         }
         Ok(())
     }));
 
-    let rep_app = app;
     let _ = smtc.AutoRepeatModeChangeRequested(&TypedEventHandler::<
         SystemMediaTransportControls,
         AutoRepeatModeChangeRequestedEventArgs,
     >::new(move |_sender, args| {
-        if let Some(args) = args.as_ref() {
-            if let Ok(mode) = args.RequestedAutoRepeatMode() {
-                let name = match mode {
-                    MediaPlaybackAutoRepeatMode::List => "all",
-                    MediaPlaybackAutoRepeatMode::Track => "one",
-                    _ => "off",
-                };
-                set_repeat(&rep_app, name);
-                poke();
-            }
+        if let Some(args) = args.as_ref()
+            && let Ok(mode) = args.RequestedAutoRepeatMode()
+        {
+            let name = match mode {
+                MediaPlaybackAutoRepeatMode::List => "all",
+                MediaPlaybackAutoRepeatMode::Track => "one",
+                _ => "off",
+            };
+            (handler)(MediaCommand::SetRepeat(name.into()));
         }
         Ok(())
     }));
@@ -347,12 +342,34 @@ fn run_thread(app: AppHandle) {
     }
 }
 
-pub fn start(app: AppHandle) {
+pub fn start_with_handler(window_class: &'static str, handler: MediaHandler) {
     STARTED.get_or_init(|| {
         let _ = std::thread::Builder::new()
             .name("soundscape-smtc".into())
-            .spawn(move || run_thread(app));
+            .spawn(move || run_thread(window_class, handler));
     });
+}
+
+pub fn start(app: AppHandle) {
+    let handler: MediaHandler = Arc::new(move |cmd| {
+        match cmd {
+            MediaCommand::Play => control(&app, "play"),
+            MediaCommand::Pause => control(&app, "pause"),
+            MediaCommand::Toggle => control(&app, "toggle"),
+            MediaCommand::Stop => control(&app, "stop"),
+            MediaCommand::Next => control(&app, "next"),
+            MediaCommand::Previous => control(&app, "previous"),
+            MediaCommand::SeekBy(offset) => control_at(&app, "seek", offset),
+            MediaCommand::SeekTo(seconds) => control_at(&app, "position", seconds),
+            MediaCommand::SetVolume(value) => set_volume(&app, value),
+            MediaCommand::SetShuffle(on) => set_shuffle(&app, on),
+            MediaCommand::SetRepeat(mode) => set_repeat(&app, &mode),
+            MediaCommand::Raise => crate::show(&app),
+            MediaCommand::Quit => {}
+        }
+        poke();
+    });
+    start_with_handler("SoundscapeSmtcWindow", handler);
 }
 
 pub fn publish(preview: Option<Preview>, thumb: Option<Thumbnail>) {

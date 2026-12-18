@@ -3,7 +3,7 @@ use crate::IDENTIFIER;
 #[cfg(target_os = "linux")]
 use zbus::fdo::{RequestNameFlags, RequestNameReply};
 #[cfg(target_os = "linux")]
-use zbus::{interface, Connection};
+use zbus::{Connection, interface};
 
 #[cfg(target_os = "linux")]
 pub const PATH: &str = "/io/github/novakr12/SoundscapeDesktop";
@@ -162,7 +162,7 @@ pub async fn claim(show: Wanted) -> Claim {
 pub async fn claim_named(mutex_name: &str, pipe_name: &str, show: Wanted) -> Claim {
     use tokio::io::AsyncReadExt;
     use tokio::net::windows::named_pipe::ServerOptions;
-    use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, FALSE};
+    use windows_sys::Win32::Foundation::{CloseHandle, ERROR_ALREADY_EXISTS, FALSE, GetLastError};
     use windows_sys::Win32::System::Threading::CreateMutexW;
 
     let name: Vec<u16> = mutex_name

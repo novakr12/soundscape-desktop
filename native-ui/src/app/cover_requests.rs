@@ -27,7 +27,46 @@ impl App {
         self.request_cover_batch(keys)
     }
 
+    pub(super) fn library_grid_window(
+        &self,
+        scroll: crate::app::ListScroll,
+    ) -> Option<(usize, usize)> {
+        let page = self.nav.page.as_ref()?;
+        let is_album_grid = matches!(
+            self.nav.current_node.as_str(),
+            "albums:added" | "albums:played" | "albums:album"
+        );
+        if !is_album_grid
+            || !self.nav.page_songs.is_empty()
+            || page.items.is_empty()
+            || !page
+                .items
+                .iter()
+                .all(|item| matches!(item, LibraryItem::Folder { .. }))
+        {
+            return None;
+        }
+        let cols = crate::app::format::grid_columns(self.window.width);
+        let row_count = page.items.len().div_ceil(cols);
+        let win = visible_window(row_count, 258.0, 0.0, scroll, self.window.height, 4);
+        Some((win.start * cols, (win.end * cols).min(page.items.len())))
+    }
+
     pub(super) fn fetch_missing_page_covers(&mut self) -> Task<Message> {
+        if let Some((start, end)) = self.library_grid_window(self.nav.library_scroll) {
+            let keys: Vec<String> = self
+                .nav
+                .page
+                .as_ref()
+                .into_iter()
+                .flat_map(|page| page.items[start..end].iter())
+                .filter_map(|item| match item {
+                    LibraryItem::Folder { cover, .. } => cover.clone(),
+                    LibraryItem::Song { track } => track.cover.clone(),
+                })
+                .collect();
+            return self.request_cover_batch(keys);
+        }
         if let Some(page) = &self.nav.page
             && page.items.len() > VIRTUALIZE_THRESHOLD
             && page.items.len() == self.nav.page_songs.len()
@@ -144,28 +183,121 @@ impl App {
         self.request_cover_batch(keys)
     }
 
-    pub(super) fn fetch_missing_local_covers(&mut self) -> Task<Message> {
-        if self.local.tracks.len() > VIRTUALIZE_THRESHOLD {
-            let win = visible_window(
-                self.local.tracks.len(),
-                68.0,
-                0.0,
-                self.local.local_scroll,
-                self.window.height,
-                OVERSCAN_ROWS,
-            );
-            let keys: Vec<String> = self.local.tracks[win.start..win.end]
+    pub(super) fn local_cover_window(&self, scroll: crate::app::ListScroll) -> (usize, usize) {
+        if let Some((artist, album_title)) = &self.local.selected_album {
+            let len = self
+                .local
+                .cached_albums
                 .iter()
-                .filter_map(|t| t.track.cover.clone())
-                .collect();
-            return self.request_cover_batch(keys);
+                .find(|g| {
+                    g.artist.eq_ignore_ascii_case(artist)
+                        && g.title.eq_ignore_ascii_case(album_title)
+                })
+                .map_or(0, |g| g.pool.len());
+            return (0, len);
         }
-        let keys: Vec<String> = self
-            .local
-            .tracks
-            .iter()
-            .filter_map(|t| t.track.cover.clone())
-            .collect();
+        if let Some(folder) = &self.local.selected_folder {
+            let len = self
+                .local
+                .cached_folders
+                .iter()
+                .find(|f| f.dir == *folder)
+                .map_or(0, |f| f.pool.len());
+            if len > VIRTUALIZE_THRESHOLD {
+                let win = visible_window(len, 68.0, 0.0, scroll, self.window.height, OVERSCAN_ROWS);
+                return (win.start, win.end);
+            }
+            return (0, len);
+        }
+        let filtering = !self.local.filter.trim().is_empty();
+        match self.local.tab {
+            crate::app::state::LocalTab::Songs => {
+                let len = if filtering {
+                    self.local.filtered_pool.len()
+                } else {
+                    self.local.songs_pool.len()
+                };
+                if len > VIRTUALIZE_THRESHOLD {
+                    let win =
+                        visible_window(len, 68.0, 0.0, scroll, self.window.height, OVERSCAN_ROWS);
+                    (win.start, win.end)
+                } else {
+                    (0, len)
+                }
+            }
+            crate::app::state::LocalTab::Albums => {
+                let albums = if filtering {
+                    &self.local.filtered_albums
+                } else {
+                    &self.local.cached_albums
+                };
+                let cols = crate::app::format::grid_columns(self.window.width);
+                let row_count = albums.len().div_ceil(cols);
+                if row_count > 30 {
+                    let win = visible_window(row_count, 256.0, 0.0, scroll, self.window.height, 4);
+                    (win.start * cols, (win.end * cols).min(albums.len()))
+                } else {
+                    (0, albums.len())
+                }
+            }
+            crate::app::state::LocalTab::Folders => (0, 0),
+        }
+    }
+
+    pub(super) fn fetch_missing_local_covers(&mut self) -> Task<Message> {
+        let (start, end) = self.local_cover_window(self.local.local_scroll);
+        if start >= end {
+            return Task::none();
+        }
+        let filtering = !self.local.filter.trim().is_empty();
+        let keys: Vec<String> = if let Some((artist, album_title)) = &self.local.selected_album {
+            self.local
+                .cached_albums
+                .iter()
+                .find(|g| {
+                    g.artist.eq_ignore_ascii_case(artist)
+                        && g.title.eq_ignore_ascii_case(album_title)
+                })
+                .map(|g| {
+                    g.pool[start.min(g.pool.len())..end.min(g.pool.len())]
+                        .iter()
+                        .filter_map(|t| t.cover.clone())
+                        .collect()
+                })
+                .unwrap_or_default()
+        } else if let Some(folder) = &self.local.selected_folder {
+            self.local
+                .cached_folders
+                .iter()
+                .find(|f| f.dir == *folder)
+                .map(|f| {
+                    f.pool[start.min(f.pool.len())..end.min(f.pool.len())]
+                        .iter()
+                        .filter_map(|t| t.cover.clone())
+                        .collect()
+                })
+                .unwrap_or_default()
+        } else if self.local.tab == crate::app::state::LocalTab::Albums {
+            let albums = if filtering {
+                &self.local.filtered_albums
+            } else {
+                &self.local.cached_albums
+            };
+            albums[start.min(albums.len())..end.min(albums.len())]
+                .iter()
+                .filter_map(|a| a.cover.clone())
+                .collect()
+        } else {
+            let pool = if filtering {
+                &self.local.filtered_pool
+            } else {
+                &self.local.songs_pool
+            };
+            pool[start.min(pool.len())..end.min(pool.len())]
+                .iter()
+                .filter_map(|t| t.cover.clone())
+                .collect()
+        };
         self.request_cover_batch(keys)
     }
 

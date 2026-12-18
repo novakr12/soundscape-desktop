@@ -29,19 +29,18 @@ pub(super) fn make_audio_filter(
     match (eq, spectrum) {
         (Some(eq_elem), Some(spec)) => {
             let bin = gst::Bin::default();
-            if bin.add_many([&eq_elem, &spec]).is_ok() && eq_elem.link(&spec).is_ok() {
-                if let (Some(sink_pad), Some(src_pad)) =
+            if bin.add_many([&eq_elem, &spec]).is_ok()
+                && eq_elem.link(&spec).is_ok()
+                && let (Some(sink_pad), Some(src_pad)) =
                     (eq_elem.static_pad("sink"), spec.static_pad("src"))
-                {
-                    if let (Ok(ghost_sink), Ok(ghost_src)) = (
-                        gst::GhostPad::with_target(&sink_pad),
-                        gst::GhostPad::with_target(&src_pad),
-                    ) {
-                        if bin.add_pad(&ghost_sink).is_ok() && bin.add_pad(&ghost_src).is_ok() {
-                            return (Some(bin.upcast()), Some(spec), Some(eq_elem));
-                        }
-                    }
-                }
+                && let (Ok(ghost_sink), Ok(ghost_src)) = (
+                    gst::GhostPad::with_target(&sink_pad),
+                    gst::GhostPad::with_target(&src_pad),
+                )
+                && bin.add_pad(&ghost_sink).is_ok()
+                && bin.add_pad(&ghost_src).is_ok()
+            {
+                return (Some(bin.upcast()), Some(spec), Some(eq_elem));
             }
             (Some(spec.clone()), Some(spec), None)
         }

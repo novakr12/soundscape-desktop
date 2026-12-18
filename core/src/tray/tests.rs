@@ -1,6 +1,6 @@
 use super::{
-    escape_mnemonic, listening_text, song_actions, status_text, window_picture, LONGEST, LOVE_TEXT,
-    SKIP_TEXT,
+    LONGEST, LOVE_TEXT, SKIP_TEXT, escape_mnemonic, listening_text, song_actions, status_text,
+    window_picture,
 };
 use crate::config::Config;
 use crate::scrobble::Track;
@@ -9,7 +9,7 @@ use crate::scrobbler::Status;
 #[cfg(target_os = "linux")]
 use super::linux::{friends_items, icons, menu, music_items, players_items};
 #[cfg(target_os = "linux")]
-use super::{pause_text, tooltip, View, FIX_TEXT, PAUSE_TEXT};
+use super::{FIX_TEXT, PAUSE_TEXT, View, pause_text, tooltip};
 #[cfg(target_os = "linux")]
 use crate::friends::Friend;
 #[cfg(target_os = "linux")]
@@ -244,7 +244,7 @@ fn escapes_ampersands_for_windows_tray_menus() {
 #[cfg(target_os = "linux")]
 #[test]
 fn syncs_and_resets_launcher_icon_in_temp_tree() {
-    use super::launcher::{sync_launcher_icon_in, OVERRIDE_MARKER};
+    use super::launcher::{OVERRIDE_MARKER, sync_launcher_icon_in};
     use std::fs;
     use std::time::{SystemTime, UNIX_EPOCH};
 

@@ -1,14 +1,14 @@
+use crate::AppState;
 use crate::host::{AppHandle, Manager};
 use crate::submit::Failure;
-use crate::AppState;
-use serde::de::DeserializeOwned;
 use serde::Deserialize;
+use serde::de::DeserializeOwned;
 use std::future::Future;
 use std::sync::OnceLock;
 use std::time::Duration;
 use url::Url;
 
-pub use soundscape_protocol::server::{classify, Navigation};
+pub use soundscape_protocol::server::{Navigation, classify};
 pub use soundscape_protocol::{APP_SCHEME, CONNECTED_PATH};
 const TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -397,16 +397,22 @@ mod tests {
             Ok(())
         );
         let other = serve_once(r#"{"name":"something else"}"#, "200 OK");
-        assert!(crate::host::async_runtime::block_on(check_server(&other))
-            .unwrap_err()
-            .contains("isn't Soundscape"));
+        assert!(
+            crate::host::async_runtime::block_on(check_server(&other))
+                .unwrap_err()
+                .contains("isn't Soundscape")
+        );
         let missing = serve_once("{}", "404 Not Found");
-        assert!(crate::host::async_runtime::block_on(check_server(&missing))
-            .unwrap_err()
-            .contains("isn't Soundscape"));
+        assert!(
+            crate::host::async_runtime::block_on(check_server(&missing))
+                .unwrap_err()
+                .contains("isn't Soundscape")
+        );
         let closed = url("http://127.0.0.1:9/");
-        assert!(crate::host::async_runtime::block_on(check_server(&closed))
-            .unwrap_err()
-            .starts_with("Couldn't reach"));
+        assert!(
+            crate::host::async_runtime::block_on(check_server(&closed))
+                .unwrap_err()
+                .starts_with("Couldn't reach")
+        );
     }
 }

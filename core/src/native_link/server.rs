@@ -223,14 +223,14 @@ pub async fn run(app: AppHandle) {
             .as_ref()
             .filter(|now| now.track.album.is_none() || now.track.cover.is_none())
             .map(|now| now.track.track_id.clone());
-        if let Some(track_id) = missing {
-            if !asked.contains(&track_id) {
-                if asked.len() >= MAX_ASKED {
-                    asked.clear();
-                }
-                asked.insert(track_id.clone());
-                async_runtime::spawn(find_album(app.clone(), track_id));
+        if let Some(track_id) = missing
+            && !asked.contains(&track_id)
+        {
+            if asked.len() >= MAX_ASKED {
+                asked.clear();
             }
+            asked.insert(track_id.clone());
+            async_runtime::spawn(find_album(app.clone(), track_id));
         }
         let now = settled(&app).map(|snapshot| change_key(snapshot.as_ref()));
         let changed = now.as_ref().is_some_and(|key| *key != told);

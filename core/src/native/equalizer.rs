@@ -17,11 +17,7 @@ impl Equalizer {
         for (dst, &src) in clamped.iter_mut().zip(bands.iter()) {
             *dst = if src.is_finite() {
                 let rounded = (src.clamp(EQ_MIN_DB, EQ_MAX_DB) * 2.0).round() / 2.0;
-                if rounded == 0.0 {
-                    0.0
-                } else {
-                    rounded
-                }
+                if rounded == 0.0 { 0.0 } else { rounded }
             } else {
                 0.0
             };

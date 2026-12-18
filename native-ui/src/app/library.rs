@@ -195,7 +195,7 @@ impl App {
                     let shared_artist = song_pool.first().and_then(|first| {
                         song_pool
                             .iter()
-                            .all(|t| t.artist == first.artist)
+                            .all(|t| t.artist.eq_ignore_ascii_case(&first.artist))
                             .then(|| first.artist.clone())
                     });
                     let summary = if total_seconds > 0.0 {
@@ -222,7 +222,15 @@ impl App {
                     };
                     let mut meta_col = column![text(title).size(24)].spacing(4).width(Fill);
                     if let Some(artist) = shared_artist {
-                        meta_col = meta_col.push(text(artist).size(14).color(muted));
+                        meta_col = meta_col.push(
+                            button(text(artist.clone()).size(14))
+                                .style(theme::link_button)
+                                .padding(0)
+                                .on_press(Message::OpenArtist {
+                                    name: artist,
+                                    cover: hero_cover.map(str::to_string),
+                                }),
+                        );
                     }
                     meta_col = meta_col.push(text(summary).size(13).color(muted));
                     let queue_label = if is_playlist {
@@ -324,7 +332,8 @@ impl App {
                         .all(|item| matches!(item, LibraryItem::Folder { .. }))
                 {
                     let cols = grid_columns(self.window.width);
-                    for chunk in page.items.chunks(cols) {
+                    let rows: Vec<&[LibraryItem]> = page.items.chunks(cols).collect();
+                    let render_row = |chunk: &[LibraryItem]| {
                         let mut grid_row = Row::new().spacing(12);
                         for item in chunk {
                             if let LibraryItem::Folder {
@@ -366,6 +375,7 @@ impl App {
                                 grid_row = grid_row.push(
                                     container(card_col)
                                         .width(Fill)
+                                        .height(248.0)
                                         .padding(10)
                                         .style(theme::album_tile),
                                 );
@@ -374,7 +384,34 @@ impl App {
                         for _ in chunk.len()..cols {
                             grid_row = grid_row.push(space::horizontal().width(Fill));
                         }
-                        body = body.push(grid_row);
+                        grid_row
+                    };
+                    if rows.len() > 20 {
+                        let win = visible_window(
+                            rows.len(),
+                            258.0,
+                            0.0,
+                            self.nav.library_scroll,
+                            self.window.height,
+                            4,
+                        );
+                        let mut visible = Column::new().spacing(10).width(Fill);
+                        for chunk in &rows[win.start..win.end] {
+                            visible = visible.push(render_row(chunk));
+                        }
+                        let mut wrapped = Column::new().spacing(0).width(Fill);
+                        if win.top_spacer > 0.0 {
+                            wrapped = wrapped.push(space().height(win.top_spacer));
+                        }
+                        wrapped = wrapped.push(visible);
+                        if win.bottom_spacer > 0.0 {
+                            wrapped = wrapped.push(space().height(win.bottom_spacer));
+                        }
+                        body = body.push(wrapped);
+                    } else {
+                        for chunk in rows {
+                            body = body.push(render_row(chunk));
+                        }
                     }
                 } else if page.items.len() > VIRTUALIZE_THRESHOLD
                     && page.items.len() == song_pool.len()

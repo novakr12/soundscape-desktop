@@ -9,9 +9,9 @@ use std::sync::OnceLock;
 use std::sync::RwLock;
 use tokio::sync::watch;
 #[cfg(target_os = "linux")]
-use zbus::zvariant::{OwnedValue, Value};
-#[cfg(target_os = "linux")]
 use zbus::Proxy;
+#[cfg(target_os = "linux")]
+use zbus::zvariant::{OwnedValue, Value};
 
 #[cfg(target_os = "linux")]
 const GNOME: (&str, &str) = ("org.gnome.desktop.interface", "font-name");
@@ -54,10 +54,8 @@ pub fn from_kdeglobals(text: &str) -> Option<String> {
         let line = line.trim();
         if line.starts_with('[') {
             general = line == "[General]";
-        } else if general {
-            if let Some(value) = line.strip_prefix("font=") {
-                return from_kde(value);
-            }
+        } else if general && let Some(value) = line.strip_prefix("font=") {
+            return from_kde(value);
         }
     }
     None
@@ -159,10 +157,10 @@ pub async fn desktop_async() -> Option<String> {
     if let Some(family) = env_override() {
         return Some(family);
     }
-    if let Ok(guard) = CACHED.read() {
-        if let Some(known) = guard.as_ref() {
-            return known.clone();
-        }
+    if let Ok(guard) = CACHED.read()
+        && let Some(known) = guard.as_ref()
+    {
+        return known.clone();
     }
     let found = match from_portal().await {
         Some(family) => Some(family),
@@ -178,10 +176,10 @@ pub fn desktop() -> Option<String> {
     if let Some(family) = env_override() {
         return Some(family);
     }
-    if let Ok(guard) = CACHED.read() {
-        if let Some(known) = guard.as_ref() {
-            return known.clone();
-        }
+    if let Ok(guard) = CACHED.read()
+        && let Some(known) = guard.as_ref()
+    {
+        return known.clone();
     }
     async_runtime::block_on(desktop_async())
 }

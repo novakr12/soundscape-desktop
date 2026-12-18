@@ -6,9 +6,9 @@ use soundscape_protocol::Locked;
 use std::sync::{Mutex, OnceLock};
 use tokio::sync::watch;
 #[cfg(target_os = "linux")]
-use zbus::zvariant::{OwnedValue, Value};
-#[cfg(target_os = "linux")]
 use zbus::Proxy;
+#[cfg(target_os = "linux")]
+use zbus::zvariant::{OwnedValue, Value};
 
 pub use soundscape_protocol::theme::{chosen_dark, from_scheme_dark};
 
@@ -84,7 +84,7 @@ async fn read(proxy: &Proxy<'_>) -> Option<bool> {
 #[cfg(target_os = "windows")]
 fn read_windows_dark() -> Option<bool> {
     use windows_sys::Win32::Foundation::ERROR_SUCCESS;
-    use windows_sys::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_DWORD};
+    use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
 
     let subkey: Vec<u16> = "Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize\0"
         .encode_utf16()
@@ -235,8 +235,8 @@ pub(crate) fn ensure_portal_watcher() {
             .spawn(|| {
                 use windows_sys::Win32::Foundation::{ERROR_SUCCESS, FALSE};
                 use windows_sys::Win32::System::Registry::{
-                    RegCloseKey, RegNotifyChangeKeyValue, RegOpenKeyExW, HKEY, HKEY_CURRENT_USER,
-                    KEY_READ, REG_NOTIFY_CHANGE_LAST_SET,
+                    HKEY, HKEY_CURRENT_USER, KEY_READ, REG_NOTIFY_CHANGE_LAST_SET, RegCloseKey,
+                    RegNotifyChangeKeyValue, RegOpenKeyExW,
                 };
 
                 if let Some(found) = read_windows_dark() {

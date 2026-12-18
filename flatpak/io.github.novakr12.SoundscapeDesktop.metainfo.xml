@@ -98,6 +98,15 @@
   </supports>
 
   <releases>
+    <release version="0.17.14" date="2026-12-19">
+      <description>
+        <ul>
+          <li>Unify Linux MPRIS and Windows SMTC media bridges in core</li>
+          <li>Upgrade core to Rust 2024 and fix Windows Clippy issues</li>
+          <li>Harden MP4 extended-size tag parsing against malformed files</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.17.13" date="2026-12-15">
       <description>
         <ul>

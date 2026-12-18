@@ -1,11 +1,7 @@
 use super::*;
 
 pub fn insert_at(at: usize, length: usize, next: bool) -> usize {
-    if next {
-        (at + 1).min(length)
-    } else {
-        length
-    }
+    if next { (at + 1).min(length) } else { length }
 }
 
 pub fn shuffle_tracks(tracks: &mut [Track], seed: u64) {
@@ -55,6 +51,19 @@ pub fn shifted(coming: Option<usize>, inserted: usize) -> Option<usize> {
     coming.map(|index| if index >= inserted { index + 1 } else { index })
 }
 
+pub fn repeat_coming(
+    at: usize,
+    len: usize,
+    coming: Option<usize>,
+    repeat: &str,
+) -> (Option<usize>, bool) {
+    if coming.is_some() && next_index(at, len, repeat) != coming {
+        (None, true)
+    } else {
+        (coming, false)
+    }
+}
+
 pub fn remove_upcoming(
     tracks: &mut Vec<Track>,
     at: usize,
@@ -67,13 +76,12 @@ pub fn remove_upcoming(
     }
     let target = at + ahead;
     let removed = tracks.remove(target);
-    if let Some(original) = unshuffled.as_mut() {
-        if let Some(found) = original
+    if let Some(original) = unshuffled.as_mut()
+        && let Some(found) = original
             .iter()
             .position(|(id, song_id)| *id == removed.track_id && *song_id == removed.song_id)
-        {
-            original.remove(found);
-        }
+    {
+        original.remove(found);
     }
     Some(match coming {
         Some(c) if c == target => (None, true),
@@ -129,13 +137,12 @@ pub fn remove_at(
     if target < *at {
         *at -= 1;
     }
-    if let Some(original) = unshuffled.as_mut() {
-        if let Some(found) = original
+    if let Some(original) = unshuffled.as_mut()
+        && let Some(found) = original
             .iter()
             .position(|(id, song_id)| *id == removed.track_id && *song_id == removed.song_id)
-        {
-            original.remove(found);
-        }
+    {
+        original.remove(found);
     }
     Some(match coming {
         Some(c) if c == target => (None, true),

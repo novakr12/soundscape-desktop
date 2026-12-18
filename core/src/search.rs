@@ -1,10 +1,10 @@
+#[cfg(target_os = "linux")]
+use crate::AppState;
 use crate::host::AppHandle;
 #[cfg(target_os = "linux")]
 use crate::host::Manager;
 #[cfg(target_os = "linux")]
 use crate::submit::Failure;
-#[cfg(target_os = "linux")]
-use crate::AppState;
 #[cfg(any(target_os = "linux", test))]
 use serde::Deserialize;
 #[cfg(target_os = "linux")]
@@ -17,7 +17,7 @@ use url::Url;
 #[cfg(target_os = "linux")]
 use zbus::zvariant::{OwnedValue, Value};
 #[cfg(target_os = "linux")]
-use zbus::{interface, Connection};
+use zbus::{Connection, interface};
 
 #[cfg(target_os = "linux")]
 pub const BUS_NAME: &str = "io.github.novakr12.SoundscapeDesktop.SearchProvider";

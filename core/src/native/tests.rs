@@ -104,10 +104,12 @@ fn streams_through_the_relay_with_full_songs_first() {
         track_id: "band-a b".into(),
         ..full.clone()
     };
-    assert!(source_for(&relay, &preview)
-        .unwrap()
-        .path()
-        .ends_with("/listen/band-a%20b"));
+    assert!(
+        source_for(&relay, &preview)
+            .unwrap()
+            .path()
+            .ends_with("/listen/band-a%20b")
+    );
     assert_eq!(
         cover_for(&server, &full).as_deref(),
         Some("https://music.example/api/navidrome/cover/al-1")
@@ -506,11 +508,11 @@ fn reads_and_normalizes_spectrum_messages_from_gstreamer() {
             let Some(msg) = bus.timed_pop(gst::ClockTime::from_mseconds(50)) else {
                 break;
             };
-            if let gst::MessageView::Element(element) = msg.view() {
-                if let Some((_, mags)) = element.structure().and_then(read_spectrum) {
-                    received = Some(mags);
-                    break;
-                }
+            if let gst::MessageView::Element(element) = msg.view()
+                && let Some((_, mags)) = element.structure().and_then(read_spectrum)
+            {
+                received = Some(mags);
+                break;
             }
         }
     }
@@ -842,4 +844,30 @@ fn restores_large_queue_with_duplicates_and_extras_in_linear_time() {
     assert_eq!(restored[10].title, "second-dup");
     assert_eq!(restored[total].title, "first-dup");
     assert_eq!(restored[total + 1].track_id, "extra-added");
+}
+
+#[test]
+fn play_next_single_track_and_repeat_mode_invalidate_stale_coming_track() {
+    let mut tracks = named(&["a", "b", "c"]);
+    let mut unshuffled = None;
+    assert_eq!(
+        enqueue_many(
+            &mut tracks,
+            0,
+            named(&["next-single"]),
+            true,
+            Some(1),
+            "off",
+            &mut unshuffled
+        ),
+        (None, true)
+    );
+    assert_eq!(ids(&tracks), ["a", "next-single", "b", "c"]);
+
+    // Mid-queue off -> one changes next track from index 1 to index 0, so pre-queued track is stale.
+    assert_eq!(repeat_coming(0, 3, Some(1), "one"), (None, true));
+    // End-of-queue all -> off changes next track from index 0 to None, so pre-queued track is stale.
+    assert_eq!(repeat_coming(2, 3, Some(0), "off"), (None, true));
+    // Mid-queue off -> all keeps index 1 as next track, so no reload is needed.
+    assert_eq!(repeat_coming(0, 3, Some(1), "all"), (Some(1), false));
 }

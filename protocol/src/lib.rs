@@ -211,6 +211,45 @@ pub mod setup {
     }
 }
 
+pub mod device {
+    pub fn is_device_id(text: &str) -> bool {
+        (8..=64).contains(&text.len())
+            && text
+                .bytes()
+                .all(|letter| letter.is_ascii_alphanumeric() || letter == b'_' || letter == b'-')
+    }
+
+    pub fn new_device_id(seed: u128) -> String {
+        const LETTERS: &[u8] = b"abcdefghijklmnopqrstuvwxyz0123456789";
+        let mut left = seed;
+        (0..20)
+            .map(|_| {
+                let letter = LETTERS[(left % LETTERS.len() as u128) as usize] as char;
+                left /= LETTERS.len() as u128;
+                letter
+            })
+            .collect()
+    }
+
+    pub fn seed() -> u128 {
+        use std::hash::{BuildHasher, Hasher};
+        let time = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|since| since.as_nanos())
+            .unwrap_or(0);
+        let mut first = std::collections::hash_map::RandomState::new().build_hasher();
+        first.write_u128(time);
+        first.write_u32(std::process::id());
+        let mut second = std::collections::hash_map::RandomState::new().build_hasher();
+        second.write_u64(first.finish());
+        (u128::from(first.finish()) << 64) | u128::from(second.finish())
+    }
+
+    pub fn generate_device_id() -> String {
+        new_device_id(seed())
+    }
+}
+
 pub mod theme {
     pub fn from_scheme_dark(scheme: u32) -> bool {
         scheme == 1
@@ -555,5 +594,15 @@ mod tests {
         );
         assert_eq!(config_dir_windows_from(Some(PathBuf::new())), None);
         assert_eq!(config_dir_windows_from(None), None);
+    }
+
+    #[test]
+    fn generates_and_validates_device_ids() {
+        let id = device::generate_device_id();
+        assert_eq!(id.len(), 20);
+        assert!(device::is_device_id(&id));
+        assert!(!device::is_device_id("short"));
+        assert!(!device::is_device_id("has spaces in it"));
+        assert_ne!(device::new_device_id(1), device::new_device_id(2));
     }
 }

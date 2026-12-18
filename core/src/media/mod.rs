@@ -9,15 +9,22 @@ mod windows_smtc;
 #[cfg(target_os = "linux")]
 pub use self::mpris_server::*;
 pub use self::page::*;
+#[cfg(target_os = "windows")]
+pub use self::windows_smtc::{
+    Thumbnail, make_thumbnail, publish as publish_smtc, shutdown as shutdown_smtc,
+    start_with_handler as start_smtc_with_handler,
+};
 
-use crate::host::{AppHandle, Manager};
 use crate::MAIN;
+use crate::host::{AppHandle, Manager};
 use serde::Deserialize;
 use soundscape_protocol::Locked;
 #[cfg(target_os = "linux")]
 use std::collections::HashMap;
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+use std::sync::Arc;
 #[cfg(target_os = "linux")]
-use std::sync::{Arc, Mutex};
+use std::sync::Mutex;
 use std::time::Duration;
 use tokio::sync::Notify;
 #[cfg(target_os = "linux")]
@@ -25,15 +32,43 @@ use zbus::object_server::SignalEmitter;
 #[cfg(target_os = "linux")]
 use zbus::zvariant::{ObjectPath, OwnedValue, Value};
 #[cfg(target_os = "linux")]
-use zbus::{interface, Connection};
+use zbus::{Connection, interface};
 
 pub const BUS_NAME: &str = "org.mpris.MediaPlayer2.SoundscapeDesktop";
 #[cfg(target_os = "linux")]
-const PATH: &str = "/org/mpris/MediaPlayer2";
+pub const MPRIS_PATH: &str = "/org/mpris/MediaPlayer2";
+#[cfg(target_os = "linux")]
+const PATH: &str = MPRIS_PATH;
 #[cfg(target_os = "linux")]
 const TRACK: &str = "/io/github/novakr12/SoundscapeDesktop/Preview";
 const EVERY: Duration = Duration::from_millis(1000);
 const IDLE: Duration = Duration::from_secs(4);
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum MediaCommand {
+    Play,
+    Pause,
+    Toggle,
+    Stop,
+    Next,
+    Previous,
+    SeekBy(f64),
+    SeekTo(f64),
+    SetVolume(f64),
+    SetShuffle(bool),
+    SetRepeat(String),
+    Raise,
+    Quit,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MediaIdentity {
+    pub desktop_entry: &'static str,
+    pub can_quit: bool,
+}
+
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+pub type MediaHandler = Arc<dyn Fn(MediaCommand) + Send + Sync>;
 
 static POKED: Notify = Notify::const_new();
 
@@ -74,7 +109,7 @@ pub struct Preview {
 
 #[cfg(any(target_os = "linux", target_os = "windows"))]
 impl Preview {
-    fn same_song(&self, other: &Preview) -> bool {
+    pub fn same_song(&self, other: &Preview) -> bool {
         self.title == other.title
             && self.artist == other.artist
             && self.album == other.album

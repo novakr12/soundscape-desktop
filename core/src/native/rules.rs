@@ -197,10 +197,9 @@ pub(super) fn same_album(a: Option<&Track>, b: Option<&Track>) -> bool {
     if let (Some(id_a), Some(id_b)) = (
         normalized_album_id(a.album_id.as_deref()),
         normalized_album_id(b.album_id.as_deref()),
-    ) {
-        if id_a == id_b {
-            return true;
-        }
+    ) && id_a == id_b
+    {
+        return true;
     }
     let (Some(alb_a), Some(alb_b)) = (
         normalized_album(a.album.as_deref()),

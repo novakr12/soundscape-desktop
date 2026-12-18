@@ -118,10 +118,10 @@ impl Engine {
                 && (state.scrobbled || state.heard_ms > RESTART_MS);
             if fresh || changed || restarted {
                 state.start(snapshot.track.clone(), now_ms, snapshot.position_ms);
-            } else if let (Some(old), Some(new)) = (&mut state.track, &snapshot.track) {
-                if old.length_ms.is_none() {
-                    old.length_ms = new.length_ms;
-                }
+            } else if let (Some(old), Some(new)) = (&mut state.track, &snapshot.track)
+                && old.length_ms.is_none()
+            {
+                old.length_ms = new.length_ms;
             }
 
             if snapshot.playing && !state.playing {
@@ -141,15 +141,16 @@ impl Engine {
                     track: track.clone(),
                 });
             }
-            if let Some(needed) = track.needed_ms() {
-                if !state.scrobbled && state.heard_ms >= needed {
-                    state.scrobbled = true;
-                    events.push(Event::Scrobble {
-                        player: snapshot.player.clone(),
-                        track,
-                        listened_at: state.started_at_ms.div_euclid(1000),
-                    });
-                }
+            if let Some(needed) = track.needed_ms()
+                && !state.scrobbled
+                && state.heard_ms >= needed
+            {
+                state.scrobbled = true;
+                events.push(Event::Scrobble {
+                    player: snapshot.player.clone(),
+                    track,
+                    listened_at: state.started_at_ms.div_euclid(1000),
+                });
             }
         }
         events

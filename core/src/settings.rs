@@ -2,7 +2,7 @@ use crate::host::{AppHandle, Manager};
 use crate::queue::Queue;
 use crate::scrobbler::{self, enabled};
 use crate::submit::Failure;
-use crate::{autostart, tray, AppState};
+use crate::{AppState, autostart, tray};
 use serde::Serialize;
 
 #[derive(Debug, Serialize, PartialEq, Eq)]

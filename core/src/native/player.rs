@@ -195,6 +195,7 @@ pub fn start(
                 engine.load(handover.position, handover.time);
                 engine.publish();
             }
+            let mut last_tick = Instant::now() - TICK;
             loop {
                 let base_wait = if engine.fade.is_some()
                     || engine.outgoing.is_some()
@@ -252,16 +253,16 @@ pub fn start(
                     },
                 };
                 let was_command = received.is_some();
-                if let Some(command) = received {
-                    if !engine.handle(command) {
-                        break;
-                    }
+                if let Some(command) = received
+                    && !engine.handle(command)
+                {
+                    break;
                 }
                 let prev_released = engine.released;
                 let was_playing = engine.want_playing;
                 let prev_sleep = engine.sleep;
                 let prev_loading = engine.is_loading();
-                engine.step_sleep();
+                let mut bus_changed = false;
                 if engine.want_playing
                     || engine.fade.is_some()
                     || engine.outgoing.is_some()
@@ -272,24 +273,47 @@ pub fn start(
                 {
                     engine.step_fade();
                     engine.step_outgoing();
-                    engine.prepare_standby();
-                    engine.crossfade_soon();
-                    engine.messages();
-                    engine.seek_when_ready();
-                    engine.listen();
-                    engine.release_when_quiet();
+                    bus_changed = engine.messages();
                 }
-                let now_loading = engine.is_loading();
-                if was_command
-                    || was_playing
-                    || engine.want_playing
+                let tick_due = last_tick.elapsed() >= TICK
+                    || was_command
+                    || bus_changed
                     || engine.fade.is_some()
                     || engine.outgoing.is_some()
                     || engine.released != prev_released
-                    || engine.sleep != prev_sleep
-                    || now_loading != prev_loading
-                {
-                    engine.publish();
+                    || engine.sleep != prev_sleep;
+                if tick_due {
+                    engine.step_sleep();
+                    if engine.want_playing
+                        || engine.fade.is_some()
+                        || engine.outgoing.is_some()
+                        || engine.standby.is_some()
+                        || engine.seek_when_ready.is_some()
+                        || engine.sleep.is_some()
+                        || !engine.released
+                    {
+                        engine.prepare_standby();
+                        engine.crossfade_soon();
+                        engine.seek_when_ready();
+                        engine.listen();
+                        engine.release_when_quiet();
+                    }
+                }
+                let now_loading = engine.is_loading();
+                if tick_due || now_loading != prev_loading {
+                    if was_command
+                        || bus_changed
+                        || was_playing
+                        || engine.want_playing
+                        || engine.fade.is_some()
+                        || engine.outgoing.is_some()
+                        || engine.released != prev_released
+                        || engine.sleep != prev_sleep
+                        || now_loading != prev_loading
+                    {
+                        engine.publish();
+                    }
+                    last_tick = Instant::now();
                 }
                 if now_loading != prev_loading {
                     crate::native_link::wake();

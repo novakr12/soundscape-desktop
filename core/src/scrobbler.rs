@@ -1,3 +1,4 @@
+use crate::AppState;
 use crate::host::{AppHandle, Manager};
 use crate::mpris::{self, Player};
 use crate::queue::Queue;
@@ -6,8 +7,7 @@ use crate::scrobble::Track;
 use crate::scrobble::{Engine, Event};
 #[cfg(any(target_os = "linux", target_os = "windows"))]
 use crate::submit::Listen;
-use crate::submit::{self, Failure, BATCH};
-use crate::AppState;
+use crate::submit::{self, BATCH, Failure};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 #[cfg(any(target_os = "linux", target_os = "windows"))]
@@ -213,10 +213,10 @@ pub async fn run(app: AppHandle) {
                 position_ms: player.snapshot.position_ms,
             })
         }));
-        if let Some(track) = state.take_skip_request() {
-            if engine.skip(&track) {
-                state.set_skipped(Some(track));
-            }
+        if let Some(track) = state.take_skip_request()
+            && engine.skip(&track)
+        {
+            state.set_skipped(Some(track));
         }
         let events = engine.update(now_ms(), if running { &active } else { &[] });
         let server = config

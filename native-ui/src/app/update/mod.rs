@@ -1,9 +1,8 @@
 use crate::api::{self, LibraryItem};
 use crate::app::chrome::brand_logo;
-use crate::app::format::{now_seed, pop_back, pop_forward, push_history};
+use crate::app::format::{now_seed, push_history};
 use crate::app::{
-    App, FULL_MIN_SIZE, MINI_DEFAULT_SIZE, MINI_MIN_SIZE, Message, NATIVE_VERSION, SHUFFLE_NODE,
-    Screen, SleepChoice, UpdateCheckState,
+    App, Message, NATIVE_VERSION, SHUFFLE_NODE, Screen, SleepChoice, UpdateCheckState,
 };
 use crate::theme::DEFAULT_ACCENT;
 use iced::widget::operation;
@@ -13,6 +12,8 @@ use soundscape_core::native::{
     self, Command, EQ_BAND_COUNT, Equalizer, SleepRequest, Track, Visualizer,
 };
 use std::sync::Arc;
+
+mod handlers;
 
 impl App {
     pub fn update(&mut self, message: Message) -> Task<Message> {
@@ -65,54 +66,8 @@ impl App {
             }
             Message::SwitchScreen(screen) => self.navigate_to(screen, true),
             Message::ToggleScreen(screen) => self.toggle_screen(screen),
-            Message::NavBack => {
-                let was_theater = matches!(self.nav.screen, Screen::Theater);
-                if let Some(target) = pop_back(
-                    &mut self.nav.back,
-                    &mut self.nav.forward,
-                    &mut self.nav.screen,
-                ) {
-                    let open_task = self.open_screen(target);
-                    if was_theater
-                        && !matches!(self.nav.screen, Screen::Theater)
-                        && self.lyrics.panel_open
-                    {
-                        self.lyrics.viewport_height = None;
-                        self.lyrics.content_height = None;
-                        self.lyrics.user_scroll_until = None;
-                        return Task::batch([
-                            open_task,
-                            self.sync_lyrics_focus(std::time::Instant::now(), true),
-                        ]);
-                    }
-                    return open_task;
-                }
-                Task::none()
-            }
-            Message::NavForward => {
-                let was_theater = matches!(self.nav.screen, Screen::Theater);
-                if let Some(target) = pop_forward(
-                    &mut self.nav.back,
-                    &mut self.nav.forward,
-                    &mut self.nav.screen,
-                ) {
-                    let open_task = self.open_screen(target);
-                    if was_theater
-                        && !matches!(self.nav.screen, Screen::Theater)
-                        && self.lyrics.panel_open
-                    {
-                        self.lyrics.viewport_height = None;
-                        self.lyrics.content_height = None;
-                        self.lyrics.user_scroll_until = None;
-                        return Task::batch([
-                            open_task,
-                            self.sync_lyrics_focus(std::time::Instant::now(), true),
-                        ]);
-                    }
-                    return open_task;
-                }
-                Task::none()
-            }
+            Message::NavBack => self.on_nav_step(false),
+            Message::NavForward => self.on_nav_step(true),
             Message::NavHome => self.navigate_to(Screen::Library("albums:added".into()), true),
             Message::SetupServerChanged(value) => {
                 self.setup.server = value;
@@ -126,6 +81,24 @@ impl App {
             }
             Message::ConnectSubmitted => self.on_connect_submitted(),
             Message::ConnectionValidated(result) => self.on_connection_validated(result),
+            Message::KeyringSaved(result) => {
+                if let Err(err) = result {
+                    eprintln!("Keeping the login in the settings file: {err}");
+                    self.in_keyring = false;
+                    return self.schedule_config_save();
+                }
+                Task::none()
+            }
+            Message::FlushConfigSave => {
+                self.config_save_task = None;
+                let cfg = self.config.clone();
+                let dir = self.dir.clone();
+                let in_keyring = self.in_keyring;
+                std::thread::spawn(move || {
+                    keyring::save(&cfg, &dir, in_keyring);
+                });
+                Task::none()
+            }
             Message::SignInAgain => self.on_sign_in_again(),
             Message::OpenConnectPage => self.on_open_connect_page(),
             Message::OpenFinder => {
@@ -384,15 +357,13 @@ impl App {
                 self.send_command(Command::Volume(self.playback.volume));
                 self.config.volume = Some((self.playback.volume * 100.0).round() as u8);
                 self.config.muted = false;
-                keyring::save(&self.config, &self.dir, self.in_keyring);
-                self.schedule_device_report()
+                Task::batch([self.schedule_config_save(), self.schedule_device_report()])
             }
             Message::ToggleMute => {
                 self.playback.muted = !self.playback.muted;
                 self.config.muted = self.playback.muted;
-                keyring::save(&self.config, &self.dir, self.in_keyring);
                 self.push_settings();
-                self.schedule_device_report()
+                Task::batch([self.schedule_config_save(), self.schedule_device_report()])
             }
             Message::WaveformLoaded(generation, track_id, cache_key, peaks) => {
                 let arc_peaks: Option<Arc<[u8]>> = peaks.map(Arc::from);
@@ -469,64 +440,7 @@ impl App {
                     id.map_or_else(Task::none, move |wid| window::set_mode(wid, mode))
                 })
             }
-            Message::ToggleMiniMode => {
-                if !self.window.mini {
-                    self.window.restore_size = Some((
-                        self.window.width.max(FULL_MIN_SIZE.width),
-                        self.window.height.max(FULL_MIN_SIZE.height),
-                    ));
-                    self.window.mini = true;
-                    let was_fullscreen = self.window.fullscreen;
-                    self.window.fullscreen = false;
-                    self.reset_finder();
-                    self.close_playlist_picker();
-                    self.window.width = MINI_DEFAULT_SIZE.width;
-                    self.window.height = MINI_DEFAULT_SIZE.height;
-                    window::latest().then(move |id| {
-                        let Some(wid) = id else {
-                            return Task::none();
-                        };
-                        let mut tasks = Vec::new();
-                        if was_fullscreen {
-                            tasks.push(window::set_mode(wid, window::Mode::Windowed));
-                        }
-                        tasks.push(window::set_min_size(wid, Some(MINI_MIN_SIZE)));
-                        tasks.push(window::resize(wid, MINI_DEFAULT_SIZE));
-                        tasks.push(window::set_level(wid, window::Level::AlwaysOnTop));
-                        Task::batch(tasks)
-                    })
-                } else {
-                    self.window.mini = false;
-                    let (rw, rh) = self.window.restore_size.take().unwrap_or_else(|| {
-                        let (w, h) = self.config.window_size.unwrap_or((1100, 720));
-                        (w as f32, h as f32)
-                    });
-                    let target = iced::Size::new(rw.clamp(760.0, 3840.0), rh.clamp(520.0, 2160.0));
-                    self.window.width = target.width;
-                    self.window.height = target.height;
-                    let win_task = window::latest().then(move |id| {
-                        let Some(wid) = id else {
-                            return Task::none();
-                        };
-                        Task::batch([
-                            window::set_level(wid, window::Level::Normal),
-                            window::set_min_size(wid, Some(FULL_MIN_SIZE)),
-                            window::resize(wid, target),
-                        ])
-                    });
-                    if self.lyrics_on_screen() {
-                        self.lyrics.viewport_height = None;
-                        self.lyrics.content_height = None;
-                        self.lyrics.user_scroll_until = None;
-                        Task::batch([
-                            win_task,
-                            self.sync_lyrics_focus(std::time::Instant::now(), true),
-                        ])
-                    } else {
-                        win_task
-                    }
-                }
-            }
+            Message::ToggleMiniMode => self.on_toggle_mini_mode(),
             Message::ToggleTheaterLyrics => {
                 self.lyrics.theater_shown = !self.lyrics.theater_shown;
                 self.lyrics.active_idx = None;
@@ -683,23 +597,21 @@ impl App {
             }
             Message::ToggleEqualizer(on) => {
                 self.playback.equalizer = Equalizer::new(on, &self.playback.equalizer.bands);
-                self.save_eq_and_push();
-                Task::none()
+                self.save_eq_and_push()
             }
             Message::EqBandChanged(index, db) => {
                 if index < EQ_BAND_COUNT {
                     let mut bands = self.playback.equalizer.bands;
                     bands[index] = db;
                     self.playback.equalizer = Equalizer::new(self.playback.equalizer.on, &bands);
-                    self.save_eq_and_push();
+                    return self.save_eq_and_push();
                 }
                 Task::none()
             }
             Message::ResetEq => {
                 self.playback.equalizer =
                     Equalizer::new(self.playback.equalizer.on, &[0.0; EQ_BAND_COUNT]);
-                self.save_eq_and_push();
-                Task::none()
+                self.save_eq_and_push()
             }
             Message::ToggleVisualizer(on) => {
                 self.playback.visualizer.on = on;
@@ -858,15 +770,16 @@ impl App {
                 self.local.selected_album = None;
                 self.local.selected_folder = None;
                 self.local.local_scroll.reset();
-                Task::none()
+                self.fetch_missing_local_covers()
             }
             Message::LocalFilterChanged(filter) => {
                 self.local.filter = filter;
+                self.local.rebuild_filter_cache();
                 self.local.selected_album = None;
                 self.local.selected_folder = None;
                 self.local.local_scroll.reset();
                 if self.nav.screen == Screen::LocalFiles {
-                    Task::none()
+                    self.fetch_missing_local_covers()
                 } else {
                     self.navigate_to(Screen::LocalFiles, true)
                 }
@@ -886,100 +799,16 @@ impl App {
                 self.local.selected_album = None;
                 self.local.selected_folder = None;
                 self.local.local_scroll.reset();
-                Task::none()
+                self.fetch_missing_local_covers()
             }
             Message::LibraryScrolled(offset_y, viewport_h) => {
-                let header_h = if self.nav.current_node.starts_with("album:")
-                    || super::playlists::playlist_id_from_node(&self.nav.current_node).is_some()
-                    || self.nav.current_node.starts_with("library:")
-                {
-                    170.0
-                } else {
-                    0.0
-                };
-                let total = self.nav.page_songs.len();
-                let prev = crate::virtual_list::visible_window(
-                    total,
-                    70.0,
-                    header_h,
-                    self.nav.library_scroll,
-                    self.window.height,
-                    crate::virtual_list::OVERSCAN_ROWS,
-                );
-                self.nav.library_scroll.update(offset_y, viewport_h);
-                if total > crate::virtual_list::VIRTUALIZE_THRESHOLD {
-                    let next = crate::virtual_list::visible_window(
-                        total,
-                        70.0,
-                        header_h,
-                        self.nav.library_scroll,
-                        self.window.height,
-                        crate::virtual_list::OVERSCAN_ROWS,
-                    );
-                    if prev.start != next.start || prev.end != next.end {
-                        let songs = Arc::clone(&self.nav.page_songs);
-                        return self.fetch_visible_track_covers(&songs, next.start, next.end);
-                    }
-                }
-                Task::none()
+                self.on_library_scrolled(offset_y, viewport_h)
             }
             Message::QueueScrolled(offset_y, viewport_h) => {
-                let total = self.queue_tracks.len();
-                let prev = crate::virtual_list::visible_window(
-                    total,
-                    66.0,
-                    0.0,
-                    self.queue_scroll,
-                    self.window.height,
-                    crate::virtual_list::OVERSCAN_ROWS,
-                );
-                self.queue_scroll.update(offset_y, viewport_h);
-                if total > crate::virtual_list::VIRTUALIZE_THRESHOLD {
-                    let next = crate::virtual_list::visible_window(
-                        total,
-                        66.0,
-                        0.0,
-                        self.queue_scroll,
-                        self.window.height,
-                        crate::virtual_list::OVERSCAN_ROWS,
-                    );
-                    if prev.start != next.start || prev.end != next.end {
-                        return self.fetch_missing_queue_covers();
-                    }
-                }
-                Task::none()
+                self.on_queue_scrolled(offset_y, viewport_h)
             }
             Message::LocalScrolled(offset_y, viewport_h) => {
-                let total = self.local.songs_pool.len();
-                let prev = crate::virtual_list::visible_window(
-                    total,
-                    68.0,
-                    0.0,
-                    self.local.local_scroll,
-                    self.window.height,
-                    crate::virtual_list::OVERSCAN_ROWS,
-                );
-                self.local.local_scroll.update(offset_y, viewport_h);
-                if self.local.tab == crate::app::state::LocalTab::Songs
-                    && self.local.selected_album.is_none()
-                    && self.local.selected_folder.is_none()
-                    && self.local.filter.trim().is_empty()
-                    && total > crate::virtual_list::VIRTUALIZE_THRESHOLD
-                {
-                    let next = crate::virtual_list::visible_window(
-                        total,
-                        68.0,
-                        0.0,
-                        self.local.local_scroll,
-                        self.window.height,
-                        crate::virtual_list::OVERSCAN_ROWS,
-                    );
-                    if prev.start != next.start || prev.end != next.end {
-                        let songs = Arc::clone(&self.local.songs_pool);
-                        return self.fetch_visible_track_covers(&songs, next.start, next.end);
-                    }
-                }
-                Task::none()
+                self.on_local_scrolled(offset_y, viewport_h)
             }
             Message::Disconnect => self.on_disconnect(),
         }

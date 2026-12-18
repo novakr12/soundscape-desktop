@@ -16,7 +16,7 @@ pub use self::{
 };
 
 use crate::config::SavedEqualizer;
-use crate::host::{async_runtime, AppHandle, Manager};
+use crate::host::{AppHandle, Manager, async_runtime};
 use crate::media::Preview;
 use crate::native::{
     self, Bounce, Command, Equalizer, Handover, Player, SavedQueue, SleepRequest, SleepSnapshot,
@@ -24,7 +24,7 @@ use crate::native::{
 };
 use crate::{AppState, MAIN};
 use serde::Deserialize;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use soundscape_protocol::Locked;
 use std::collections::VecDeque;
 use std::fs;
@@ -32,8 +32,8 @@ use std::io::Write;
 #[cfg(unix)]
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 use url::Url;
 

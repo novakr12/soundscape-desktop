@@ -1,6 +1,43 @@
 use super::*;
 
 impl Engine {
+    fn update_repeat(&mut self, next_mode: impl FnOnce(&str) -> String) {
+        let needs_reload = {
+            let mut queue = self.queue.locked();
+            queue.repeat = next_mode(&queue.repeat);
+            let (next_coming, reload) =
+                repeat_coming(queue.at, queue.tracks.len(), queue.coming, &queue.repeat);
+            queue.coming = next_coming;
+            reload
+        };
+        if needs_reload {
+            self.reload_current_in_place();
+        }
+    }
+
+    fn enqueue_batch(&mut self, batch: Vec<Track>, next: bool) {
+        let changed = !batch.is_empty();
+        let needs_reload = {
+            let mut queue = self.queue.locked();
+            let at = queue.at;
+            let coming = queue.coming;
+            let repeat = queue.repeat.clone();
+            let Queue {
+                tracks, unshuffled, ..
+            } = &mut *queue;
+            let (next_coming, reload) =
+                enqueue_many(tracks, at, batch, next, coming, &repeat, unshuffled);
+            queue.coming = next_coming;
+            if changed {
+                queue.bump();
+            }
+            reload
+        };
+        if needs_reload {
+            self.reload_current_in_place();
+        }
+    }
+
     pub(super) fn handle(&mut self, command: Command) -> bool {
         if !matches!(
             command,
@@ -37,13 +74,8 @@ impl Engine {
                 self.seek(now + step);
             }
             Command::SeekTo(seconds) => self.seek(seconds),
-            Command::Repeat => {
-                let mut queue = self.queue.locked();
-                queue.repeat = next_repeat(&queue.repeat).to_string();
-            }
-            Command::SetRepeat(mode) => {
-                self.queue.locked().repeat = mode;
-            }
+            Command::Repeat => self.update_repeat(|mode| next_repeat(mode).to_string()),
+            Command::SetRepeat(mode) => self.update_repeat(|_| mode),
             Command::Shuffle(on) => {
                 let mut queue = self.queue.locked();
                 let on = on.unwrap_or(queue.unshuffled.is_none());
@@ -93,43 +125,8 @@ impl Engine {
                 );
                 queue.bump();
             }
-            Command::Enqueue(track, next) => {
-                let mut queue = self.queue.locked();
-                let at = insert_at(queue.at, queue.tracks.len(), next);
-                if let Some(original) = queue.unshuffled.as_mut() {
-                    let entry = (track.track_id.clone(), track.song_id.clone());
-                    if next {
-                        original.insert(0, entry);
-                    } else {
-                        original.push(entry);
-                    }
-                }
-                queue.tracks.insert(at, *track);
-                queue.coming = shifted(queue.coming, at);
-                queue.bump();
-            }
-            Command::EnqueueMany(batch, next) => {
-                let changed = !batch.is_empty();
-                let needs_reload = {
-                    let mut queue = self.queue.locked();
-                    let at = queue.at;
-                    let coming = queue.coming;
-                    let repeat = queue.repeat.clone();
-                    let Queue {
-                        tracks, unshuffled, ..
-                    } = &mut *queue;
-                    let (next_coming, reload) =
-                        enqueue_many(tracks, at, batch, next, coming, &repeat, unshuffled);
-                    queue.coming = next_coming;
-                    if changed {
-                        queue.bump();
-                    }
-                    reload
-                };
-                if needs_reload {
-                    self.reload_current_in_place();
-                }
-            }
+            Command::Enqueue(track, next) => self.enqueue_batch(vec![*track], next),
+            Command::EnqueueMany(batch, next) => self.enqueue_batch(batch, next),
             Command::AppendRadio(batch) => {
                 let changed = !batch.is_empty();
                 let needs_reload = {
@@ -183,15 +180,15 @@ impl Engine {
                     if let Some(ref eq) = self.equalizer_element {
                         apply_equalizer(eq, equalizer);
                     }
-                    if let Some(ref outgoing) = self.outgoing {
-                        if let Some(ref eq) = outgoing.equalizer_element {
-                            apply_equalizer(eq, equalizer);
-                        }
+                    if let Some(ref outgoing) = self.outgoing
+                        && let Some(ref eq) = outgoing.equalizer_element
+                    {
+                        apply_equalizer(eq, equalizer);
                     }
-                    if let Some(ref standby) = self.standby {
-                        if let Some(ref eq) = standby.built.equalizer {
-                            apply_equalizer(eq, equalizer);
-                        }
+                    if let Some(ref standby) = self.standby
+                        && let Some(ref eq) = standby.built.equalizer
+                    {
+                        apply_equalizer(eq, equalizer);
                     }
                 }
                 self.apply_volume();

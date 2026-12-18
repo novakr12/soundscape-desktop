@@ -124,10 +124,10 @@ impl Engine {
         self.last = None;
         self.counted = false;
         self.apply_volume();
-        if let Some(track) = self.track() {
-            if track.song_id.is_some() {
-                (self.report)("now-playing", track);
-            }
+        if let Some(track) = self.track()
+            && track.song_id.is_some()
+        {
+            (self.report)("now-playing", track);
         }
     }
 

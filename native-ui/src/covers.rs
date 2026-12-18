@@ -98,6 +98,18 @@ impl CoverCache {
 
     pub fn mark_failed(&mut self, key: &str) {
         self.in_flight.remove(key);
+        self.failed
+            .retain(|_, at| at.elapsed() < Duration::from_secs(FAILED_RETRY_SECS));
+        if self.failed.len() >= MAX_COVERS * 2
+            && !self.failed.contains_key(key)
+            && let Some(oldest_key) = self
+                .failed
+                .iter()
+                .min_by_key(|(_, at)| *at)
+                .map(|(k, _)| k.clone())
+        {
+            self.failed.remove(&oldest_key);
+        }
         self.failed.insert(key.to_string(), Instant::now());
     }
 
@@ -248,6 +260,12 @@ mod tests {
             Instant::now() - Duration::from_secs(FAILED_RETRY_SECS + 1),
         );
         assert!(cache.request("cover-bad"));
+
+        let mut bounded = CoverCache::default();
+        for i in 0..(MAX_COVERS * 2 + 25) {
+            bounded.mark_failed(&format!("bad-{i}"));
+        }
+        assert!(bounded.failed.len() <= MAX_COVERS * 2);
     }
 
     #[test]

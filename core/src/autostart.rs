@@ -234,8 +234,8 @@ fn wide(text: &str) -> Vec<u16> {
 pub async fn set_for(_app_id: &str, value_name: &str, on: bool) -> Result<bool, String> {
     use windows_sys::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SUCCESS};
     use windows_sys::Win32::System::Registry::{
-        RegCloseKey, RegCreateKeyExW, RegDeleteValueW, RegOpenKeyExW, RegSetValueExW, HKEY,
-        HKEY_CURRENT_USER, KEY_SET_VALUE, REG_SZ,
+        HKEY, HKEY_CURRENT_USER, KEY_SET_VALUE, REG_SZ, RegCloseKey, RegCreateKeyExW,
+        RegDeleteValueW, RegOpenKeyExW, RegSetValueExW,
     };
 
     let subkey = wide(RUN_SUBKEY);
@@ -365,9 +365,11 @@ mod tests {
         ));
         let _ = fs::remove_dir_all(&home);
         set_file(&home, "/usr/bin/soundscape-desktop", true).unwrap();
-        assert!(fs::read_to_string(entry_path(&home))
-            .unwrap()
-            .contains("Exec=\"/usr/bin/soundscape-desktop\" --background"));
+        assert!(
+            fs::read_to_string(entry_path(&home))
+                .unwrap()
+                .contains("Exec=\"/usr/bin/soundscape-desktop\" --background")
+        );
         set_file(&home, "/usr/bin/soundscape-desktop", false).unwrap();
         assert!(!entry_path(&home).exists());
         set_file(&home, "/usr/bin/soundscape-desktop", false).unwrap();

@@ -1,5 +1,4 @@
 use crate::api::{self, ApiError, HandedTrack, RemoteDevice};
-use crate::app::format::now_seed;
 use crate::app::{App, Message, Screen};
 use crate::smooth_scroll::smooth_scroll;
 use crate::theme;
@@ -487,26 +486,7 @@ impl App {
     }
 }
 
-pub fn is_valid_device_id(id: &str) -> bool {
-    (8..=64).contains(&id.len())
-        && id
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
-}
-
-pub fn generate_device_id() -> String {
-    const CHARS: &[u8] = b"abcdefghijklmnopqrstuvwxyz0123456789";
-    let mut state = now_seed() | 1;
-    let mut out = String::with_capacity(20);
-    for _ in 0..20 {
-        state ^= state << 13;
-        state ^= state >> 7;
-        state ^= state << 17;
-        let idx = (state as usize) % CHARS.len();
-        out.push(CHARS[idx] as char);
-    }
-    out
-}
+pub use soundscape_protocol::device::{generate_device_id, is_device_id as is_valid_device_id};
 
 #[cfg(test)]
 mod tests {

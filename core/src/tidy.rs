@@ -38,10 +38,10 @@ fn channel(name: &str) -> (String, Channel) {
         return (artist.trim().to_string(), Channel::Topic);
     }
     for suffix in ["VEVO", "Vevo"] {
-        if let Some(artist) = name.strip_suffix(suffix) {
-            if !artist.trim().is_empty() {
-                return (artist.trim().to_string(), Channel::Vevo);
-            }
+        if let Some(artist) = name.strip_suffix(suffix)
+            && !artist.trim().is_empty()
+        {
+            return (artist.trim().to_string(), Channel::Vevo);
         }
     }
     (name.to_string(), Channel::Other)
@@ -82,11 +82,11 @@ fn without_noise(title: &str) -> String {
         .unwrap_or_default()
         .trim()
         .to_string();
-    loop {
-        let lower = text.to_lowercase();
-        let Some(suffix) = TRAILING.iter().find(|suffix| lower.ends_with(*suffix)) else {
-            break;
-        };
+    while let Some(suffix) = TRAILING.iter().find(|suffix| {
+        text.len() >= suffix.len()
+            && text.is_char_boundary(text.len() - suffix.len())
+            && text[text.len() - suffix.len()..].eq_ignore_ascii_case(suffix)
+    }) {
         text.truncate(text.len() - suffix.len());
         text = text.trim_end_matches([' ', '-', '–', '—', '|']).to_string();
     }
@@ -387,5 +387,21 @@ mod tests {
         })
         .unwrap();
         assert_eq!(track.album, None);
+    }
+
+    #[test]
+    fn unicode_case_expansion_trailing_noise_does_not_panic() {
+        assert_eq!(
+            tidy("Artist - Topic", "İntro - Official Video"),
+            song("Artist", "İntro")
+        );
+        assert_eq!(
+            tidy("Artist - Topic", "İ Official Music Video"),
+            song("Artist", "İ")
+        );
+        assert_eq!(
+            tidy("Artist - Topic", "Kelvin Official Audio"),
+            song("Artist", "Kelvin")
+        );
     }
 }

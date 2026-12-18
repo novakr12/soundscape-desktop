@@ -10,13 +10,13 @@ mod windows;
 #[cfg(target_os = "linux")]
 pub use launcher::sync_launcher_icon;
 #[cfg(target_os = "linux")]
-pub use linux::{create, icons, menu, recolor, refresh, shutdown, SoundscapeTray};
+pub use linux::{SoundscapeTray, create, icons, menu, recolor, refresh, shutdown};
 #[cfg(target_os = "windows")]
 pub use windows::{create, recolor, refresh, shutdown};
 
 use crate::config::Config;
 use crate::friends::Friend;
-use crate::host::{async_runtime, AppHandle, Manager};
+use crate::host::{AppHandle, Manager, async_runtime};
 use crate::music::Playlist;
 use crate::scrobbler::{self, PlayerChoice, Status};
 

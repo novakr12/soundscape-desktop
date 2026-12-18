@@ -139,6 +139,7 @@ impl App {
             .any(|existing| existing == &clean)
         {
             self.config.local_dirs.push(clean);
+            self.local.rebuild_folder_cache(&self.config.local_dirs);
             keyring::save(&self.config, &self.dir, self.in_keyring);
         }
         self.local.dir_input.clear();
@@ -174,6 +175,7 @@ impl App {
         if self.local.selected_folder.as_deref() == Some(dir.as_str()) {
             self.local.selected_folder = None;
         }
+        self.local.rebuild_folder_cache(&self.config.local_dirs);
         keyring::save(&self.config, &self.dir, self.in_keyring);
         if self.config.local_dirs.is_empty() {
             self.local.clear_tracks();
@@ -191,10 +193,7 @@ impl App {
         }
         let dirs = self.config.local_dirs.clone();
         if dirs.is_empty() {
-            self.local.tracks.clear();
-            self.local.dir_counts.clear();
-            self.local.warnings.clear();
-            self.local.scanned = true;
+            self.local.clear_tracks();
             return Task::none();
         }
         self.local.scanning = true;
@@ -213,7 +212,7 @@ impl App {
         &mut self,
         result: native::LocalScanResult,
     ) -> Task<Message> {
-        self.local.apply_scan(result);
+        self.local.apply_scan(result, &self.config.local_dirs);
         if self.finder.open {
             self.rebuild_finder_items();
         }
@@ -269,24 +268,23 @@ impl App {
         }
 
         let filter_trimmed = self.local.filter.trim();
-        let (pool, albums_opt, album_count): (
-            Arc<[Track]>,
-            Option<Vec<LocalAlbumGroup<'_>>>,
+        let filtering = !filter_trimmed.is_empty();
+        let (pool, albums, album_count): (
+            &Arc<[Track]>,
+            &[crate::app::state::CachedLocalAlbum],
             usize,
-        ) = if filter_trimmed.is_empty() {
-            let albums = (self.local.tab == LocalTab::Albums).then(|| {
-                let all: Vec<&LocalTrack> = self.local.tracks.iter().collect();
-                group_local_albums(&all)
-            });
-            let count = albums.as_ref().map_or(self.local.album_count, Vec::len);
-            (Arc::clone(&self.local.songs_pool), albums, count)
+        ) = if filtering {
+            (
+                &self.local.filtered_pool,
+                &self.local.filtered_albums,
+                self.local.filtered_albums.len(),
+            )
         } else {
-            let filtered = filter_local_tracks(&self.local.tracks, filter_trimmed);
-            let grouped = group_local_albums(&filtered);
-            let count = grouped.len();
-            let albums = (self.local.tab == LocalTab::Albums).then_some(grouped);
-            let pool: Arc<[Track]> = filtered.iter().map(|t| t.track.clone()).collect();
-            (pool, albums, count)
+            (
+                &self.local.songs_pool,
+                &self.local.cached_albums,
+                self.local.album_count,
+            )
         };
 
         let summary = if self.local.scanning {
@@ -311,13 +309,13 @@ impl App {
                 .style(theme::play_pill)
                 .padding([7, 14])
                 .on_press_maybe(
-                    (!pool.is_empty()).then(|| Message::PlayTracks(Arc::clone(&pool), 0))
+                    (!pool.is_empty()).then(|| Message::PlayTracks(Arc::clone(pool), 0))
                 ),
             button(text("Shuffle").size(13))
                 .style(theme::subtle_button)
                 .padding([7, 14])
                 .on_press_maybe(
-                    (!pool.is_empty()).then(|| Message::PlayShuffled(Arc::clone(&pool)))
+                    (!pool.is_empty()).then(|| Message::PlayShuffled(Arc::clone(pool)))
                 ),
             button(
                 text(if self.local.scanning {
@@ -393,7 +391,7 @@ impl App {
                     let mut visible = Column::new().spacing(8).width(Fill);
                     for (offset, track) in pool[win.start..win.end].iter().enumerate() {
                         let idx = win.start + offset;
-                        visible = visible.push(self.view_local_track_row(track, None, idx, &pool));
+                        visible = visible.push(self.view_local_track_row(track, None, idx, pool));
                     }
                     let mut wrapped = Column::new().spacing(0).width(Fill);
                     if win.top_spacer > 0.0 {
@@ -406,22 +404,20 @@ impl App {
                     body = body.push(wrapped);
                 } else {
                     for (idx, track) in pool.iter().enumerate() {
-                        body = body.push(self.view_local_track_row(track, None, idx, &pool));
+                        body = body.push(self.view_local_track_row(track, None, idx, pool));
                     }
                 }
             }
             LocalTab::Albums => {
-                let albums = albums_opt.unwrap_or_default();
                 if albums.is_empty() && !self.local.scanning {
                     body = body.push(text("No local albums found.").size(14).color(muted));
                 } else {
                     let cols = crate::app::format::grid_columns(self.window.width);
-                    let rows: Vec<&[LocalAlbumGroup<'_>]> = albums.chunks(cols).collect();
-                    let render_row = |chunk: &[LocalAlbumGroup<'_>]| {
+                    let rows: Vec<&[crate::app::state::CachedLocalAlbum]> =
+                        albums.chunks(cols).collect();
+                    let render_row = |chunk: &[crate::app::state::CachedLocalAlbum]| {
                         let mut grid_row = Row::new().spacing(12);
                         for album in chunk {
-                            let album_pool: Arc<[Track]> =
-                                album.tracks.iter().map(|t| t.track.clone()).collect();
                             let cover_btn = button(self.cover_thumb(album.cover.as_deref(), 148.0))
                                 .style(theme::ghost_button)
                                 .padding(0)
@@ -429,7 +425,7 @@ impl App {
                                     album.artist.clone(),
                                     album.title.clone(),
                                 ));
-                            let sub = format!("{} · {} tracks", album.artist, album.tracks.len());
+                            let sub = format!("{} · {} tracks", album.artist, album.pool.len());
                             let card_col = column![
                                 cover_btn,
                                 one_line(album.title.clone()).size(14),
@@ -445,10 +441,9 @@ impl App {
                                     button(text("Play").size(12))
                                         .style(theme::play_pill)
                                         .padding([4, 11])
-                                        .on_press_maybe(
-                                            (!album_pool.is_empty())
-                                                .then_some(Message::PlayTracks(album_pool, 0)),
-                                        ),
+                                        .on_press_maybe((!album.pool.is_empty()).then(|| {
+                                            Message::PlayTracks(Arc::clone(&album.pool), 0)
+                                        })),
                                 ]
                                 .spacing(6),
                             ]
@@ -497,46 +492,34 @@ impl App {
                 }
             }
             LocalTab::Folders => {
-                for dir in &self.config.local_dirs {
-                    let folder_tracks: Vec<&LocalTrack> = self
-                        .local
-                        .tracks
-                        .iter()
-                        .filter(|t| &t.folder == dir)
-                        .collect();
-                    let folder_pool: Arc<[Track]> =
-                        folder_tracks.iter().map(|t| t.track.clone()).collect();
-                    let count = self
-                        .local
-                        .dir_counts
-                        .iter()
-                        .find(|(d, _)| d == dir)
-                        .map_or(folder_tracks.len(), |(_, c)| *c);
+                for folder in &self.local.cached_folders {
                     let row_card = container(
                         row![
                             column![
-                                one_line(dir.clone()).size(14),
-                                text(format!("{count} songs")).size(12).color(muted),
+                                one_line(folder.dir.clone()).size(14),
+                                text(format!("{} songs", folder.count))
+                                    .size(12)
+                                    .color(muted),
                             ]
                             .spacing(2)
                             .width(Fill),
                             button(text("Open").size(12))
                                 .style(theme::subtle_button)
                                 .padding([5, 10])
-                                .on_press(Message::OpenLocalFolder(dir.clone())),
+                                .on_press(Message::OpenLocalFolder(folder.dir.clone())),
                             button(text("Play").size(12))
                                 .style(theme::play_pill)
                                 .padding([5, 12])
                                 .on_press_maybe(
-                                    (!folder_pool.is_empty())
-                                        .then(|| Message::PlayTracks(Arc::clone(&folder_pool), 0))
+                                    (!folder.pool.is_empty())
+                                        .then(|| Message::PlayTracks(Arc::clone(&folder.pool), 0))
                                 ),
                             button(text("Shuffle").size(12))
                                 .style(theme::subtle_button)
                                 .padding([5, 10])
                                 .on_press_maybe(
-                                    (!folder_pool.is_empty())
-                                        .then_some(Message::PlayShuffled(folder_pool)),
+                                    (!folder.pool.is_empty())
+                                        .then(|| Message::PlayShuffled(Arc::clone(&folder.pool))),
                                 ),
                         ]
                         .spacing(8)
@@ -571,9 +554,7 @@ impl App {
     fn view_local_album_detail(&self, artist: &str, album_title: &str) -> Element<'_, Message> {
         let theme = self.theme();
         let muted = theme::muted_color(&theme);
-        let all_ref: Vec<&LocalTrack> = self.local.tracks.iter().collect();
-        let albums = group_local_albums(&all_ref);
-        let group = albums.into_iter().find(|g| {
+        let group = self.local.cached_albums.iter().find(|g| {
             g.artist.eq_ignore_ascii_case(artist) && g.title.eq_ignore_ascii_case(album_title)
         });
 
@@ -591,7 +572,7 @@ impl App {
             .into();
         };
 
-        let pool: Arc<[Track]> = group.tracks.iter().map(|t| t.track.clone()).collect();
+        let pool = &group.pool;
         let header = row![
             button(text("← Back").size(13))
                 .style(theme::subtle_button)
@@ -610,21 +591,21 @@ impl App {
                 .style(theme::play_pill)
                 .padding([7, 14])
                 .on_press_maybe(
-                    (!pool.is_empty()).then(|| Message::PlayTracks(Arc::clone(&pool), 0))
+                    (!pool.is_empty()).then(|| Message::PlayTracks(Arc::clone(pool), 0))
                 ),
             button(text("Shuffle").size(13))
                 .style(theme::subtle_button)
                 .padding([7, 14])
                 .on_press_maybe(
-                    (!pool.is_empty()).then(|| Message::PlayShuffled(Arc::clone(&pool)))
+                    (!pool.is_empty()).then(|| Message::PlayShuffled(Arc::clone(pool)))
                 ),
         ]
         .spacing(10)
         .align_y(Alignment::Center);
 
         let mut list = Column::new().spacing(8).width(Fill);
-        for (idx, entry) in group.tracks.iter().enumerate() {
-            list = list.push(self.view_local_track_row(&entry.track, Some(idx + 1), idx, &pool));
+        for (idx, track) in pool.iter().enumerate() {
+            list = list.push(self.view_local_track_row(track, Some(idx + 1), idx, pool));
         }
 
         column![header, smooth_scroll(scrollable(list).height(Fill))]
@@ -637,13 +618,13 @@ impl App {
     fn view_local_folder_detail(&self, folder: &str) -> Element<'_, Message> {
         let theme = self.theme();
         let muted = theme::muted_color(&theme);
-        let folder_tracks: Vec<&LocalTrack> = self
+        let empty: Arc<[Track]> = Arc::from([]);
+        let pool = self
             .local
-            .tracks
+            .cached_folders
             .iter()
-            .filter(|t| t.folder == folder)
-            .collect();
-        let pool: Arc<[Track]> = folder_tracks.iter().map(|t| t.track.clone()).collect();
+            .find(|f| f.dir == folder)
+            .map_or(&empty, |f| &f.pool);
 
         let header = row![
             button(text("← Back").size(13))
@@ -660,13 +641,13 @@ impl App {
                 .style(theme::play_pill)
                 .padding([7, 14])
                 .on_press_maybe(
-                    (!pool.is_empty()).then(|| Message::PlayTracks(Arc::clone(&pool), 0))
+                    (!pool.is_empty()).then(|| Message::PlayTracks(Arc::clone(pool), 0))
                 ),
             button(text("Shuffle").size(13))
                 .style(theme::subtle_button)
                 .padding([7, 14])
                 .on_press_maybe(
-                    (!pool.is_empty()).then(|| Message::PlayShuffled(Arc::clone(&pool)))
+                    (!pool.is_empty()).then(|| Message::PlayShuffled(Arc::clone(pool)))
                 ),
         ]
         .spacing(10)
@@ -687,7 +668,7 @@ impl App {
             let mut visible = Column::new().spacing(8).width(Fill);
             for (offset, track) in pool[win.start..win.end].iter().enumerate() {
                 let idx = win.start + offset;
-                visible = visible.push(self.view_local_track_row(track, None, idx, &pool));
+                visible = visible.push(self.view_local_track_row(track, None, idx, pool));
             }
             let mut wrapped = Column::new().spacing(0).width(Fill);
             if win.top_spacer > 0.0 {
@@ -700,7 +681,7 @@ impl App {
             list = list.push(wrapped);
         } else {
             for (idx, track) in pool.iter().enumerate() {
-                list = list.push(self.view_local_track_row(track, None, idx, &pool));
+                list = list.push(self.view_local_track_row(track, None, idx, pool));
             }
         }
 
@@ -889,5 +870,23 @@ mod tests {
         assert_eq!(albums[0].title, "Beta");
         assert_eq!(albums[0].tracks[0].track.title, "One");
         assert_eq!(albums[0].tracks[1].track.title, "Two");
+
+        let mut state = crate::app::state::LocalLibraryState::default();
+        let dirs = vec!["/music".to_string()];
+        state.apply_scan(
+            soundscape_core::native::LocalScanResult {
+                tracks,
+                dir_counts: vec![("/music".into(), 3)],
+                warnings: Vec::new(),
+            },
+            &dirs,
+        );
+        assert_eq!(state.cached_albums.len(), 1);
+        assert_eq!(state.cached_folders.len(), 1);
+        assert_eq!(state.cached_folders[0].pool.len(), 3);
+        state.filter = "beta".into();
+        state.rebuild_filter_cache();
+        assert_eq!(state.filtered_pool.len(), 2);
+        assert_eq!(state.filtered_albums.len(), 1);
     }
 }

@@ -17,4 +17,4 @@ pub use types::{
     navidrome_album_id_from_href, sort_album_api_tracks, sort_album_items,
 };
 #[cfg(test)]
-pub use types::{DeviceSleep, DeviceState};
+pub use types::{DeviceSleep, DeviceState, FinderAlbum};

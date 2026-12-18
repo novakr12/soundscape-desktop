@@ -101,6 +101,12 @@ impl App {
             }
             match key.as_ref() {
                 keyboard::Key::Character("/") if !ctrl && !alt => {
+                    if self.window.mini {
+                        return Task::batch([
+                            self.update(Message::ToggleMiniMode),
+                            self.update(Message::OpenFinder),
+                        ]);
+                    }
                     return self.update(Message::OpenFinder);
                 }
                 keyboard::Key::Character("t") | keyboard::Key::Character("f") if !ctrl && !alt => {

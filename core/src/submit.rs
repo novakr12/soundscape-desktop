@@ -1,6 +1,6 @@
 use crate::scrobble::Track;
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use url::Url;
 
 pub const BATCH: usize = 500;
@@ -128,12 +128,16 @@ mod tests {
             ..track()
         };
         let body = now_playing_body(&bare, "x");
-        assert!(body["payload"][0]["track_metadata"]
-            .get("release_name")
-            .is_none());
-        assert!(body["payload"][0]["track_metadata"]["additional_info"]
-            .get("duration_ms")
-            .is_none());
+        assert!(
+            body["payload"][0]["track_metadata"]
+                .get("release_name")
+                .is_none()
+        );
+        assert!(
+            body["payload"][0]["track_metadata"]["additional_info"]
+                .get("duration_ms")
+                .is_none()
+        );
     }
 
     fn answer(status: &'static str) -> (Url, mpsc::Receiver<String>) {
@@ -184,9 +188,11 @@ mod tests {
         assert_eq!(run(now_playing(&ok, "secret", &song, "Strawberry")), Ok(()));
         let request = request.recv().unwrap();
         assert!(request.starts_with("POST /1/submit-listens"));
-        assert!(request
-            .to_lowercase()
-            .contains("authorization: token secret"));
+        assert!(
+            request
+                .to_lowercase()
+                .contains("authorization: token secret")
+        );
         assert!(request.contains("\"playing_now\""));
 
         let (signed_out, _) = answer("401 Unauthorized");

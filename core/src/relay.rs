@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::Notify;
+use tokio::sync::watch;
 use tokio::time::timeout;
 use url::Url;
 
@@ -19,12 +19,12 @@ pub struct Relay {
 struct RelayInner {
     port: u16,
     secret: String,
-    stop: Arc<Notify>,
+    stop: watch::Sender<bool>,
 }
 
 impl Drop for RelayInner {
     fn drop(&mut self) {
-        self.stop.notify_waiters();
+        let _ = self.stop.send(true);
     }
 }
 
@@ -40,7 +40,7 @@ fn new_secret() -> Result<String, String> {
 #[cfg(target_os = "windows")]
 fn new_secret() -> Result<String, String> {
     use windows_sys::Win32::Security::Cryptography::{
-        BCryptGenRandom, BCRYPT_USE_SYSTEM_PREFERRED_RNG,
+        BCRYPT_USE_SYSTEM_PREFERRED_RNG, BCryptGenRandom,
     };
     let mut bytes = [0u8; 16];
     let status = unsafe {
@@ -186,7 +186,9 @@ pub fn response_head(status: u16, kind: &str, range: Option<&str>, length: Optio
         404 => "Not Found",
         _ => "Bad Gateway",
     };
-    let mut head = format!("HTTP/1.1 {status} {reason}\r\nContent-Type: {kind}\r\nAccept-Ranges: bytes\r\nConnection: close\r\n");
+    let mut head = format!(
+        "HTTP/1.1 {status} {reason}\r\nContent-Type: {kind}\r\nAccept-Ranges: bytes\r\nConnection: close\r\n"
+    );
     let length = range
         .and_then(content_range)
         .and_then(|(start, end, _)| end.checked_sub(start)?.checked_add(1))
@@ -220,6 +222,22 @@ async fn read_head(stream: &mut TcpStream) -> Option<String> {
         if line == "\r\n" || line == "\n" {
             return Some(head.replace("\r\n", "\n").replace('\n', "\r\n"));
         }
+    }
+}
+
+fn audio_response_head(
+    status: u16,
+    kind: &str,
+    range: Option<&str>,
+    content_length: Option<u64>,
+    whole: bool,
+) -> String {
+    let range = range.filter(|_| status == 206);
+    match range.and_then(content_range) {
+        Some((0, end, total)) if whole && end + 1 == total => {
+            response_head(200, kind, None, Some(total))
+        }
+        _ => response_head(status, kind, range, content_length),
     }
 }
 
@@ -285,11 +303,14 @@ async fn serve(mut stream: TcpStream, server: Url, token: String, secret: String
     let head = if is_cover {
         response_head(200, &kind, None, upstream.content_length())
     } else {
-        let range = header("content-range").filter(|_| status == 206);
-        match range.as_deref().and_then(content_range) {
-            Some((0, _, total)) if whole => response_head(200, &kind, None, Some(total)),
-            _ => response_head(status, &kind, range.as_deref(), upstream.content_length()),
-        }
+        let range = header("content-range");
+        audio_response_head(
+            status,
+            &kind,
+            range.as_deref(),
+            upstream.content_length(),
+            whole,
+        )
     };
     if stream.write_all(head.as_bytes()).await.is_err() {
         return;
@@ -314,14 +335,21 @@ impl Relay {
             .port();
         let secret = new_secret()?;
         let expected = secret.clone();
-        let stop = Arc::new(Notify::new());
-        let stopped = stop.clone();
+        let (stop, mut stopped) = watch::channel(false);
         let _guard = crate::host::async_runtime::runtime().enter();
         let listener = TcpListener::from_std(listener).map_err(|error| error.to_string())?;
         crate::host::async_runtime::spawn(async move {
             loop {
+                if *stopped.borrow() {
+                    break;
+                }
                 tokio::select! {
-                    _ = stopped.notified() => break,
+                    biased;
+                    changed = stopped.changed() => {
+                        if changed.is_err() || *stopped.borrow() {
+                            break;
+                        }
+                    }
                     accepted = listener.accept() => {
                         let Ok((stream, _)) = accepted else {
                             break;
@@ -535,5 +563,45 @@ mod tests {
             parse_head("GET /s/k3y/cover/a%2Fb HTTP/1.1\r\n\r\n", "k3y"),
             None
         );
+    }
+
+    #[test]
+    fn rewrites_only_full_range_206_and_closes_listener_on_drop() {
+        let partial = audio_response_head(
+            206,
+            "audio/mpeg",
+            Some("bytes 0-65535/5000000"),
+            Some(65536),
+            true,
+        );
+        assert!(partial.starts_with("HTTP/1.1 206 Partial Content\r\n"));
+        assert!(partial.contains("Content-Range: bytes 0-65535/5000000\r\n"));
+        assert!(partial.contains("Content-Length: 65536\r\n"));
+
+        let whole = audio_response_head(
+            206,
+            "audio/mpeg",
+            Some("bytes 0-4999999/5000000"),
+            Some(5000000),
+            true,
+        );
+        assert!(whole.starts_with("HTTP/1.1 200 OK\r\n"));
+        assert!(!whole.contains("Content-Range:"));
+        assert!(whole.contains("Content-Length: 5000000\r\n"));
+
+        let server = Url::parse("https://music.example").unwrap();
+        let relay = Relay::start(server, "tok".into()).unwrap();
+        let port = relay.inner.port;
+        drop(relay);
+        let deadline = std::time::Instant::now() + Duration::from_secs(2);
+        let mut closed = false;
+        while std::time::Instant::now() < deadline {
+            if std::net::TcpStream::connect(("127.0.0.1", port)).is_err() {
+                closed = true;
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(closed, "relay listener should close promptly after drop");
     }
 }

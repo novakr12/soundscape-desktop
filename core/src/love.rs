@@ -1,7 +1,7 @@
+use crate::AppState;
 use crate::host::{AppHandle, Manager};
 use crate::scrobble::Track;
 use crate::submit::Failure;
-use crate::AppState;
 use serde::Deserialize;
 use std::time::Duration;
 use url::Url;

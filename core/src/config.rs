@@ -262,11 +262,13 @@ mod tests {
         assert!(!config.sending(10_000 - 1));
         assert_eq!(config.paused_minutes(10_000), None);
         assert!(config.sending(10_000));
-        assert!(!Config {
-            scrobbling: false,
-            ..config
-        }
-        .sending(20_000));
+        assert!(
+            !Config {
+                scrobbling: false,
+                ..config
+            }
+            .sending(20_000)
+        );
     }
 
     #[test]

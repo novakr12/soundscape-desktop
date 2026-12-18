@@ -65,13 +65,17 @@ fn describes_the_preview_for_media_keys() {
 
 #[test]
 fn turns_media_keys_into_page_actions() {
-    assert!(script("toggle", 0.0)
-        .unwrap()
-        .contains("a.paused || a.ended ? a.play() : a.pause()"));
+    assert!(
+        script("toggle", 0.0)
+            .unwrap()
+            .contains("a.paused || a.ended ? a.play() : a.pause()")
+    );
     assert!(script("seek", -5.0).unwrap().contains("a.currentTime + -5"));
-    assert!(script("position", -1.0)
-        .unwrap()
-        .contains("a.currentTime = 0"));
+    assert!(
+        script("position", -1.0)
+            .unwrap()
+            .contains("a.currentTime = 0")
+    );
     assert_eq!(script("rm -rf", 0.0), None);
     assert_eq!(
         script("shuffle", 0.0).unwrap(),
@@ -82,9 +86,11 @@ fn turns_media_keys_into_page_actions() {
         "document.querySelector('[data-player=\"next\"]:not([disabled])')?.click()"
     );
     assert!(set_shuffle_script(true).contains("!== true"));
-    assert!(set_repeat_script("one")
-        .unwrap()
-        .contains("b.dataset.repeat !== \"one\""));
+    assert!(
+        set_repeat_script("one")
+            .unwrap()
+            .contains("b.dataset.repeat !== \"one\"")
+    );
     assert_eq!(set_repeat_script("forever"), None);
 }
 
@@ -143,7 +149,9 @@ fn exposes_and_updates_mpris_volume_shuffle_and_loop_status() {
             dir.clone(),
             crate::config::Config::default(),
         ));
-        let shared = Arc::new(Shared::default());
+        let shared = Arc::new(MprisShared::new(Arc::new(
+            crate::native_link::current_volume,
+        )));
         *shared.preview.lock().unwrap() = Some(Preview {
             title: "Says".into(),
             artist: "Nils Frahm".into(),
@@ -164,13 +172,24 @@ fn exposes_and_updates_mpris_volume_shuffle_and_loop_status() {
             "org.mpris.MediaPlayer2.SoundscapeTest{}",
             std::process::id()
         );
+        let identity = MediaIdentity {
+            desktop_entry: "io.github.novakr12.SoundscapeDesktop",
+            can_quit: false,
+        };
+        let handler = app_media_handler(app);
         let _served = zbus::connection::Builder::session()
             .unwrap()
             .name(bus_name.as_str())
             .unwrap()
-            .serve_at(PATH, Root(app.clone()))
+            .serve_at(
+                PATH,
+                Root {
+                    identity,
+                    handler: handler.clone(),
+                },
+            )
             .unwrap()
-            .serve_at(PATH, Player { app, shared })
+            .serve_at(PATH, Player { handler, shared })
             .unwrap()
             .build()
             .await
@@ -194,10 +213,12 @@ fn exposes_and_updates_mpris_volume_shuffle_and_loop_status() {
         assert!(shuffle);
         assert_eq!(loop_mode, "Playlist");
         assert!(proxy.set_property("LoopStatus", "Track").await.is_ok());
-        assert!(proxy
-            .set_property("LoopStatus", "InvalidMode")
-            .await
-            .is_err());
+        assert!(
+            proxy
+                .set_property("LoopStatus", "InvalidMode")
+                .await
+                .is_err()
+        );
         assert!(proxy.set_property("Volume", 0.25f64).await.is_ok());
         assert!(proxy.set_property("Shuffle", false).await.is_ok());
         let _ = std::fs::remove_dir_all(&dir);
@@ -251,10 +272,12 @@ fn proxies_only_same_server_covers_for_mpris() {
 
     let cleared = mpris_preview(Some(base), None, &mut relay).unwrap();
     assert!(relay.is_none());
-    assert!(cleared
-        .cover
-        .unwrap()
-        .starts_with("https://box.tail1234.ts.net/"));
+    assert!(
+        cleared
+            .cover
+            .unwrap()
+            .starts_with("https://box.tail1234.ts.net/")
+    );
 }
 
 #[test]

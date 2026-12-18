@@ -70,9 +70,9 @@ fn wide(text: &str) -> Vec<u16> {
 
 #[cfg(target_os = "windows")]
 pub async fn read() -> Result<Option<String>, String> {
-    use windows_sys::Win32::Foundation::{GetLastError, ERROR_NOT_FOUND};
+    use windows_sys::Win32::Foundation::{ERROR_NOT_FOUND, GetLastError};
     use windows_sys::Win32::Security::Credentials::{
-        CredFree, CredReadW, CREDENTIALW, CRED_TYPE_GENERIC,
+        CRED_TYPE_GENERIC, CREDENTIALW, CredFree, CredReadW,
     };
 
     let target = wide(WINDOWS_TARGET);
@@ -105,9 +105,9 @@ pub async fn read() -> Result<Option<String>, String> {
 
 #[cfg(target_os = "windows")]
 pub async fn write(token: Option<String>) -> Result<(), String> {
-    use windows_sys::Win32::Foundation::{GetLastError, ERROR_NOT_FOUND};
+    use windows_sys::Win32::Foundation::{ERROR_NOT_FOUND, GetLastError};
     use windows_sys::Win32::Security::Credentials::{
-        CredDeleteW, CredWriteW, CREDENTIALW, CRED_PERSIST_LOCAL_MACHINE, CRED_TYPE_GENERIC,
+        CRED_PERSIST_LOCAL_MACHINE, CRED_TYPE_GENERIC, CREDENTIALW, CredDeleteW, CredWriteW,
     };
 
     let mut target = wide(WINDOWS_TARGET);

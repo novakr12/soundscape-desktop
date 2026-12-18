@@ -122,11 +122,13 @@ fn reads_a_running_player_from_the_session_bus() {
             .await
             .unwrap();
         let reader = Connection::session().await.unwrap();
-        assert!(players(&reader)
-            .await
-            .unwrap()
-            .iter()
-            .all(|p| p.id != "soundscapetest"));
+        assert!(
+            players(&reader)
+                .await
+                .unwrap()
+                .iter()
+                .all(|p| p.id != "soundscapetest")
+        );
         let found = list(&reader, false).await.unwrap();
         let player = found
             .iter()

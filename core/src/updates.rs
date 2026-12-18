@@ -1,5 +1,5 @@
-use crate::host::{AppHandle, Manager};
 use crate::AppState;
+use crate::host::{AppHandle, Manager};
 use serde::Deserialize;
 use std::time::Duration;
 use url::Url;
@@ -259,15 +259,15 @@ pub async fn check_native(current: &str) -> NativeUpdateCheck {
     let Ok(releases) = ok.json::<Vec<Release>>().await else {
         return NativeUpdateCheck::Error("Couldn't check for updates.".into());
     };
-    if let Some((release, version)) = select_native_release(&releases) {
-        if newer(current, &version) {
-            return NativeUpdateCheck::Available {
-                version,
-                url: release_page_url(&release)
-                    .map(|url| url.to_string())
-                    .unwrap_or_else(|| NATIVE_DOWNLOADS.to_string()),
-            };
-        }
+    if let Some((release, version)) = select_native_release(&releases)
+        && newer(current, &version)
+    {
+        return NativeUpdateCheck::Available {
+            version,
+            url: release_page_url(&release)
+                .map(|url| url.to_string())
+                .unwrap_or_else(|| NATIVE_DOWNLOADS.to_string()),
+        };
     }
     NativeUpdateCheck::UpToDate
 }
@@ -755,26 +755,26 @@ mod tests {
     fn selects_windows_prereleases_and_skips_linux_only_releases() {
         let with_assets = |tag: &str, ver: &str, prerelease: bool, html_url: Option<&str>| {
             Release {
-            tag_name: tag.into(),
-            draft: false,
-            prerelease,
-            html_url: html_url.map(str::to_string),
-            assets: vec![
-                Asset {
-                    name: installer_asset_name(ver),
-                    browser_download_url: format!(
-                        "https://github.com/novakr12/soundscape-desktop/releases/download/{tag}/{}",
-                        installer_asset_name(ver)
-                    ),
-                },
-                Asset {
-                    name: "SHA256SUMS".into(),
-                    browser_download_url: format!(
-                        "https://github.com/novakr12/soundscape-desktop/releases/download/{tag}/SHA256SUMS"
-                    ),
-                },
-            ],
-        }
+                tag_name: tag.into(),
+                draft: false,
+                prerelease,
+                html_url: html_url.map(str::to_string),
+                assets: vec![
+                    Asset {
+                        name: installer_asset_name(ver),
+                        browser_download_url: format!(
+                            "https://github.com/novakr12/soundscape-desktop/releases/download/{tag}/{}",
+                            installer_asset_name(ver)
+                        ),
+                    },
+                    Asset {
+                        name: "SHA256SUMS".into(),
+                        browser_download_url: format!(
+                            "https://github.com/novakr12/soundscape-desktop/releases/download/{tag}/SHA256SUMS"
+                        ),
+                    },
+                ],
+            }
         };
 
         let linux_only = Release {

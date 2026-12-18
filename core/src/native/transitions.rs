@@ -198,14 +198,15 @@ impl Engine {
         }
         let remaining = (length - pos).max(0.0);
         let fade_secs = remaining.clamp(0.2, self.crossfade);
-        if let Some(standby) = &self.standby {
-            if !standby.failed && standby.matches(next, &track, uri.as_str()) {
-                if !standby.is_ready() && remaining > PRELOAD_WAIT_CUTOFF_SECONDS {
-                    return;
-                }
-                if self.promote_standby_for(next, Some(fade_secs)) {
-                    return;
-                }
+        if let Some(standby) = &self.standby
+            && !standby.failed
+            && standby.matches(next, &track, uri.as_str())
+        {
+            if !standby.is_ready() && remaining > PRELOAD_WAIT_CUTOFF_SECONDS {
+                return;
+            }
+            if self.promote_standby_for(next, Some(fade_secs)) {
+                return;
             }
         }
         self.drop_standby();

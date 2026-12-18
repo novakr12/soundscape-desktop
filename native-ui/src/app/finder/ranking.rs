@@ -1,441 +1,9 @@
-use crate::api::{self, ApiError, FinderResponse, LibraryItem, LibraryPage};
-use crate::app::{App, FinderAction, Message, SHUFFLE_NODE, Screen};
-use crate::icons::{self, Icon};
-use crate::one_line::one_line;
-use crate::smooth_scroll::smooth_scroll;
-use crate::theme;
-use iced::widget::{
-    Column, button, column, container, opaque, row, scrollable, space, stack, text, text_input,
-};
-use iced::{Alignment, Element, Fill, Padding, Task};
+use super::{FinderEntry, FinderEntryKind, MAX_FINDER_LIBRARY_ITEMS};
+use crate::api::{self, FinderResponse};
+use crate::app::{SHUFFLE_NODE, Screen};
+use crate::icons::Icon;
 use soundscape_core::native::Track;
 use std::collections::{HashMap, HashSet};
-use std::sync::Arc;
-
-const FINDER_DEBOUNCE_MS: u64 = 100;
-const MAX_FINDER_LIBRARY_ITEMS: usize = 12;
-
-#[derive(Debug, Clone)]
-pub enum FinderEntryKind {
-    Page {
-        target: Screen,
-        icon: Icon,
-    },
-    Song(Track),
-    Artist {
-        name: String,
-        cover: Option<String>,
-    },
-    Album {
-        artist: String,
-        title: String,
-        cover: Option<String>,
-    },
-}
-
-#[derive(Debug, Clone)]
-pub struct FinderEntry {
-    pub title: String,
-    pub detail: String,
-    pub kind_label: &'static str,
-    pub cover: Option<String>,
-    pub kind: FinderEntryKind,
-}
-
-impl App {
-    pub(super) fn rebuild_finder_items(&mut self) {
-        self.finder.items = build_finder_items(
-            &self.finder.query,
-            &self.finder.results,
-            &self.finder.library,
-            &self.nav.sidebar_playlists,
-            &self.local.tracks,
-        );
-    }
-
-    pub(super) fn on_finder_input_changed(&mut self, value: String) -> Task<Message> {
-        self.finder.query = value.clone();
-        self.finder.open = true;
-        self.finder.active = 0;
-        self.finder.debounce_task = None;
-        self.finder.search_task = None;
-        let trimmed = value.trim().to_string();
-        if trimmed.chars().count() < 2 {
-            self.finder.loading = false;
-            self.finder.error = None;
-            self.finder.results = FinderResponse::default();
-            self.finder.library.clear();
-            self.rebuild_finder_items();
-            return Task::none();
-        }
-        self.finder.loading = true;
-        self.finder.error = None;
-        self.rebuild_finder_items();
-        let delayed = trimmed.clone();
-        let (task, handle) = Task::perform(
-            async move {
-                tokio::time::sleep(std::time::Duration::from_millis(FINDER_DEBOUNCE_MS)).await;
-                delayed
-            },
-            Message::FinderSearchRun,
-        )
-        .abortable();
-        self.finder.debounce_task = Some(handle.abort_on_drop());
-        task
-    }
-
-    pub(super) fn on_finder_search_run(&mut self, query: String) -> Task<Message> {
-        if self.finder.query.trim() != query {
-            return Task::none();
-        }
-        let (Some(server_url), Some(tok)) = (self.server.clone(), self.token.clone()) else {
-            return Task::none();
-        };
-        self.finder.loading = true;
-        let core_server = server_url.clone();
-        let core_tok = tok.clone();
-        let core_query = query.clone();
-        let core_msg_query = query.clone();
-        let core_task = Task::perform(
-            async move { api::fetch_finder(&core_server, &core_tok, &core_query).await },
-            move |res| Message::FinderLoaded(core_msg_query.clone(), res),
-        );
-
-        let lib_query = query.clone();
-        let lib_task = Task::perform(
-            async move { api::search_library(&server_url, &tok, &lib_query).await },
-            move |res| Message::FinderLibraryLoaded(query.clone(), res),
-        );
-
-        let (task, handle) = Task::batch([core_task, lib_task]).abortable();
-        self.finder.search_task = Some(handle.abort_on_drop());
-        task
-    }
-
-    pub(super) fn on_finder_loaded(
-        &mut self,
-        query: String,
-        result: Result<FinderResponse, ApiError>,
-    ) -> Task<Message> {
-        if self.finder.query.trim() != query {
-            return Task::none();
-        }
-        self.finder.loading = false;
-        match result {
-            Ok(finder) => {
-                self.signed_out = false;
-                self.finder.error = None;
-                self.finder.active = 0;
-                self.finder.results = finder;
-                self.rebuild_finder_items();
-                return self.fetch_missing_finder_covers();
-            }
-            Err(err) => {
-                if err.is_signed_out() {
-                    self.signed_out = true;
-                }
-                self.finder.error = Some(err.message().to_string());
-            }
-        }
-        Task::none()
-    }
-
-    pub(super) fn on_finder_library_loaded(
-        &mut self,
-        query: String,
-        result: Result<LibraryPage, ApiError>,
-    ) -> Task<Message> {
-        if self.finder.query.trim() != query {
-            return Task::none();
-        }
-        if let Ok(lib) = result {
-            self.finder.library = lib
-                .items
-                .into_iter()
-                .filter_map(|item| match item {
-                    LibraryItem::Song { track } => Some(track.into_native()),
-                    LibraryItem::Folder { .. } => None,
-                })
-                .take(MAX_FINDER_LIBRARY_ITEMS)
-                .collect();
-            self.rebuild_finder_items();
-            if self.finder.items.is_empty() {
-                self.finder.active = 0;
-            } else {
-                self.finder.active = self.finder.active.min(self.finder.items.len() - 1);
-            }
-            return self.fetch_missing_finder_covers();
-        }
-        Task::none()
-    }
-
-    pub(super) fn reset_finder(&mut self) {
-        self.finder.open = false;
-        self.finder.query.clear();
-        self.finder.loading = false;
-        self.finder.error = None;
-        self.finder.results = FinderResponse::default();
-        self.finder.library.clear();
-        self.finder.items.clear();
-        self.finder.active = 0;
-        self.finder.debounce_task = None;
-        self.finder.search_task = None;
-    }
-
-    pub(super) fn activate_finder_entry(
-        &mut self,
-        index: usize,
-        action: FinderAction,
-    ) -> Task<Message> {
-        let Some(entry) = self.finder.items.get(index).cloned() else {
-            return Task::none();
-        };
-        match entry.kind {
-            FinderEntryKind::Page {
-                target: Screen::Library(node),
-                ..
-            } => self.update(Message::LoadNode(node)),
-            FinderEntryKind::Page { target, .. } => {
-                self.reset_finder();
-                self.navigate_to(target, true)
-            }
-            FinderEntryKind::Artist { name, cover } => {
-                self.reset_finder();
-                self.update(Message::OpenArtist { name, cover })
-            }
-            FinderEntryKind::Album {
-                artist,
-                title,
-                cover,
-            } => {
-                self.reset_finder();
-                self.update(Message::OpenAlbum {
-                    artist,
-                    title,
-                    cover,
-                })
-            }
-            FinderEntryKind::Song(track) => {
-                self.reset_finder();
-                match action {
-                    FinderAction::Play => self.update(Message::PlayTracks(Arc::from([track]), 0)),
-                    FinderAction::PlayNext => self.update(Message::EnqueueTrack(track, true)),
-                    FinderAction::QueueAdd => self.update(Message::EnqueueTrack(track, false)),
-                    FinderAction::Open => self.update(Message::OpenSong(track)),
-                }
-            }
-        }
-    }
-
-    pub(super) fn view_finder_modal(&self) -> Element<'_, Message> {
-        let theme = self.theme();
-        let muted = theme::muted_color(&theme);
-        let accent = self.accent_color();
-        let fg = theme.palette().text;
-        let dialog_width = (self.window.width - 32.0).clamp(320.0, 608.0);
-        let results_max_h = (self.window.height - 210.0).clamp(180.0, 400.0);
-        let top_pad = (self.window.height * 0.10).clamp(32.0, 88.0);
-
-        let head = row![
-            icons::icon(Icon::Search, 15.0, muted),
-            text_input("Find songs, artists, albums, or pages…", &self.finder.query)
-                .id(Self::finder_input_id())
-                .on_input(Message::FinderInputChanged)
-                .style(theme::finder_input)
-                .size(15)
-                .padding([6, 4])
-                .width(Fill),
-            button(icons::icon(Icon::Close, 15.0, muted))
-                .style(theme::icon_button)
-                .padding([5, 6])
-                .on_press(Message::CloseFinder),
-        ]
-        .spacing(10)
-        .align_y(Alignment::Center);
-
-        let head_box = container(head).padding([10, 14]).width(Fill);
-        let head_rule = container(space().height(1))
-            .width(Fill)
-            .style(theme::hairline);
-
-        let items = &self.finder.items;
-        let active_idx = if items.is_empty() {
-            0
-        } else {
-            self.finder.active.min(items.len() - 1)
-        };
-
-        let mut list = Column::new().spacing(2);
-        if self.finder.loading {
-            list = list.push(container(text("Searching…").size(13).color(muted)).padding([10, 12]));
-        }
-        if let Some(error) = &self.finder.error {
-            let mut err_row = row![
-                text(error)
-                    .size(13)
-                    .color(theme.palette().danger)
-                    .width(Fill)
-            ]
-            .spacing(10)
-            .align_y(Alignment::Center);
-            if self.signed_out {
-                err_row = err_row.push(
-                    button(text("Sign in again").size(12))
-                        .padding([6, 12])
-                        .on_press(Message::SignInAgain),
-                );
-            }
-            list = list.push(container(err_row).padding([10, 12]));
-        }
-
-        if items.is_empty() && !self.finder.loading && self.finder.error.is_none() {
-            list = list.push(
-                container(
-                    text("No matching songs, artists, albums, or pages.")
-                        .size(13)
-                        .color(muted),
-                )
-                .padding([16, 12]),
-            );
-        } else {
-            for (index, item) in items.iter().enumerate() {
-                let is_active = index == active_idx;
-                let leading: Element<'_, Message> = match &item.kind {
-                    FinderEntryKind::Page { icon, .. } => container(icons::icon(
-                        *icon,
-                        16.0,
-                        if is_active { accent } else { muted },
-                    ))
-                    .width(40)
-                    .height(40)
-                    .center_x(40)
-                    .center_y(40)
-                    .style(theme::finder_page_badge)
-                    .into(),
-                    _ => self.cover_thumb(item.cover.as_deref(), 40.0),
-                };
-
-                let mut text_col = column![
-                    one_line(item.title.clone())
-                        .size(14)
-                        .font(theme::BOLD_FONT)
-                        .color(fg),
-                ]
-                .spacing(2)
-                .width(Fill);
-                if !item.detail.is_empty() {
-                    text_col = text_col.push(one_line(item.detail.clone()).size(12).color(muted));
-                }
-
-                let main_row = row![
-                    leading,
-                    text_col,
-                    text(item.kind_label)
-                        .size(11)
-                        .color(if is_active { accent } else { muted }),
-                ]
-                .spacing(12)
-                .align_y(Alignment::Center);
-
-                let main_btn = button(main_row)
-                    .width(Fill)
-                    .padding([7, 8])
-                    .style(theme::finder_row_button(is_active))
-                    .on_press(Message::FinderRowAction {
-                        index,
-                        action: FinderAction::Open,
-                    });
-
-                let row_elem: Element<'_, Message> =
-                    if matches!(item.kind, FinderEntryKind::Song(_)) {
-                        row![
-                            main_btn,
-                            button(icons::icon(Icon::Play, 13.0, fg))
-                                .style(theme::icon_button)
-                                .padding([6, 7])
-                                .on_press(Message::FinderRowAction {
-                                    index,
-                                    action: FinderAction::Play,
-                                }),
-                            button(icons::icon(Icon::PlayNext, 15.0, muted))
-                                .style(theme::icon_button)
-                                .padding([6, 7])
-                                .on_press(Message::FinderRowAction {
-                                    index,
-                                    action: FinderAction::PlayNext,
-                                }),
-                            button(icons::icon(Icon::QueueAdd, 15.0, muted))
-                                .style(theme::icon_button)
-                                .padding([6, 7])
-                                .on_press(Message::FinderRowAction {
-                                    index,
-                                    action: FinderAction::QueueAdd,
-                                }),
-                        ]
-                        .spacing(2)
-                        .align_y(Alignment::Center)
-                        .into()
-                    } else {
-                        main_btn.into()
-                    };
-
-                list = list.push(row_elem);
-            }
-        }
-
-        let results = container(smooth_scroll(
-            scrollable(list)
-                .id(Self::finder_scroll_id())
-                .direction(scrollable::Direction::Vertical(
-                    scrollable::Scrollbar::default().spacing(6),
-                ))
-                .height(iced::Length::Shrink),
-        ))
-        .width(Fill)
-        .max_height(results_max_h)
-        .padding([6, 6]);
-
-        let help_rule = container(space().height(1))
-            .width(Fill)
-            .style(theme::hairline);
-        let help = container(
-            text("↑↓ navigate · Enter open · Shift+Enter play · Alt+Enter next · Esc close")
-                .size(11)
-                .color(muted),
-        )
-        .padding([8, 14])
-        .width(Fill);
-
-        let dialog = opaque(
-            container(column![head_box, head_rule, results, help_rule, help].width(Fill))
-                .width(dialog_width)
-                .style(theme::finder_dialog),
-        );
-
-        let backdrop = button(space().width(Fill).height(Fill))
-            .width(Fill)
-            .height(Fill)
-            .padding(0)
-            .style(theme::finder_backdrop)
-            .on_press(Message::CloseFinder);
-
-        let dialog_layer = container(dialog)
-            .width(Fill)
-            .height(Fill)
-            .center_x(Fill)
-            .padding(Padding {
-                top: top_pad,
-                right: 16.0,
-                bottom: 24.0,
-                left: 16.0,
-            });
-
-        stack![backdrop, dialog_layer]
-            .width(Fill)
-            .height(Fill)
-            .into()
-    }
-}
 
 const FINDER_PAGES: [(&str, &str, &str, Icon); 10] = [
     ("Recent", "library albums added", "albums:added", Icon::Home),
@@ -491,7 +59,7 @@ pub(super) fn page_screen_for_key(key: &str) -> Screen {
     }
 }
 
-pub fn fuzzy_score(query: &str, text: &str) -> Option<f32> {
+fn fuzzy_score(query: &str, text: &str) -> Option<f32> {
     let wanted: Vec<char> = query
         .to_lowercase()
         .chars()
@@ -709,14 +277,15 @@ fn strip_credit_markers(text: &str) -> String {
     }
     without_brackets.push_str(rest);
 
-    let lower = without_brackets.to_lowercase();
-    let bytes = lower.as_bytes();
+    let bytes = without_brackets.as_bytes();
     let mut cut_at = None;
     for i in 1..bytes.len() {
         if !matches!(bytes[i - 1], b' ' | b'\t' | b',' | b';' | b':' | b'-') {
             continue;
         }
-        let tail = &lower[i..];
+        let Some(tail) = without_brackets.get(i..) else {
+            continue;
+        };
         let matched_kw = [
             "feat.",
             "feat ",
@@ -727,7 +296,11 @@ fn strip_credit_markers(text: &str) -> String {
             "produced by ",
         ]
         .iter()
-        .any(|kw| tail.starts_with(kw));
+        .any(|kw| {
+            tail.len() >= kw.len()
+                && tail.is_char_boundary(kw.len())
+                && tail[..kw.len()].eq_ignore_ascii_case(kw)
+        });
         if matched_kw {
             let mut start = i;
             while start > 0 && matches!(bytes[start - 1], b' ' | b'\t' | b',' | b';' | b':' | b'-')
@@ -786,8 +359,7 @@ fn clean_title_key(title: &str) -> String {
 
 fn primary_artist_key(artist: &str) -> String {
     let clean = strip_credit_markers(artist);
-    let lower = clean.to_lowercase();
-    let bytes = lower.as_bytes();
+    let bytes = clean.as_bytes();
     let mut split_at = clean.len();
     for (idx, ch) in clean.char_indices() {
         if matches!(ch, ',' | '&' | ';' | '/' | '•' | '·' | '×') {
@@ -838,15 +410,41 @@ fn pick_preferred_cover(primary: Option<String>, secondary: Option<String>) -> O
     }
 }
 
-pub fn score_finder_track(query: &str, title: &str, artist: &str) -> f32 {
+fn album_base_title(title: &str) -> &str {
+    let trimmed = title.trim();
+    let without_brackets = if trimmed.ends_with(')') {
+        trimmed
+            .rfind('(')
+            .map_or(trimmed, |idx| trimmed[..idx].trim_end())
+    } else if trimmed.ends_with(']') {
+        trimmed
+            .rfind('[')
+            .map_or(trimmed, |idx| trimmed[..idx].trim_end())
+    } else {
+        trimmed
+    };
+    without_brackets
+        .split_once(" : ")
+        .map_or(without_brackets, |(head, _)| head.trim_end())
+}
+
+fn score_title_with_artist(
+    query: &str,
+    title: &str,
+    artist: &str,
+    allow_artist_only_tokens: bool,
+    base_title_tier: Option<f32>,
+    fuzzy_fallback: f32,
+    require_nonzero_tier: bool,
+) -> f32 {
     let q_norm = normalize_finder_text(query);
-    if q_norm.is_empty() {
+    let title_norm = normalize_finder_text(title);
+    if q_norm.is_empty() || title_norm.is_empty() {
         return 0.0;
     }
     let q_strip = strip_finder_punct(query);
     let q_tokens = tokenize_finder(query);
 
-    let title_norm = normalize_finder_text(title);
     let title_strip = strip_finder_punct(title);
     let artist_title_raw = format!("{artist} {title}");
     let title_artist_raw = format!("{title} {artist}");
@@ -854,9 +452,25 @@ pub fn score_finder_track(query: &str, title: &str, artist: &str) -> f32 {
     let title_artist_norm = normalize_finder_text(&title_artist_raw);
     let artist_title_strip = strip_finder_punct(&artist_title_raw);
     let title_artist_strip = strip_finder_punct(&title_artist_raw);
+    let base_match = base_title_tier.filter(|_| {
+        let base = album_base_title(title);
+        let base_norm = normalize_finder_text(base);
+        let base_strip = strip_finder_punct(base);
+        (!base_norm.is_empty() && base_norm == q_norm)
+            || (!q_strip.is_empty() && base_strip == q_strip)
+    });
+
+    let contains_match = if allow_artist_only_tokens {
+        title_norm.contains(&q_norm) || (!q_strip.is_empty() && title_strip.contains(&q_strip))
+    } else {
+        title_norm.contains(&format!(" {q_norm}"))
+            || (!q_strip.is_empty() && title_strip.contains(&format!(" {q_strip}")))
+    };
 
     let tier = if title_norm == q_norm {
         1000.0
+    } else if let Some(base_tier) = base_match {
+        base_tier
     } else if !q_strip.is_empty() && title_strip == q_strip {
         800.0
     } else if artist_title_norm == q_norm
@@ -868,9 +482,7 @@ pub fn score_finder_track(query: &str, title: &str, artist: &str) -> f32 {
         || (!q_strip.is_empty() && title_strip.starts_with(&q_strip))
     {
         500.0
-    } else if title_norm.contains(&q_norm)
-        || (!q_strip.is_empty() && title_strip.contains(&q_strip))
-    {
+    } else if contains_match {
         350.0
     } else {
         let title_tokens = tokenize_finder(title);
@@ -880,23 +492,53 @@ pub fn score_finder_track(query: &str, title: &str, artist: &str) -> f32 {
         } else if title_prefix {
             200.0
         } else {
-            let mut combined_tokens = title_tokens;
-            combined_tokens.extend(tokenize_finder(artist));
-            let (both_exact, both_prefix) = all_tokens_match(&q_tokens, &combined_tokens);
-            if both_exact {
-                180.0
-            } else if both_prefix {
-                120.0
+            let any_title_match = allow_artist_only_tokens
+                || q_tokens
+                    .iter()
+                    .any(|qt| title_tokens.iter().any(|tt| tt.starts_with(qt)));
+            let both_tier = if any_title_match {
+                let mut combined_tokens = title_tokens;
+                combined_tokens.extend(tokenize_finder(artist));
+                let (both_exact, both_prefix) = all_tokens_match(&q_tokens, &combined_tokens);
+                if both_exact {
+                    180.0
+                } else if both_prefix {
+                    120.0
+                } else {
+                    0.0
+                }
+            } else {
+                0.0
+            };
+            if both_tier > 0.0 {
+                both_tier
+            } else if fuzzy_fallback > 0.0 && fuzzy_score(query, title).is_some() {
+                fuzzy_fallback
             } else {
                 0.0
             }
         }
     };
 
+    if require_nonzero_tier && tier == 0.0 {
+        return 0.0;
+    }
+
     let length_penalty = ((title_norm.chars().count() as f32) * 0.04).min(5.0);
-    tier + squash_fuzzy(fuzzy_score(query, title))
-        + 0.25 * squash_fuzzy(fuzzy_score(query, &artist_title_raw))
-        - length_penalty
+    let combined_boost = if allow_artist_only_tokens || tier < 800.0 {
+        0.25 * squash_fuzzy(fuzzy_score(query, &artist_title_raw))
+    } else {
+        0.0
+    };
+    tier + squash_fuzzy(fuzzy_score(query, title)) + combined_boost - length_penalty
+}
+
+pub fn score_finder_track(query: &str, title: &str, artist: &str) -> f32 {
+    score_title_with_artist(query, title, artist, true, None, 0.0, false)
+}
+
+pub fn score_finder_album(query: &str, title: &str, artist: &str) -> f32 {
+    score_title_with_artist(query, title, artist, false, Some(990.0), 50.0, true)
 }
 
 pub fn score_finder_artist(query: &str, name: &str) -> f32 {
@@ -1254,12 +896,23 @@ pub fn build_finder_items(
     });
 
     const ARTIST_TIE_BONUS: f32 = 20.0;
+    const ALBUM_TIE_BONUS: f32 = 20.0;
 
     struct ArtistCandidate {
         name: String,
         cover: Option<String>,
         plays: u64,
         listeners: u64,
+        score: f32,
+    }
+
+    struct AlbumCandidate {
+        title: String,
+        artist: String,
+        cover: Option<String>,
+        plays: u64,
+        node: Option<String>,
+        is_local: bool,
         score: f32,
     }
 
@@ -1311,19 +964,152 @@ pub fn build_finder_items(
             .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
     });
 
+    let mut album_candidates: Vec<AlbumCandidate> = Vec::new();
+    let mut album_by_node: HashMap<String, usize> = HashMap::new();
+    let mut album_by_meta: HashMap<(String, String), usize> = HashMap::new();
+    let push_album = |candidates: &mut Vec<AlbumCandidate>,
+                      by_node: &mut HashMap<String, usize>,
+                      by_meta: &mut HashMap<(String, String), usize>,
+                      candidate: AlbumCandidate| {
+        let title_key = normalize_finder_text(&candidate.title);
+        if title_key.is_empty() {
+            return;
+        }
+        let artist_key = {
+            let p = primary_artist_key(&candidate.artist);
+            if p.is_empty() {
+                normalize_finder_text(&candidate.artist)
+            } else {
+                p
+            }
+        };
+        let meta_key = (artist_key, title_key);
+        let existing_idx = candidate
+            .node
+            .as_ref()
+            .and_then(|node| by_node.get(node))
+            .or_else(|| by_meta.get(&meta_key))
+            .copied();
+        if let Some(idx) = existing_idx {
+            let existing = &mut candidates[idx];
+            existing.cover = pick_preferred_cover(existing.cover.take(), candidate.cover);
+            existing.plays = existing.plays.max(candidate.plays);
+            if existing.node.is_none() {
+                existing.node = candidate.node.clone();
+            }
+            if !candidate.is_local {
+                existing.is_local = false;
+            }
+            if !is_primary_artist_only(&existing.artist)
+                && is_primary_artist_only(&candidate.artist)
+            {
+                existing.artist = candidate.artist;
+            }
+            existing.score = existing.score.max(candidate.score);
+            if let Some(node) = &existing.node {
+                by_node.entry(node.clone()).or_insert(idx);
+            }
+            by_meta.entry(meta_key).or_insert(idx);
+            return;
+        }
+        let idx = candidates.len();
+        if let Some(node) = &candidate.node {
+            by_node.insert(node.clone(), idx);
+        }
+        by_meta.insert(meta_key, idx);
+        candidates.push(candidate);
+    };
+
+    for album in &results.albums {
+        let node = album
+            .href
+            .as_deref()
+            .and_then(api::navidrome_album_id_from_href)
+            .map(|id| format!("album:{id}"));
+        push_album(
+            &mut album_candidates,
+            &mut album_by_node,
+            &mut album_by_meta,
+            AlbumCandidate {
+                title: album.title.clone(),
+                artist: album.artist.clone(),
+                cover: album.cover.clone(),
+                plays: album.plays,
+                node,
+                is_local: false,
+                score: score_finder_album(wanted, &album.title, &album.artist),
+            },
+        );
+    }
+    for track in library.iter().chain(secondary_lib.iter()) {
+        let Some(album_title) = track
+            .album
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        else {
+            continue;
+        };
+        let score = score_finder_album(wanted, album_title, &track.artist);
+        if score < 120.0 {
+            continue;
+        }
+        push_album(
+            &mut album_candidates,
+            &mut album_by_node,
+            &mut album_by_meta,
+            AlbumCandidate {
+                title: album_title.to_string(),
+                artist: track.artist.clone(),
+                cover: track.cover.clone(),
+                plays: 0,
+                node: track.album_id.as_deref().map(|id| format!("album:{id}")),
+                is_local: false,
+                score,
+            },
+        );
+    }
+    for entry in local_tracks {
+        let Some(album_title) = entry
+            .track
+            .album
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        else {
+            continue;
+        };
+        let score = score_finder_album(wanted, album_title, &entry.track.artist);
+        if score < 120.0 {
+            continue;
+        }
+        push_album(
+            &mut album_candidates,
+            &mut album_by_node,
+            &mut album_by_meta,
+            AlbumCandidate {
+                title: album_title.to_string(),
+                artist: entry.track.artist.clone(),
+                cover: entry.track.cover.clone(),
+                plays: 0,
+                node: None,
+                is_local: true,
+                score,
+            },
+        );
+    }
+
+    album_candidates.sort_by(|a, b| {
+        b.score
+            .total_cmp(&a.score)
+            .then_with(|| a.title.to_lowercase().cmp(&b.title.to_lowercase()))
+            .then_with(|| a.artist.to_lowercase().cmp(&b.artist.to_lowercase()))
+    });
+
     let top_song_score = scored_tracks
         .first()
         .map(|(score, _)| *score)
         .unwrap_or(0.0);
-    let mut promoted_artists = Vec::new();
-    let mut other_artists = Vec::new();
-    for artist in artist_candidates {
-        if artist.score > 0.0 && artist.score + ARTIST_TIE_BONUS >= top_song_score {
-            promoted_artists.push(artist);
-        } else {
-            other_artists.push(artist);
-        }
-    }
 
     let artist_to_entry = |artist: ArtistCandidate| {
         let detail = if artist.plays > 0 {
@@ -1342,10 +1128,63 @@ pub fn build_finder_items(
             },
         }
     };
+    let album_to_entry = |album: AlbumCandidate| {
+        let detail = if album.plays > 0 {
+            format!("{} · {} plays", album.artist, album.plays)
+        } else {
+            album.artist.clone()
+        };
+        FinderEntry {
+            title: album.title.clone(),
+            detail,
+            kind_label: "Album",
+            cover: album.cover.clone(),
+            kind: FinderEntryKind::Album {
+                artist: album.artist,
+                title: album.title,
+                cover: album.cover,
+                node: album.node,
+                is_local: album.is_local,
+            },
+        }
+    };
+
+    let mut promoted_entities: Vec<(f32, u8, FinderEntry)> = Vec::new();
+    let mut other_artists = Vec::new();
+    for artist in artist_candidates {
+        if artist.score > 0.0 && artist.score + ARTIST_TIE_BONUS >= top_song_score {
+            let score = artist.score;
+            promoted_entities.push((score, 0, artist_to_entry(artist)));
+        } else {
+            other_artists.push(artist);
+        }
+    }
+
+    let mut other_albums = Vec::new();
+    for album in album_candidates {
+        if album.score > 0.0 && album.score + ALBUM_TIE_BONUS >= top_song_score {
+            let score = album.score;
+            promoted_entities.push((score, 1, album_to_entry(album)));
+        } else {
+            other_albums.push(album);
+        }
+    }
+
+    promoted_entities.sort_by(|(score_a, kind_a, entry_a), (score_b, kind_b, entry_b)| {
+        score_b
+            .total_cmp(score_a)
+            .then_with(|| kind_a.cmp(kind_b))
+            .then_with(|| {
+                entry_a
+                    .title
+                    .to_lowercase()
+                    .cmp(&entry_b.title.to_lowercase())
+            })
+    });
 
     let mut music_items = Vec::new();
-    for artist in promoted_artists {
-        music_items.push(artist_to_entry(artist));
+    for (_, _, entry) in promoted_entities {
+        music_items.push(entry);
     }
     for (_, candidate) in scored_tracks.into_iter().take(MAX_FINDER_LIBRARY_ITEMS) {
         music_items.push(FinderEntry {
@@ -1357,27 +1196,14 @@ pub fn build_finder_items(
         });
     }
 
+    other_artists.truncate(24);
     for artist in other_artists {
         music_items.push(artist_to_entry(artist));
     }
 
-    for album in &results.albums {
-        let detail = if album.plays > 0 {
-            format!("{} · {} plays", album.artist, album.plays)
-        } else {
-            album.artist.clone()
-        };
-        music_items.push(FinderEntry {
-            title: album.title.clone(),
-            detail,
-            kind_label: "Album",
-            cover: album.cover.clone(),
-            kind: FinderEntryKind::Album {
-                artist: album.artist.clone(),
-                title: album.title.clone(),
-                cover: album.cover.clone(),
-            },
-        });
+    other_albums.truncate(24);
+    for album in other_albums {
+        music_items.push(album_to_entry(album));
     }
 
     if any_page_starts {
@@ -1791,5 +1617,133 @@ mod tests {
             with_lib[0].cover.as_deref(),
             Some("/api/music/cover/immersion")
         );
+    }
+
+    #[test]
+    fn promotes_matching_albums_ahead_of_songs_without_promoting_artist_only_queries() {
+        let mut resp = FinderResponse::default();
+        resp.songs.push(api::FinderSong {
+            track_id: "eno-title".into(),
+            title: "Taking Tiger Mountain".into(),
+            artist: "Brian Eno".into(),
+            cover: None,
+            plays: 3,
+        });
+        resp.albums.push(api::FinderAlbum {
+            album_id: "brian-eno-taking-tiger-mountain-by-strategy".into(),
+            title: "Taking Tiger Mountain (by Strategy)".into(),
+            artist: "Brian Eno".into(),
+            cover: Some("/api/cover/tiger".into()),
+            plays: 1,
+            href: Some("/music?album=al-tiger".into()),
+        });
+        resp.albums.push(api::FinderAlbum {
+            album_id: "pendulum-immersion".into(),
+            title: "Immersion".into(),
+            artist: "Pendulum".into(),
+            cover: None,
+            plays: 2,
+            href: None,
+        });
+        let lib = vec![
+            Track {
+                track_id: "eno-1".into(),
+                song_id: Some("nav-1".into()),
+                title: "Burning Airlines Give You So Much More".into(),
+                artist: "Brian Eno".into(),
+                album: Some("Taking Tiger Mountain (by Strategy)".into()),
+                album_id: Some("al-tiger".into()),
+                cover: Some("/api/navidrome/cover/al-tiger".into()),
+                gain: None,
+                duration: None,
+                local_path: None,
+            },
+            Track {
+                track_id: "pendulum-1".into(),
+                song_id: Some("nav-2".into()),
+                title: "Watercolour".into(),
+                artist: "Pendulum".into(),
+                album: Some("Hold Your Colour".into()),
+                album_id: Some("al-hyc".into()),
+                cover: None,
+                gain: None,
+                duration: None,
+                local_path: None,
+            },
+        ];
+        let local = vec![soundscape_core::native::LocalTrack {
+            folder: "/music".into(),
+            file_name: "01.flac".into(),
+            track_number: None,
+            disc_number: None,
+            track: Track {
+                track_id: "local:vespertine".into(),
+                song_id: None,
+                title: "Hidden Place".into(),
+                artist: "Bjork".into(),
+                album: Some("Vespertine".into()),
+                album_id: None,
+                cover: None,
+                gain: None,
+                duration: None,
+                local_path: Some("/music/vespertine/01.flac".into()),
+            },
+        }];
+
+        // Searching an album prefix puts the Album first ahead of songs from that album (including title track).
+        let tiger = build_finder_items("taking tiger mountain", &resp, &lib, &[], &local);
+        assert_eq!(tiger[0].kind_label, "Album");
+        assert_eq!(tiger[0].title, "Taking Tiger Mountain (by Strategy)");
+        if let super::FinderEntryKind::Album { node, is_local, .. } = &tiger[0].kind {
+            assert_eq!(node.as_deref(), Some("album:al-tiger"));
+            assert!(!is_local);
+        } else {
+            panic!("expected album entry");
+        }
+        assert_eq!(tiger[1].title, "Taking Tiger Mountain");
+
+        // Word-boundary phrase inside an album title also promotes the Album first.
+        let tiger_phrase = build_finder_items("tiger mountain", &resp, &lib, &[], &local);
+        assert_eq!(tiger_phrase[0].kind_label, "Album");
+        assert_eq!(tiger_phrase[0].title, "Taking Tiger Mountain (by Strategy)");
+
+        // Searching an unplayed Navidrome album synthesized from library promotes it ahead of songs too.
+        let hyc = build_finder_items("hold your colour", &resp, &lib, &[], &local);
+        assert_eq!(hyc[0].kind_label, "Album");
+        assert_eq!(hyc[0].title, "Hold Your Colour");
+
+        // Searching a local album promotes it as a local album entry.
+        let vespertine = build_finder_items("vespertine", &resp, &lib, &[], &local);
+        assert_eq!(vespertine[0].kind_label, "Album");
+        assert_eq!(vespertine[0].title, "Vespertine");
+        assert!(matches!(
+            vespertine[0].kind,
+            super::FinderEntryKind::Album { is_local: true, .. }
+        ));
+
+        // Searching by artist name alone promotes the Artist first and keeps albums below songs.
+        let artist_only = build_finder_items("pendulum", &resp, &lib, &[], &local);
+        assert_eq!(artist_only[0].kind_label, "Artist");
+        assert_eq!(artist_only[0].title, "Pendulum");
+        let first_song = artist_only
+            .iter()
+            .position(|e| matches!(e.kind, super::FinderEntryKind::Song(_)))
+            .unwrap();
+        let immersion_pos = artist_only
+            .iter()
+            .position(|e| e.kind_label == "Album" && e.title == "Immersion")
+            .unwrap();
+        assert!(first_song < immersion_pos);
+    }
+
+    #[test]
+    fn unicode_case_expansion_never_panics_in_finder_keys() {
+        assert_eq!(super::strip_credit_markers("İntro feat. Guest"), "İntro");
+        assert_eq!(super::strip_credit_markers("Kelvin FT. Other"), "Kelvin");
+        assert_eq!(super::strip_credit_markers("ſong (feat. B)"), "ſong");
+        assert_eq!(super::clean_title_key("İntro feat. Guest"), "intro");
+        assert_eq!(super::primary_artist_key("İstanbul & Ankara"), "istanbul");
+        assert_eq!(super::primary_artist_key("Kelvin x Artist"), "kelvin");
+        assert_eq!(super::primary_artist_key("ſong feat. Guest"), "ſong");
     }
 }

@@ -99,17 +99,29 @@ impl std::fmt::Display for BounceChoice {
     }
 }
 
+fn resolve_autostart_outcome(
+    requested: bool,
+    outcome: Result<bool, String>,
+) -> Result<bool, String> {
+    match outcome {
+        Ok(true) => Ok(requested),
+        Ok(false) => Err("System denied autostart permission.".into()),
+        Err(err) => Err(err),
+    }
+}
+
 impl App {
     pub(super) fn on_toggle_autostart(&mut self, on: bool) -> Task<Message> {
         self.autostart_error = None;
         Task::perform(
             async move {
-                autostart::set_for(
+                let outcome = autostart::set_for(
                     "io.github.novakr12.SoundscapeNative",
                     "soundscape-native",
                     on,
                 )
-                .await
+                .await;
+                resolve_autostart_outcome(on, outcome)
             },
             Message::AutostartApplied,
         )
@@ -639,6 +651,17 @@ mod tests {
         assert_eq!(
             saved_visualizer(&invalid_bars).bars,
             Visualizer::DEFAULT.bars
+        );
+    }
+
+    #[test]
+    fn maps_autostart_result_using_requested_state() {
+        assert_eq!(super::resolve_autostart_outcome(true, Ok(true)), Ok(true));
+        assert_eq!(super::resolve_autostart_outcome(false, Ok(true)), Ok(false));
+        assert!(super::resolve_autostart_outcome(true, Ok(false)).is_err());
+        assert_eq!(
+            super::resolve_autostart_outcome(false, Err("boom".into())),
+            Err("boom".into())
         );
     }
 }

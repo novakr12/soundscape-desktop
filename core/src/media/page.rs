@@ -84,38 +84,34 @@ pub fn set_volume(app: &AppHandle, volume: f64) {
     } else {
         0.0
     };
-    if !crate::native_link::set_volume(app, volume) {
-        if let Some(window) = app.get_webview_window(MAIN) {
-            let _ = window.eval(crate::native_link::volume_script(volume));
-        }
+    if !crate::native_link::set_volume(app, volume)
+        && let Some(window) = app.get_webview_window(MAIN)
+    {
+        let _ = window.eval(crate::native_link::volume_script(volume));
     }
     poke();
 }
 
 pub fn set_shuffle(app: &AppHandle, on: bool) {
-    if !crate::native_link::set_shuffle(app, on) {
-        if let Some(window) = app.get_webview_window(MAIN) {
-            let _ = window.eval(set_shuffle_script(on));
-        }
+    if !crate::native_link::set_shuffle(app, on)
+        && let Some(window) = app.get_webview_window(MAIN)
+    {
+        let _ = window.eval(set_shuffle_script(on));
     }
     poke();
 }
 
 pub fn set_repeat(app: &AppHandle, mode: &str) {
-    if !crate::native_link::set_repeat(app, mode) {
-        if let (Some(window), Some(js)) = (app.get_webview_window(MAIN), set_repeat_script(mode)) {
-            let _ = window.eval(js);
-        }
+    if !crate::native_link::set_repeat(app, mode)
+        && let (Some(window), Some(js)) = (app.get_webview_window(MAIN), set_repeat_script(mode))
+    {
+        let _ = window.eval(js);
     }
     poke();
 }
 
 pub fn next_wait(preview: Option<&Preview>) -> Duration {
-    if preview.is_some() {
-        EVERY
-    } else {
-        IDLE
-    }
+    if preview.is_some() { EVERY } else { IDLE }
 }
 
 pub fn script(action: &str, seconds: f64) -> Option<String> {
@@ -129,7 +125,7 @@ pub fn script(action: &str, seconds: f64) -> Option<String> {
         "next" | "previous" | "shuffle" | "repeat" => {
             return Some(format!(
                 "document.querySelector('[data-player=\"{action}\"]:not([disabled])')?.click()"
-            ))
+            ));
         }
         _ => return None,
     };

@@ -1,6 +1,6 @@
-use crate::host::{AppHandle, Manager};
 use crate::AppState;
-use serde_json::{json, Value};
+use crate::host::{AppHandle, Manager};
+use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 use std::net::{IpAddr, Ipv4Addr};
 use std::path::PathBuf;
@@ -309,23 +309,21 @@ async fn look_up(
     let needs_lookup = art.is_none() || page_album.is_none();
     let mut lookup_ok = !needs_lookup;
     let mut asked: Option<CoverLink> = None;
-    if needs_lookup {
-        if let Some((server, token)) = credentials {
-            let song = &playing.song;
-            if let Ok(link) = crate::server::get_json::<CoverLink>(
-                &server,
-                &token,
-                "/api/cover-link",
-                &[
-                    ("artist", song.artist.as_str()),
-                    ("title", song.title.as_str()),
-                ],
-            )
-            .await
-            {
-                asked = Some(link);
-                lookup_ok = true;
-            }
+    if needs_lookup && let Some((server, token)) = credentials {
+        let song = &playing.song;
+        if let Ok(link) = crate::server::get_json::<CoverLink>(
+            &server,
+            &token,
+            "/api/cover-link",
+            &[
+                ("artist", song.artist.as_str()),
+                ("title", song.title.as_str()),
+            ],
+        )
+        .await
+        {
+            asked = Some(link);
+            lookup_ok = true;
         }
     }
     let (url, album) = asked.map_or((None, None), |link| {
@@ -515,10 +513,11 @@ async fn connect_new(app_id: &str, existing: &[Connection]) -> Vec<Connection> {
     let temp = std::env::var("TMPDIR").ok();
     let paths = socket_paths(runtime.as_deref(), temp.as_deref());
     let mut fresh = connect_new_paths(app_id, &paths, existing).await;
-    if existing.is_empty() && fresh.is_empty() {
-        if let Some(ws_conn) = connect_ws(app_id).await {
-            fresh.push(ws_conn);
-        }
+    if existing.is_empty()
+        && fresh.is_empty()
+        && let Some(ws_conn) = connect_ws(app_id).await
+    {
+        fresh.push(ws_conn);
     }
     fresh
 }
@@ -565,10 +564,11 @@ async fn connect_new(app_id: &str, existing: &[Connection]) -> Vec<Connection> {
             _ => {}
         }
     }
-    if existing.is_empty() && fresh.is_empty() {
-        if let Some(ws_conn) = connect_ws(app_id).await {
-            fresh.push(ws_conn);
-        }
+    if existing.is_empty()
+        && fresh.is_empty()
+        && let Some(ws_conn) = connect_ws(app_id).await
+    {
+        fresh.push(ws_conn);
     }
     fresh
 }
@@ -725,6 +725,7 @@ where
         if connections.is_empty() {
             shown = None;
             last_scan = None;
+            sleep(EVERY).await;
             continue;
         }
         if changed || shown.is_none() {
@@ -823,12 +824,16 @@ mod tests {
             let paths = vec![p0.clone(), p1.clone(), p2.clone(), p3.clone()];
             let found = connect_new_paths("1234567890123456789", &paths, &[]).await;
             assert_eq!(found.len(), 2);
-            assert!(found
-                .iter()
-                .any(|c| c.key == std::fs::canonicalize(&p1).unwrap().to_string_lossy()));
-            assert!(found
-                .iter()
-                .any(|c| c.key == std::fs::canonicalize(&p2).unwrap().to_string_lossy()));
+            assert!(
+                found
+                    .iter()
+                    .any(|c| c.key == std::fs::canonicalize(&p1).unwrap().to_string_lossy())
+            );
+            assert!(
+                found
+                    .iter()
+                    .any(|c| c.key == std::fs::canonicalize(&p2).unwrap().to_string_lossy())
+            );
 
             let extra = connect_new_paths("1234567890123456789", &paths, &found).await;
             assert!(extra.is_empty());

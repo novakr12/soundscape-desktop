@@ -1,5 +1,5 @@
-use crate::host::{AppHandle, Manager};
 use crate::MAIN;
+use crate::host::{AppHandle, Manager};
 use std::time::Duration;
 use tokio::sync::oneshot;
 

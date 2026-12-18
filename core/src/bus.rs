@@ -5,10 +5,10 @@ static SESSION: Mutex<Option<Connection>> = Mutex::const_new(None);
 
 pub async fn session() -> zbus::Result<Connection> {
     let mut guard = SESSION.lock().await;
-    if let Some(connection) = guard.as_ref() {
-        if !connection.is_closed() {
-            return Ok(connection.clone());
-        }
+    if let Some(connection) = guard.as_ref()
+        && !connection.is_closed()
+    {
+        return Ok(connection.clone());
     }
     let connection = Connection::session().await?;
     *guard = Some(connection.clone());

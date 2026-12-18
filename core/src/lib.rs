@@ -41,14 +41,14 @@ pub mod updates;
 pub mod viewpoint;
 
 use config::Config;
-use host::{async_runtime, AppHandle, Host, Manager};
+use host::{AppHandle, Host, Manager, async_runtime};
 use soundscape_protocol::Locked;
 use std::path::PathBuf;
 use url::Url;
 
 pub use soundscape_protocol::{
-    allowed_keep_window, config_dir, config_dir_from, config_dir_windows_from, IDENTIFIER,
-    KEEP_WINDOW_ALWAYS, KEEP_WINDOW_CHOICES, KEEP_WINDOW_SECONDS,
+    IDENTIFIER, KEEP_WINDOW_ALWAYS, KEEP_WINDOW_CHOICES, KEEP_WINDOW_SECONDS, allowed_keep_window,
+    config_dir, config_dir_from, config_dir_windows_from,
 };
 pub use state::AppState;
 

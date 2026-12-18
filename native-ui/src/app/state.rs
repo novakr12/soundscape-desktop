@@ -220,11 +220,30 @@ pub enum LocalTab {
     Folders,
 }
 
+#[derive(Clone)]
+pub(super) struct CachedLocalAlbum {
+    pub artist: String,
+    pub title: String,
+    pub cover: Option<String>,
+    pub pool: Arc<[Track]>,
+}
+
+#[derive(Clone)]
+pub(super) struct CachedLocalFolder {
+    pub dir: String,
+    pub count: usize,
+    pub pool: Arc<[Track]>,
+}
+
 #[derive(Default)]
 pub(super) struct LocalLibraryState {
     pub tracks: Vec<LocalTrack>,
     pub songs_pool: Arc<[Track]>,
     pub album_count: usize,
+    pub cached_albums: Vec<CachedLocalAlbum>,
+    pub cached_folders: Vec<CachedLocalFolder>,
+    pub filtered_pool: Arc<[Track]>,
+    pub filtered_albums: Vec<CachedLocalAlbum>,
     pub dir_counts: Vec<(String, usize)>,
     pub warnings: Vec<String>,
     pub scanning: bool,
@@ -239,28 +258,70 @@ pub(super) struct LocalLibraryState {
     pub picker_error: Option<String>,
 }
 
+fn build_cached_albums(tracks: &[&LocalTrack]) -> Vec<CachedLocalAlbum> {
+    super::local::group_local_albums(tracks)
+        .into_iter()
+        .map(|album| CachedLocalAlbum {
+            artist: album.artist,
+            title: album.title,
+            cover: album.cover,
+            pool: album.tracks.into_iter().map(|t| t.track.clone()).collect(),
+        })
+        .collect()
+}
+
 impl LocalLibraryState {
-    pub fn apply_scan(&mut self, result: LocalScanResult) {
-        self.songs_pool = result.tracks.iter().map(|t| t.track.clone()).collect();
-        let mut albums: std::collections::HashSet<(String, String)> =
-            std::collections::HashSet::new();
-        for entry in &result.tracks {
-            if let Some(title) = entry
-                .track
-                .album
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-            {
-                albums.insert((entry.track.artist.to_lowercase(), title.to_lowercase()));
-            }
+    pub fn rebuild_folder_cache(&mut self, dirs: &[String]) {
+        let mut by_dir: std::collections::HashMap<&str, Vec<Track>> =
+            std::collections::HashMap::new();
+        for entry in &self.tracks {
+            by_dir
+                .entry(entry.folder.as_str())
+                .or_default()
+                .push(entry.track.clone());
         }
-        self.album_count = albums.len();
+        let mut counts: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
+        for (dir, count) in &self.dir_counts {
+            counts.insert(dir.as_str(), *count);
+        }
+        self.cached_folders = dirs
+            .iter()
+            .map(|dir| {
+                let list = by_dir.remove(dir.as_str()).unwrap_or_default();
+                let count = counts.get(dir.as_str()).copied().unwrap_or(list.len());
+                CachedLocalFolder {
+                    dir: dir.clone(),
+                    count,
+                    pool: Arc::from(list),
+                }
+            })
+            .collect();
+    }
+
+    pub fn rebuild_filter_cache(&mut self) {
+        let trimmed = self.filter.trim();
+        if trimmed.is_empty() {
+            self.filtered_pool = Arc::clone(&self.songs_pool);
+            self.filtered_albums.clear();
+            return;
+        }
+        let filtered = super::local::filter_local_tracks(&self.tracks, trimmed);
+        self.filtered_pool = filtered.iter().map(|t| t.track.clone()).collect();
+        self.filtered_albums = build_cached_albums(&filtered);
+    }
+
+    pub fn apply_scan(&mut self, result: LocalScanResult, dirs: &[String]) {
+        self.songs_pool = result.tracks.iter().map(|t| t.track.clone()).collect();
         self.tracks = result.tracks;
         self.dir_counts = result.dir_counts;
         self.warnings = result.warnings;
         self.scanning = false;
         self.scanned = true;
+        let all: Vec<&LocalTrack> = self.tracks.iter().collect();
+        self.cached_albums = build_cached_albums(&all);
+        self.album_count = self.cached_albums.len();
+        self.rebuild_folder_cache(dirs);
+        self.rebuild_filter_cache();
         self.local_scroll.reset();
     }
 
@@ -268,6 +329,10 @@ impl LocalLibraryState {
         self.tracks.clear();
         self.songs_pool = Arc::from([]);
         self.album_count = 0;
+        self.cached_albums.clear();
+        self.cached_folders.clear();
+        self.filtered_pool = Arc::from([]);
+        self.filtered_albums.clear();
         self.dir_counts.clear();
         self.warnings.clear();
         self.selected_album = None;

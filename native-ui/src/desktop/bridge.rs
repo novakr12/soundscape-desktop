@@ -8,7 +8,7 @@ pub struct DesktopBridge {
     pub(super) pending_listens: Arc<Mutex<Vec<Listen>>>,
     pub(super) flush_nudge: Arc<Notify>,
     #[cfg(target_os = "linux")]
-    pub(super) shared: Arc<LinuxShared>,
+    pub(super) shared: Arc<MprisShared>,
     #[cfg(target_os = "linux")]
     pub(super) relay: Option<(Url, String, Relay)>,
     #[cfg(target_os = "linux")]
@@ -17,7 +17,7 @@ pub struct DesktopBridge {
     pub(super) dbus_conn: Arc<OnceLock<Connection>>,
     #[cfg(any(target_os = "linux", target_os = "windows"))]
     pub(super) last_tray: TraySummary,
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
     pub(super) last_mpris: Option<Preview>,
 }
 
@@ -60,7 +60,7 @@ impl DesktopBridge {
             pending_listens.clone(),
             flush_nudge.clone(),
         );
-        let shared = Arc::new(LinuxShared::default());
+        let shared = Arc::new(MprisShared::default());
         let tray_handle = Arc::new(OnceLock::new());
         let dbus_conn = Arc::new(OnceLock::new());
 
@@ -70,24 +70,17 @@ impl DesktopBridge {
         soundscape_core::host::async_runtime::spawn(async move {
             match soundscape_core::bus::session().await {
                 Ok(connection) => {
-                    let server = connection.object_server();
-                    let _ = server
-                        .at(
-                            MPRIS_PATH,
-                            MprisRoot {
-                                tx: mpris_tx.clone(),
-                            },
-                        )
-                        .await;
-                    let _ = server
-                        .at(
-                            MPRIS_PATH,
-                            MprisPlayer {
-                                tx: mpris_tx,
-                                shared: mpris_shared,
-                            },
-                        )
-                        .await;
+                    let identity = MediaIdentity {
+                        desktop_entry: "io.github.novakr12.SoundscapeNative",
+                        can_quit: true,
+                    };
+                    register_mpris(
+                        &connection,
+                        identity,
+                        &mpris_shared,
+                        desktop_media_handler(mpris_tx),
+                    )
+                    .await;
                     if let Err(err) = connection.request_name(MPRIS_BUS).await {
                         eprintln!("MPRIS name registration failed ({MPRIS_BUS}): {err}");
                     }
@@ -187,6 +180,7 @@ impl DesktopBridge {
             pending_listens,
             flush_nudge,
             last_tray: TraySummary::default(),
+            last_mpris: None,
         }
     }
 
@@ -336,7 +330,7 @@ impl DesktopBridge {
         let should_announce = match (prev_mpris.as_ref(), next_mpris.as_ref()) {
             (None, None) => false,
             (Some(a), Some(b)) => {
-                !same_song(a, b)
+                !a.same_song(b)
                     || a.playing != b.playing
                     || a.has_next != b.has_next
                     || a.has_previous != b.has_previous
@@ -381,7 +375,23 @@ impl DesktopBridge {
             self.last_tray = next_tray.clone();
             windows_desktop::update_summary(next_tray);
         }
-        windows_desktop::publish_smtc(preview);
+        let should_publish = match (self.last_mpris.as_ref(), preview.as_ref()) {
+            (None, None) => false,
+            (Some(a), Some(b)) => {
+                !a.same_song(b)
+                    || a.playing != b.playing
+                    || a.has_next != b.has_next
+                    || a.has_previous != b.has_previous
+                    || a.shuffle != b.shuffle
+                    || a.repeat != b.repeat
+                    || (a.position - b.position).abs() > 3.0
+            }
+            _ => true,
+        };
+        if should_publish {
+            self.last_mpris = preview.clone();
+            windows_desktop::publish(preview);
+        }
     }
 
     #[cfg(not(any(target_os = "linux", target_os = "windows")))]

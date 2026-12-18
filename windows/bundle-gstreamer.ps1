@@ -236,9 +236,6 @@ if ($NativeOnly) {
 } else {
     $queue.Enqueue((Join-Path $OutDir "soundscape-desktop.exe"))
     $queue.Enqueue((Join-Path $OutDir "soundscape-window.exe"))
-    if ($hasNative) {
-        $queue.Enqueue((Join-Path $OutDir "soundscape-native.exe"))
-    }
 }
 foreach ($plugin in Get-ChildItem -Path $pluginsOut -Filter "*.dll") {
     $queue.Enqueue($plugin.FullName)

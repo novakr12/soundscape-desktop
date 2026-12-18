@@ -1,12 +1,12 @@
 use super::{
-    handle, picture, short, view, View, CONNECT, FIX, FIX_TEXT, LARGE_ICON, LOVE, MINI, MUSIC_OPEN,
-    OPEN, PAUSE, QUIT, SCROBBLING, SETTINGS, SKIP, SMALL_ICON, UPDATE,
+    CONNECT, FIX, FIX_TEXT, LARGE_ICON, LOVE, MINI, MUSIC_OPEN, OPEN, PAUSE, QUIT, SCROBBLING,
+    SETTINGS, SKIP, SMALL_ICON, UPDATE, View, handle, picture, short, view,
 };
+use crate::AppState;
 use crate::friends::Friend;
-use crate::host::{async_runtime, AppHandle, Manager};
+use crate::host::{AppHandle, Manager, async_runtime};
 use crate::music::Playlist;
 use crate::scrobbler::PlayerChoice;
-use crate::AppState;
 use ksni::menu::{CheckmarkItem, MenuItem, StandardItem, SubMenu};
 use ksni::{Handle, Icon, ToolTip, TrayMethods};
 use std::sync::OnceLock;

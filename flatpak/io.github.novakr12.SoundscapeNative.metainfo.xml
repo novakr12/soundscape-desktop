@@ -34,6 +34,16 @@
   <content_rating type="oars-1.1" />
 
   <releases>
+    <release version="0.1.15" date="2026-12-19">
+      <description>
+        <ul>
+          <li>Make artist names clickable on album pages and prioritize albums in the fuzzy finder</li>
+          <li>Fix autostart toggle, mini-mode finder shortcut, and fullscreen cleanup on disconnect</li>
+          <li>Add Flatpak MPRIS talk permission and deduplicate Windows SMTC updates</li>
+          <li>Unify media bridge in core, cap shutdown timeout, and harden MP4 tag parsing</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.1.14" date="2026-12-15">
       <description>
         <ul>

@@ -3,14 +3,14 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
-use windows::core::Interface;
 use windows::Media::Control::{
     GlobalSystemMediaTransportControlsSession, GlobalSystemMediaTransportControlsSessionManager,
     GlobalSystemMediaTransportControlsSessionPlaybackStatus,
 };
 use windows::Media::MediaPlaybackAutoRepeatMode;
 use windows::Storage::Streams::{DataReader, IInputStream, IRandomAccessStreamReference};
-use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_MULTITHREADED};
+use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx, CoUninitialize};
+use windows::core::Interface;
 
 type ArtEntry = (
     String,
@@ -90,18 +90,18 @@ fn cached_art(
     }
     let cache = ART_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
     let mut previous_misses = 0u8;
-    if let Ok(guard) = cache.lock() {
-        if let Some((c_title, c_artist, c_album, c_url, _, misses)) = guard.get(id) {
-            if c_title == title
-                && c_artist == artist
-                && c_album.as_deref() == album
-                && (c_url.is_some() || *misses >= 2)
-            {
-                return c_url.clone();
-            }
-            if c_title == title && c_artist == artist && c_album.as_deref() == album {
-                previous_misses = *misses;
-            }
+    if let Ok(guard) = cache.lock()
+        && let Some((c_title, c_artist, c_album, c_url, _, misses)) = guard.get(id)
+    {
+        if c_title == title
+            && c_artist == artist
+            && c_album.as_deref() == album
+            && (c_url.is_some() || *misses >= 2)
+        {
+            return c_url.clone();
+        }
+        if c_title == title && c_artist == artist && c_album.as_deref() == album {
+            previous_misses = *misses;
         }
     }
 
@@ -171,10 +171,10 @@ fn sessions() -> Option<Vec<GlobalSystemMediaTransportControlsSession>> {
 
 fn find_session(aumid: &str) -> Option<GlobalSystemMediaTransportControlsSession> {
     for session in sessions()? {
-        if let Ok(id) = session.SourceAppUserModelId() {
-            if id == aumid {
-                return Some(session);
-            }
+        if let Ok(id) = session.SourceAppUserModelId()
+            && id == aumid
+        {
+            return Some(session);
         }
     }
     None

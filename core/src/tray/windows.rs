@@ -1,16 +1,16 @@
 use super::{
-    escape_mnemonic, handle, picture, short, view, View, CONNECT, FIX, FIX_TEXT, LOVE, MINI,
-    MUSIC_OPEN, OPEN, PAUSE, QUIT, SCROBBLING, SETTINGS, SKIP, SMALL_ICON, UPDATE,
+    CONNECT, FIX, FIX_TEXT, LOVE, MINI, MUSIC_OPEN, OPEN, PAUSE, QUIT, SCROBBLING, SETTINGS, SKIP,
+    SMALL_ICON, UPDATE, View, escape_mnemonic, handle, picture, short, view,
 };
-use crate::host::{AppHandle, Manager};
 use crate::AppState;
+use crate::host::{AppHandle, Manager};
 use muda::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu};
 use soundscape_protocol::Locked;
 use std::sync::{Arc, Mutex, OnceLock};
 use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use windows_sys::Win32::System::Threading::GetCurrentThreadId;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    DispatchMessageW, GetMessageW, PostThreadMessageW, TranslateMessage, MSG, WM_APP, WM_QUIT,
+    DispatchMessageW, GetMessageW, MSG, PostThreadMessageW, TranslateMessage, WM_APP, WM_QUIT,
 };
 
 const WM_TRAY_UPDATE: u32 = WM_APP + 1;
@@ -165,10 +165,10 @@ fn apply_updates(tray: &tray_icon::TrayIcon, shared: &Mutex<TrayState>) {
         tray.set_menu(Some(Box::new(build_menu(&view))));
         let _ = tray.set_tooltip(Some(win_tooltip(&view.tooltip)));
     }
-    if let Some(accent) = accent {
-        if let Some(icon) = tray_icon(accent) {
-            let _ = tray.set_icon(Some(icon));
-        }
+    if let Some(accent) = accent
+        && let Some(icon) = tray_icon(accent)
+    {
+        let _ = tray.set_icon(Some(icon));
     }
 }
 

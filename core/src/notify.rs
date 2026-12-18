@@ -1,6 +1,6 @@
+use crate::AppState;
 use crate::host::{AppHandle, Manager};
 use crate::submit::Failure;
-use crate::AppState;
 #[cfg(target_os = "linux")]
 use futures_util::StreamExt;
 use serde::Deserialize;
@@ -270,15 +270,15 @@ mod windows_toast {
     use std::collections::VecDeque;
     use std::path::PathBuf;
     use std::sync::{Mutex, OnceLock};
-    use windows::core::{IInspectable, HSTRING};
     use windows::Data::Xml::Dom::XmlDocument;
     use windows::Foundation::TypedEventHandler;
-    use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_MULTITHREADED};
     use windows::UI::Notifications::{ToastNotification, ToastNotificationManager};
+    use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx, CoUninitialize};
+    use windows::core::{HSTRING, IInspectable};
     use windows_sys::Win32::Foundation::ERROR_SUCCESS;
     use windows_sys::Win32::System::Registry::{
-        RegCloseKey, RegCreateKeyExW, RegSetValueExW, HKEY, HKEY_CURRENT_USER, KEY_SET_VALUE,
-        REG_SZ,
+        HKEY, HKEY_CURRENT_USER, KEY_SET_VALUE, REG_SZ, RegCloseKey, RegCreateKeyExW,
+        RegSetValueExW,
     };
 
     const TOAST_ICON_PNG: &[u8] = include_bytes!("../../icons/128x128.png");

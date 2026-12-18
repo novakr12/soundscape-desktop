@@ -1,7 +1,7 @@
 use crate::host::{AppHandle, Manager};
-use crate::{settings, AppState, MAIN};
+use crate::{AppState, MAIN, settings};
 use serde::Deserialize;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::time::Duration;
 use tokio::sync::Notify;
 use url::Url;

@@ -1,13 +1,15 @@
 use super::*;
 
 impl Engine {
-    pub(super) fn messages(&mut self) {
+    pub(super) fn messages(&mut self) -> bool {
         let Some(bus) = self.playbin.bus() else {
-            return;
+            return false;
         };
+        let mut changed = false;
         while let Some(message) = bus.timed_pop(gst::ClockTime::ZERO) {
             match message.view() {
                 gst::MessageView::StreamStart(_) => {
+                    changed = true;
                     self.buffering = false;
                     let moved = {
                         let mut queue = self.queue.locked();
@@ -38,6 +40,7 @@ impl Engine {
                     self.failures = 0;
                 }
                 gst::MessageView::Eos(_) => {
+                    changed = true;
                     self.buffering = false;
                     if matches!(self.sleep, Some(Sleep::AfterSong)) {
                         self.sleep = None;
@@ -88,6 +91,7 @@ impl Engine {
                     }
                 }
                 gst::MessageView::Error(_) => {
+                    changed = true;
                     self.buffering = false;
                     self.failures += 1;
                     let (at, length, repeat) = {
@@ -112,6 +116,7 @@ impl Engine {
                     }
                 }
                 gst::MessageView::Buffering(buffering) => {
+                    changed = true;
                     self.buffering = buffering.percent() < 100;
                 }
                 gst::MessageView::Element(element) if self.visualizer.on => {
@@ -122,6 +127,7 @@ impl Engine {
                 _ => {}
             }
         }
+        changed
     }
 
     pub(super) fn is_loading(&self) -> bool {

@@ -228,14 +228,13 @@ pub fn decode_audio_peaks(audio_bytes: Vec<u8>, cancel: Arc<AtomicBool>) -> Opti
             .and_then(|caps| caps.structure(0).map(|s| s.name().starts_with("audio/")))
             .unwrap_or(false);
 
-        if is_audio {
-            if let Some(convert) = convert_weak.upgrade() {
-                if let Some(sink_pad) = convert.static_pad("sink") {
-                    if !sink_pad.is_linked() && pad.link(&sink_pad).is_ok() {
-                        return;
-                    }
-                }
-            }
+        if is_audio
+            && let Some(convert) = convert_weak.upgrade()
+            && let Some(sink_pad) = convert.static_pad("sink")
+            && !sink_pad.is_linked()
+            && pad.link(&sink_pad).is_ok()
+        {
+            return;
         }
 
         if let Ok(dummy) = gst::ElementFactory::make("fakesink").build() {
@@ -258,14 +257,14 @@ pub fn decode_audio_peaks(audio_bytes: Vec<u8>, cancel: Arc<AtomicBool>) -> Opti
             if cancel.load(Ordering::Relaxed) {
                 return gst::PadProbeReturn::Ok;
             }
-            if let Some(gst::PadProbeData::Buffer(ref buf)) = info.data {
-                if let Ok(map) = buf.map_readable() {
-                    let mut guard = samples.locked();
-                    if guard.len() < MAX_DECODE_SAMPLES {
-                        let room = MAX_DECODE_SAMPLES - guard.len();
-                        for &chunk in map.as_chunks::<4>().0.iter().take(room) {
-                            guard.push(f32::from_le_bytes(chunk));
-                        }
+            if let Some(gst::PadProbeData::Buffer(ref buf)) = info.data
+                && let Ok(map) = buf.map_readable()
+            {
+                let mut guard = samples.locked();
+                if guard.len() < MAX_DECODE_SAMPLES {
+                    let room = MAX_DECODE_SAMPLES - guard.len();
+                    for &chunk in map.as_chunks::<4>().0.iter().take(room) {
+                        guard.push(f32::from_le_bytes(chunk));
                     }
                 }
             }
@@ -415,10 +414,12 @@ mod waveform_tests {
         let wav = synthetic_wav(4_000, 4_000);
         assert!(decode_audio_peaks(wav, Arc::new(AtomicBool::new(true))).is_none());
         assert!(decode_audio_peaks(Vec::new(), Arc::new(AtomicBool::new(false))).is_none());
-        assert!(decode_audio_peaks(
-            b"not valid audio data".to_vec(),
-            Arc::new(AtomicBool::new(false))
-        )
-        .is_none());
+        assert!(
+            decode_audio_peaks(
+                b"not valid audio data".to_vec(),
+                Arc::new(AtomicBool::new(false))
+            )
+            .is_none()
+        );
     }
 }

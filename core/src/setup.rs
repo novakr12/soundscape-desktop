@@ -1,9 +1,9 @@
-use crate::host::{async_runtime, AppHandle, Manager};
-use crate::{server, AppState, MAIN};
+use crate::host::{AppHandle, Manager, async_runtime};
+use crate::{AppState, MAIN, server};
 use url::Url;
 
-pub use soundscape_protocol::setup::{asked, page};
 pub use soundscape_protocol::SETUP_HOST;
+pub use soundscape_protocol::setup::{asked, page};
 
 pub async fn connect(app: &AppHandle, address: &str) -> Result<Url, String> {
     let server = server::normalize_address(address)?;
@@ -13,10 +13,9 @@ pub async fn connect(app: &AppHandle, address: &str) -> Result<Url, String> {
     if let (Some(old), Some(token)) = (
         previous.server.as_deref().and_then(|s| Url::parse(s).ok()),
         previous.token.as_deref(),
-    ) {
-        if old != server {
-            server::revoke_token(&old, token).await;
-        }
+    ) && old != server
+    {
+        server::revoke_token(&old, token).await;
     }
     let same = previous.server.as_deref() == Some(server.as_str())
         && previous.connected()

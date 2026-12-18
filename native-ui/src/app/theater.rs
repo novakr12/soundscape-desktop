@@ -123,6 +123,7 @@ impl App {
             .cover
             .as_deref()
             .and_then(|key| self.covers.tint(key))
+            .map(|tint| crate::covers::resolve_tint_for_theme(tint, self.window.dark))
             .unwrap_or(accent);
         let time = snapshot.time.max(0.0);
         let duration = snapshot.duration.or(snapshot.track.duration);

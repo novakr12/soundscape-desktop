@@ -2,7 +2,7 @@
 %global _lto_cflags %{nil}
 
 Name:           soundscape-desktop
-Version:        0.17.13
+Version:        0.17.14
 Release:        1%{?dist}
 Summary:        Desktop app and scrobbler for your Soundscape server
 
@@ -106,6 +106,9 @@ desktop-file-validate \
 %{_datadir}/icons/hicolor/512x512/apps/io.github.novakr12.SoundscapeDesktop.png
 
 %changelog
+* Sat Dec 19 2026 novakr12 <novakr12@users.noreply.github.com> - 0.17.14-1
+- Unify Linux MPRIS & Windows SMTC media bridge in core, harden MP4 tag parsing, upgrade core to Rust 2024, and fix Windows clippy/stability audit issues (0.17.14)
+
 * Tue Dec 15 2026 novakr12 <novakr12@users.noreply.github.com> - 0.17.13-1
 - Fix crossfade triggering inside albums with featured/collab credits, shared album IDs, or local album folders (0.17.13)
 

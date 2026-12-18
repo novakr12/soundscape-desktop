@@ -2,6 +2,9 @@ use super::*;
 
 #[cfg(target_os = "linux")]
 pub(super) fn micros(seconds: f64) -> i64 {
+    if !seconds.is_finite() {
+        return 0;
+    }
     (seconds.max(0.0) * 1_000_000.0) as i64
 }
 
@@ -47,32 +50,61 @@ pub fn metadata(preview: Option<&Preview>) -> HashMap<String, OwnedValue> {
 }
 
 #[cfg(target_os = "linux")]
-#[derive(Default)]
-pub(super) struct Shared {
-    pub(super) preview: Mutex<Option<Preview>>,
-    pub(super) wake: Notify,
+pub struct MprisShared {
+    pub preview: Mutex<Option<Preview>>,
+    pub wake: Notify,
+    default_volume: Arc<dyn Fn() -> f64 + Send + Sync>,
 }
 
 #[cfg(target_os = "linux")]
-impl Shared {
-    pub(super) fn preview(&self) -> Option<Preview> {
-        self.preview.locked().clone()
+impl Default for MprisShared {
+    fn default() -> Self {
+        Self::new(Arc::new(|| 0.8))
     }
 }
 
 #[cfg(target_os = "linux")]
-pub(super) struct Root(pub(super) AppHandle);
+impl MprisShared {
+    pub fn new(default_volume: Arc<dyn Fn() -> f64 + Send + Sync>) -> Self {
+        Self {
+            preview: Mutex::new(None),
+            wake: Notify::new(),
+            default_volume,
+        }
+    }
+
+    pub fn preview(&self) -> Option<Preview> {
+        self.preview.locked().clone()
+    }
+
+    fn resolved_volume(&self, preview: Option<&Preview>) -> f64 {
+        preview
+            .and_then(|p| p.volume)
+            .unwrap_or_else(&*self.default_volume)
+            .clamp(0.0, 1.0)
+    }
+}
+
+#[cfg(target_os = "linux")]
+pub(super) struct Root {
+    pub(super) identity: MediaIdentity,
+    pub(super) handler: MediaHandler,
+}
 
 #[cfg(target_os = "linux")]
 #[interface(name = "org.mpris.MediaPlayer2")]
 impl Root {
     pub(super) fn raise(&self) {
-        crate::show(&self.0);
+        (self.handler)(MediaCommand::Raise);
     }
-    pub(super) fn quit(&self) {}
+    pub(super) fn quit(&self) {
+        if self.identity.can_quit {
+            (self.handler)(MediaCommand::Quit);
+        }
+    }
     #[zbus(property)]
     pub(super) fn can_quit(&self) -> bool {
-        false
+        self.identity.can_quit
     }
     #[zbus(property)]
     pub(super) fn can_raise(&self) -> bool {
@@ -88,7 +120,7 @@ impl Root {
     }
     #[zbus(property)]
     pub(super) fn desktop_entry(&self) -> String {
-        "io.github.novakr12.SoundscapeDesktop".into()
+        self.identity.desktop_entry.into()
     }
     #[zbus(property)]
     pub(super) fn supported_uri_schemes(&self) -> Vec<String> {
@@ -102,22 +134,14 @@ impl Root {
 
 #[cfg(target_os = "linux")]
 pub(super) struct Player {
-    pub(super) app: AppHandle,
-    pub(super) shared: Arc<Shared>,
+    pub(super) handler: MediaHandler,
+    pub(super) shared: Arc<MprisShared>,
 }
 
 #[cfg(target_os = "linux")]
 impl Player {
-    pub(super) fn run(&self, action: &str, seconds: f64) {
-        if crate::native_link::control(&self.app, action, seconds) {
-            self.shared.wake.notify_one();
-            return;
-        }
-        if let (Some(window), Some(js)) =
-            (self.app.get_webview_window(MAIN), script(action, seconds))
-        {
-            let _ = window.eval(js);
-        }
+    fn send(&self, command: MediaCommand) {
+        (self.handler)(command);
         self.shared.wake.notify_one();
     }
 }
@@ -126,29 +150,31 @@ impl Player {
 #[interface(name = "org.mpris.MediaPlayer2.Player")]
 impl Player {
     pub(super) fn play(&self) {
-        self.run("play", 0.0);
+        self.send(MediaCommand::Play);
     }
     pub(super) fn pause(&self) {
-        self.run("pause", 0.0);
+        self.send(MediaCommand::Pause);
     }
     pub(super) fn play_pause(&self) {
-        self.run("toggle", 0.0);
+        self.send(MediaCommand::Toggle);
     }
     pub(super) fn stop(&self) {
-        self.run("stop", 0.0);
+        self.send(MediaCommand::Stop);
     }
     pub(super) fn next(&self) {
-        self.run("next", 0.0);
+        self.send(MediaCommand::Next);
     }
     pub(super) fn previous(&self) {
-        self.run("previous", 0.0);
+        self.send(MediaCommand::Previous);
     }
     pub(super) fn seek(&self, offset: i64) {
-        self.run("seek", offset as f64 / 1_000_000.0);
+        self.send(MediaCommand::SeekBy(offset as f64 / 1_000_000.0));
     }
     pub(super) fn set_position(&self, track: ObjectPath<'_>, position: i64) {
         if track.as_str() == TRACK {
-            self.run("position", position as f64 / 1_000_000.0);
+            self.send(MediaCommand::SeekTo(
+                (position as f64 / 1_000_000.0).max(0.0),
+            ));
         }
     }
     pub(super) fn open_uri(&self, _uri: String) {}
@@ -185,16 +211,13 @@ impl Player {
     }
     #[zbus(property)]
     pub(super) fn volume(&self) -> f64 {
-        self.shared
-            .preview()
-            .and_then(|preview| preview.volume)
-            .unwrap_or_else(crate::native_link::current_volume)
-            .clamp(0.0, 1.0)
+        self.shared.resolved_volume(self.shared.preview().as_ref())
     }
     #[zbus(property)]
     pub(super) fn set_volume(&self, value: f64) {
-        set_volume(&self.app, value);
-        self.shared.wake.notify_one();
+        if value.is_finite() {
+            self.send(MediaCommand::SetVolume(value.clamp(0.0, 1.0)));
+        }
     }
     #[zbus(property)]
     pub(super) fn shuffle(&self) -> bool {
@@ -205,8 +228,7 @@ impl Player {
     }
     #[zbus(property)]
     pub(super) fn set_shuffle(&self, value: bool) {
-        set_shuffle(&self.app, value);
-        self.shared.wake.notify_one();
+        self.send(MediaCommand::SetShuffle(value));
     }
     #[zbus(property)]
     pub(super) fn loop_status(&self) -> String {
@@ -225,8 +247,7 @@ impl Player {
                 "Unsupported LoopStatus: {value}"
             )));
         };
-        set_repeat(&self.app, mode);
-        self.shared.wake.notify_one();
+        self.send(MediaCommand::SetRepeat(mode.into()));
         Ok(())
     }
     #[zbus(property)]
@@ -260,45 +281,93 @@ impl Player {
 }
 
 #[cfg(target_os = "linux")]
-pub(super) fn mpris_preview(
-    preview: Option<Preview>,
-    credentials: Option<(url::Url, String)>,
+pub fn proxy_cover_preview(
+    mut preview: Preview,
+    server: Option<&url::Url>,
+    token: Option<&str>,
     relay: &mut Option<(url::Url, String, crate::relay::Relay)>,
-) -> Option<Preview> {
-    let Some((server, token)) = credentials else {
+) -> Preview {
+    let (Some(server_url), Some(tok)) = (server, token) else {
         *relay = None;
         return preview;
     };
     if relay
         .as_ref()
-        .is_some_and(|(kept_server, kept_token, _)| *kept_server != server || *kept_token != token)
+        .is_some_and(|(kept_server, kept_token, _)| kept_server != server_url || kept_token != tok)
     {
         *relay = None;
     }
-    let mut preview = preview?;
-    let proxied = preview.cover.as_deref().and_then(|cover| {
-        crate::relay::cover_route(&server, cover)?;
-        if relay.is_none() {
-            *relay = crate::relay::Relay::start(server.clone(), token.clone())
-                .ok()
-                .map(|started| (server.clone(), token.clone(), started));
+    let resolved = preview.cover.as_deref().and_then(|cover| {
+        if cover.starts_with('/') {
+            server_url.join(cover).ok().map(String::from)
+        } else {
+            Some(cover.to_string())
         }
-        relay
-            .as_ref()
-            .and_then(|(_, _, active)| active.cover_url(&server, cover))
     });
-    if let Some(proxied) = proxied {
-        preview.cover = Some(proxied);
+    if let Some(full_cover) = resolved.as_deref()
+        && crate::relay::cover_route(server_url, full_cover).is_some()
+    {
+        if relay.is_none() {
+            *relay = crate::relay::Relay::start(server_url.clone(), tok.to_string())
+                .ok()
+                .map(|started| (server_url.clone(), tok.to_string(), started));
+        }
+        if let Some(proxied) = relay
+            .as_ref()
+            .and_then(|(_, _, active)| active.cover_url(server_url, full_cover))
+        {
+            preview.cover = Some(proxied);
+        }
     }
-    Some(preview)
+    preview
 }
 
 #[cfg(target_os = "linux")]
-pub(super) async fn announce(
+pub(super) fn mpris_preview(
+    preview: Option<Preview>,
+    credentials: Option<(url::Url, String)>,
+    relay: &mut Option<(url::Url, String, crate::relay::Relay)>,
+) -> Option<Preview> {
+    let (server, token) = match credentials {
+        Some(pair) => pair,
+        None => {
+            *relay = None;
+            return preview;
+        }
+    };
+    preview.map(|item| proxy_cover_preview(item, Some(&server), Some(&token), relay))
+}
+
+#[cfg(target_os = "linux")]
+pub async fn register_mpris(
     connection: &Connection,
-    old: Option<&Preview>,
-    new: Option<&Preview>,
+    identity: MediaIdentity,
+    shared: &Arc<MprisShared>,
+    handler: MediaHandler,
 ) {
+    let server = connection.object_server();
+    let _ = server
+        .at(
+            PATH,
+            Root {
+                identity,
+                handler: handler.clone(),
+            },
+        )
+        .await;
+    let _ = server
+        .at(
+            PATH,
+            Player {
+                handler,
+                shared: shared.clone(),
+            },
+        )
+        .await;
+}
+
+#[cfg(target_os = "linux")]
+pub async fn announce_mpris(connection: &Connection, old: Option<&Preview>, new: Option<&Preview>) {
     let Ok(player) = connection
         .object_server()
         .interface::<_, Player>(PATH)
@@ -328,15 +397,9 @@ pub(super) async fn announce(
     if old.map(|p| p.playing) != new.map(|p| p.playing) || old.is_some() != new.is_some() {
         let _ = player.playback_status_changed(emitter).await;
     }
-    let volume_val = |preview: Option<&Preview>| {
-        (preview
-            .and_then(|p| p.volume)
-            .unwrap_or_else(crate::native_link::current_volume)
-            .clamp(0.0, 1.0)
-            * 100.0)
-            .round() as i64
-    };
-    if volume_val(old) != volume_val(new) {
+    let volume_pct =
+        |preview: Option<&Preview>| (player.shared.resolved_volume(preview) * 100.0).round() as i64;
+    if volume_pct(old) != volume_pct(new) {
         let _ = player.volume_changed(emitter).await;
     }
     let shuffle_val = |preview: Option<&Preview>| preview.and_then(|p| p.shuffle).unwrap_or(false);
@@ -351,25 +414,46 @@ pub(super) async fn announce(
 }
 
 #[cfg(target_os = "linux")]
-pub(super) async fn connect(app: &AppHandle, shared: &Arc<Shared>) -> Option<Connection> {
+pub(super) fn app_media_handler(app: AppHandle) -> MediaHandler {
+    Arc::new(move |command| match command {
+        MediaCommand::Raise => crate::show(&app),
+        MediaCommand::Quit => {}
+        MediaCommand::Play => control_at(&app, "play", 0.0),
+        MediaCommand::Pause => control_at(&app, "pause", 0.0),
+        MediaCommand::Toggle => control_at(&app, "toggle", 0.0),
+        MediaCommand::Stop => control_at(&app, "stop", 0.0),
+        MediaCommand::Next => control_at(&app, "next", 0.0),
+        MediaCommand::Previous => control_at(&app, "previous", 0.0),
+        MediaCommand::SeekBy(offset) => control_at(&app, "seek", offset),
+        MediaCommand::SeekTo(seconds) => control_at(&app, "position", seconds),
+        MediaCommand::SetVolume(value) => set_volume(&app, value),
+        MediaCommand::SetShuffle(value) => set_shuffle(&app, value),
+        MediaCommand::SetRepeat(mode) => set_repeat(&app, &mode),
+    })
+}
+
+#[cfg(target_os = "linux")]
+pub(super) async fn connect(app: &AppHandle, shared: &Arc<MprisShared>) -> Option<Connection> {
     let connection = crate::bus::session().await.ok()?;
-    let server = connection.object_server();
-    let _ = server.at(PATH, Root(app.clone())).await;
-    let _ = server
-        .at(
-            PATH,
-            Player {
-                app: app.clone(),
-                shared: shared.clone(),
-            },
-        )
-        .await;
+    let identity = MediaIdentity {
+        desktop_entry: "io.github.novakr12.SoundscapeDesktop",
+        can_quit: false,
+    };
+    register_mpris(
+        &connection,
+        identity,
+        shared,
+        app_media_handler(app.clone()),
+    )
+    .await;
     Some(connection)
 }
 
 #[cfg(target_os = "linux")]
 pub async fn run(app: AppHandle) {
-    let shared = Arc::new(Shared::default());
+    let shared = Arc::new(MprisShared::new(Arc::new(
+        crate::native_link::current_volume,
+    )));
     let mut connection: Option<Connection> = None;
     let mut named = false;
     let mut cover_relay: Option<(url::Url, String, crate::relay::Relay)> = None;
@@ -396,7 +480,7 @@ pub async fn run(app: AppHandle) {
         if mpris.is_some() && !named {
             named = bus.request_name(BUS_NAME).await.is_ok();
         }
-        announce(bus, old.as_ref(), mpris.as_ref()).await;
+        announce_mpris(bus, old.as_ref(), mpris.as_ref()).await;
         if mpris.is_none() && named {
             named = bus
                 .release_name(BUS_NAME)

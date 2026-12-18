@@ -45,13 +45,15 @@ impl App {
                 self.config.server = Some(server_url.as_str().trim_end_matches('/').into());
                 self.config.user = Some(user);
                 self.config.token = Some(token.clone());
-                if self.in_keyring
-                    && let Err(err) = async_runtime::block_on(keyring::write(Some(token.clone())))
-                {
-                    eprintln!("Keeping the login in the settings file: {err}");
-                    self.in_keyring = false;
-                }
-                keyring::save(&self.config, &self.dir, self.in_keyring);
+                let keyring_task = if self.in_keyring {
+                    let tok = token.clone();
+                    Task::perform(
+                        async move { keyring::write(Some(tok)).await },
+                        Message::KeyringSaved,
+                    )
+                } else {
+                    Task::none()
+                };
                 self.server = Some(server_url);
                 self.token = Some(token);
                 self.setup.token.clear();
@@ -64,6 +66,8 @@ impl App {
                 self.nav.forward.clear();
                 self.nav.screen = Screen::Library("albums:added".into());
                 return Task::batch([
+                    keyring_task,
+                    self.schedule_config_save(),
                     self.update(Message::LoadNode("albums:added".into())),
                     self.fetch_sidebar_libraries(),
                     self.fetch_sidebar_playlists(),
@@ -179,7 +183,15 @@ impl App {
         self.desktop
             .set_scrobbler(self.config.scrobbling, self.config.players.clone());
         self.window.hidden_to_tray = false;
-        self.window.fullscreen = false;
+        let exit_fs_task = if self.window.fullscreen {
+            self.window.fullscreen = false;
+            self.window
+                .id
+                .map(|id| iced::window::set_mode(id, iced::window::Mode::Windowed))
+                .unwrap_or_else(Task::none)
+        } else {
+            Task::none()
+        };
         self.lyrics.theater_shown = true;
         self.nav.artist_detail = None;
         self.nav.album_detail = None;
@@ -197,6 +209,6 @@ impl App {
         }
         keyring::save(&self.config, &self.dir, self.in_keyring);
         native_link::clear_saved_queue(&self.dir);
-        Task::none()
+        exit_fs_task
     }
 }

@@ -161,14 +161,13 @@ pub async fn seek_to(bus: &str, position_ms: u64) -> zbus::Result<()> {
     let track = metadata
         .get("mpris:trackid")
         .and_then(|value| zbus::zvariant::OwnedObjectPath::try_from(value.clone()).ok());
-    if let Some(track) = track {
-        if player
+    if let Some(track) = track
+        && player
             .call_method("SetPosition", &(track, target))
             .await
             .is_ok()
-        {
-            return Ok(());
-        }
+    {
+        return Ok(());
     }
     let now: i64 = player.get_property("Position").await?;
     player.call_method("Seek", &(target - now)).await?;

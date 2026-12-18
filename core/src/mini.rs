@@ -1,6 +1,6 @@
-use crate::host::{async_runtime, AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
-use crate::scrobble::Track;
 use crate::AppState;
+use crate::host::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder, async_runtime};
+use crate::scrobble::Track;
 use std::io::Read;
 use std::time::Duration;
 use tokio::sync::Notify;
@@ -182,7 +182,21 @@ fn image_type(bytes: &[u8]) -> Option<&'static str> {
         [0x89, b'P', b'N', b'G', ..] => Some("image/png"),
         [0xFF, 0xD8, ..] => Some("image/jpeg"),
         [b'G', b'I', b'F', ..] => Some("image/gif"),
-        [b'R', b'I', b'F', b'F', _, _, _, _, b'W', b'E', b'B', b'P', ..] => Some("image/webp"),
+        [
+            b'R',
+            b'I',
+            b'F',
+            b'F',
+            _,
+            _,
+            _,
+            _,
+            b'W',
+            b'E',
+            b'B',
+            b'P',
+            ..,
+        ] => Some("image/webp"),
         _ => None,
     }
 }

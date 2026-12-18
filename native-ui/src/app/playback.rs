@@ -327,10 +327,28 @@ impl App {
         });
     }
 
-    pub(super) fn save_eq_and_push(&mut self) {
+    pub(super) fn schedule_config_save(&mut self) -> Task<Message> {
+        let (task, handle) = Task::perform(
+            async move {
+                tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+            },
+            |()| Message::FlushConfigSave,
+        )
+        .abortable();
+        self.config_save_task = Some(handle.abort_on_drop());
+        task
+    }
+
+    pub(super) fn flush_config_save_now(&mut self) {
+        if self.config_save_task.take().is_some() {
+            keyring::save(&self.config, &self.dir, self.in_keyring);
+        }
+    }
+
+    pub(super) fn save_eq_and_push(&mut self) -> Task<Message> {
         self.config.equalizer = Some(self.playback.equalizer.to_saved());
-        keyring::save(&self.config, &self.dir, self.in_keyring);
         self.push_settings();
+        self.schedule_config_save()
     }
 
     pub(super) fn save_visualizer_and_push(&mut self) {
@@ -360,6 +378,7 @@ impl App {
     pub(super) fn quit_app(&mut self) -> Task<Message> {
         self.persist_queue_sync();
         self.flush_window_size();
+        self.flush_config_save_now();
         self.desktop.shutdown();
         if let (Some(server_url), Some(tok)) = (self.server.clone(), self.token.clone()) {
             let id = self.devices.id.clone();
@@ -390,8 +409,9 @@ impl App {
                 return self.update(Message::TogglePlayPause);
             }
             DesktopAction::Stop => {
-                self.send_command(Command::Stop);
+                self.send_command(Command::Pause);
                 self.sync_player_state();
+                return self.schedule_device_report();
             }
             DesktopAction::Next => {
                 return self.update(Message::NextTrack);
@@ -668,40 +688,50 @@ impl App {
 
         tasks.push(self.start_waveform_for_current_track());
 
-        let local_lrc = track
-            .local_path
-            .as_deref()
-            .and_then(|p| native::read_local_lrc(std::path::Path::new(p)))
-            .map(|raw| api::parse_lrc_lyrics(&raw));
-
-        if let Some(found @ LyricsState::Found(_)) = local_lrc {
-            self.lyrics.state = found;
-            tasks.push(self.sync_lyrics_focus(std::time::Instant::now(), true));
-        } else if let (Some(server_url), Some(tok)) = (self.server.clone(), self.token.clone()) {
+        let local_path = track.local_path.clone();
+        let lyrics_server = self.server.clone();
+        let lyrics_token = self.token.clone();
+        if local_path.is_some() || (lyrics_server.is_some() && lyrics_token.is_some()) {
             let lyrics_id = track.track_id.clone();
-            let lyrics_server = server_url.clone();
-            let lyrics_token = tok.clone();
             let lyrics_track = track.clone();
             tasks.push(Task::perform(
                 async move {
-                    let found =
-                        api::fetch_lyrics(&lyrics_server, &lyrics_token, &lyrics_track).await;
+                    if let Some(path) = local_path {
+                        let local_found = tokio::task::spawn_blocking(move || {
+                            native::read_local_lrc(std::path::Path::new(&path))
+                                .map(|raw| api::parse_lrc_lyrics(&raw))
+                        })
+                        .await
+                        .ok()
+                        .flatten();
+                        if let Some(found @ LyricsState::Found(_)) = local_found {
+                            return (lyrics_gen, lyrics_id, found);
+                        }
+                    }
+                    let found = match (lyrics_server, lyrics_token) {
+                        (Some(server_url), Some(tok)) => {
+                            api::fetch_lyrics(&server_url, &tok, &lyrics_track).await
+                        }
+                        _ => LyricsState::Empty,
+                    };
                     (lyrics_gen, lyrics_id, found)
                 },
                 |(generation, id, found)| Message::LyricsLoaded(generation, id, found),
             ));
-
-            if !is_local {
-                let love_id = track.track_id.clone();
-                let artist = track.artist;
-                let title = track.title;
-                tasks.push(Task::perform(
-                    async move { api::fetch_loved(&server_url, &tok, &artist, &title).await },
-                    move |loved| Message::LovedLoaded(love_id.clone(), loved),
-                ));
-            }
         } else {
             self.lyrics.state = LyricsState::Empty;
+        }
+
+        if !is_local
+            && let (Some(server_url), Some(tok)) = (self.server.clone(), self.token.clone())
+        {
+            let love_id = track.track_id.clone();
+            let artist = track.artist;
+            let title = track.title;
+            tasks.push(Task::perform(
+                async move { api::fetch_loved(&server_url, &tok, &artist, &title).await },
+                move |loved| Message::LovedLoaded(love_id.clone(), loved),
+            ));
         }
 
         if let Some(cover) = track.cover {

@@ -349,8 +349,12 @@ pub async fn fetch_cover_rgba(
         return None;
     }
     let bytes = response.bytes().await.ok()?;
-    let decoded = image::load_from_memory(&bytes).ok()?;
-    Some(prepare_cover_rgba(decoded))
+    tokio::task::spawn_blocking(move || {
+        let decoded = image::load_from_memory(&bytes).ok()?;
+        Some(prepare_cover_rgba(decoded))
+    })
+    .await
+    .ok()?
 }
 
 pub(super) fn prepare_cover_rgba(decoded: image::DynamicImage) -> (u32, u32, Vec<u8>) {
@@ -504,7 +508,12 @@ pub async fn send_device_command(
 pub async fn leave_device(server: &Url, token: &str, id: &str) {
     if let Ok(target) = server::address(server, "/api/devices/leave") {
         let payload = serde_json::json!({ "id": id });
-        let _ = server::answer(server::client().post(target).json(&payload), token).await;
+        let _ = server::answer_with_timeout(
+            server::client().post(target).json(&payload),
+            token,
+            std::time::Duration::from_secs(2),
+        )
+        .await;
     }
 }
 

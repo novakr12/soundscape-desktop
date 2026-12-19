@@ -2,7 +2,7 @@
 %global _lto_cflags %{nil}
 
 Name:           soundscape-native
-Version:        0.1.15
+Version:        0.1.16
 Release:        1%{?dist}
 Summary:        Low-RAM native desktop player for Soundscape
 
@@ -88,6 +88,9 @@ desktop-file-validate \
 %{_datadir}/icons/hicolor/512x512/apps/io.github.novakr12.SoundscapeNative.png
 
 %changelog
+* Sat Dec 19 2026 novakr12 <novakr12@users.noreply.github.com> - 0.1.16-1
+- Add offline album/playlist caching, built-in and custom saved EQ presets, Save Queue as Playlist, tinted accent theme, album finder quick actions, live tray cover accent syncing, and flicker-free fast-skipping (0.1.16)
+
 * Sat Dec 19 2026 novakr12 <novakr12@users.noreply.github.com> - 0.1.15-1
 - Make album artist name clickable, prioritize albums in fuzzy finder, fix autostart toggle, mini-mode finder, fullscreen disconnect, Flatpak MPRIS talk-name, and SMTC deduplication (0.1.15)
 

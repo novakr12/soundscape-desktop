@@ -8,7 +8,7 @@ use iced::widget::{
 use iced::{Alignment, Element, Fill, Task};
 use soundscape_core::config::Config;
 use soundscape_core::native::{
-    Bounce, EQ_BAND_COUNT, EQ_MAX_DB, EQ_MIN_DB, Style as VisualizerStyle, Visualizer,
+    Bounce, EQ_BAND_COUNT, EQ_MAX_DB, EQ_MIN_DB, EQ_PRESETS, Style as VisualizerStyle, Visualizer,
 };
 use soundscape_core::{autostart, keyring};
 
@@ -243,6 +243,9 @@ impl App {
                 toggler(self.config.accent_from_cover)
                     .label("Match album cover color")
                     .on_toggle(Message::ToggleAccentFromCover),
+                toggler(self.config.accent_theme)
+                    .label("Tint theme to accent")
+                    .on_toggle(Message::ToggleAccentTheme),
             ]
             .spacing(12),
         )
@@ -439,6 +442,67 @@ impl App {
             );
         }
 
+        let mut preset_options: Vec<String> =
+            EQ_PRESETS.iter().map(|p| p.name.to_string()).collect();
+        for saved in &self.config.eq_presets {
+            if !preset_options
+                .iter()
+                .any(|existing| existing.eq_ignore_ascii_case(&saved.name))
+            {
+                preset_options.push(saved.name.clone());
+            }
+        }
+        let matched_preset = self
+            .playback
+            .equalizer
+            .matching_preset_name(&self.config.eq_presets);
+        let active_custom_preset = matched_preset.as_ref().and_then(|name| {
+            self.config
+                .eq_presets
+                .iter()
+                .find(|p| p.name.eq_ignore_ascii_case(name))
+                .map(|p| p.name.clone())
+        });
+        let selected_preset = matched_preset.unwrap_or_else(|| "Custom".to_string());
+        if selected_preset == "Custom" {
+            preset_options.push("Custom".to_string());
+        }
+
+        let mut eq_toolbar = row![
+            text("Preset").size(13).color(muted),
+            pick_list(
+                preset_options,
+                Some(selected_preset),
+                Message::EqPresetPicked
+            ),
+        ]
+        .spacing(8)
+        .align_y(Alignment::Center);
+        if let Some(custom_name) = active_custom_preset {
+            eq_toolbar = eq_toolbar.push(
+                button(text("Delete").size(12))
+                    .style(theme::subtle_button)
+                    .padding([5, 10])
+                    .on_press(Message::DeleteEqPreset(custom_name)),
+            );
+        }
+
+        let eq_save_ready = !self.playback.eq_preset_input.trim().is_empty();
+        let eq_save_row = row![
+            text_input("Save preset as…", &self.playback.eq_preset_input)
+                .on_input(Message::EqPresetNameChanged)
+                .on_submit(Message::SaveEqPreset)
+                .style(theme::search_input)
+                .padding([6, 10])
+                .width(Fill),
+            button(text("Save preset").size(12))
+                .style(theme::subtle_button)
+                .padding([6, 12])
+                .on_press_maybe(eq_save_ready.then_some(Message::SaveEqPreset)),
+        ]
+        .spacing(8)
+        .align_y(Alignment::Center);
+
         let eq_card = container(
             column![
                 row![
@@ -451,9 +515,11 @@ impl App {
                 ]
                 .spacing(10)
                 .align_y(Alignment::Center),
+                eq_toolbar,
                 scrollable(eq_bands).direction(scrollable::Direction::Horizontal(
                     scrollable::Scrollbar::default(),
                 )),
+                eq_save_row,
             ]
             .spacing(12),
         )

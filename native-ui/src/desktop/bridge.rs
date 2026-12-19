@@ -260,28 +260,44 @@ impl DesktopBridge {
     }
 
     #[cfg(target_os = "linux")]
-    pub fn recolor(&self, accent: Option<u32>) {
-        let tray_handle = self.tray_handle.get().cloned();
+    pub fn recolor_launcher(&self, accent: Option<u32>) {
+        soundscape_core::host::async_runtime::spawn(async move {
+            let _ = tokio::task::spawn_blocking(move || {
+                soundscape_core::tray::sync_launcher_icon(
+                    INSTANCE_BUS,
+                    "soundscape-native",
+                    accent,
+                );
+            })
+            .await;
+        });
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    pub fn recolor_launcher(&self, _accent: Option<u32>) {}
+
+    #[cfg(target_os = "linux")]
+    pub fn recolor_tray(&self, accent: Option<u32>) {
+        let Some(handle) = self.tray_handle.get().cloned() else {
+            return;
+        };
         let fresh = soundscape_core::tray::icons(accent);
         soundscape_core::host::async_runtime::spawn(async move {
-            soundscape_core::tray::sync_launcher_icon(INSTANCE_BUS, "soundscape-native", accent);
-            if let Some(handle) = tray_handle {
-                handle
-                    .update(move |tray: &mut NativeTray| {
-                        tray.icons = fresh;
-                    })
-                    .await;
-            }
+            handle
+                .update(move |tray: &mut NativeTray| {
+                    tray.icons = fresh;
+                })
+                .await;
         });
     }
 
     #[cfg(target_os = "windows")]
-    pub fn recolor(&self, accent: Option<u32>) {
+    pub fn recolor_tray(&self, accent: Option<u32>) {
         windows_desktop::recolor(accent);
     }
 
     #[cfg(not(any(target_os = "linux", target_os = "windows")))]
-    pub fn recolor(&self, _accent: Option<u32>) {}
+    pub fn recolor_tray(&self, _accent: Option<u32>) {}
 
     pub fn shutdown(&mut self) {
         *wake_slot().locked() = None;

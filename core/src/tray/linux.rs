@@ -41,13 +41,16 @@ pub fn icons(accent: Option<u32>) -> Vec<Icon> {
         .collect()
 }
 
-pub fn recolor(accent: Option<u32>) {
+pub fn recolor_launcher(accent: Option<u32>) {
     async_runtime::spawn(async move {
         let _ = tokio::task::spawn_blocking(move || {
             super::launcher::sync_launcher_icon(crate::IDENTIFIER, "soundscape", accent);
         })
         .await;
     });
+}
+
+pub fn recolor_tray(accent: Option<u32>) {
     let Some(handle) = HANDLE.get() else {
         return;
     };
@@ -58,6 +61,11 @@ pub fn recolor(accent: Option<u32>) {
             .update(move |tray: &mut SoundscapeTray| tray.icons = fresh)
             .await;
     });
+}
+
+pub fn recolor(accent: Option<u32>) {
+    recolor_launcher(accent);
+    recolor_tray(accent);
 }
 
 fn item(label: impl Into<String>, id: &str, enabled: bool) -> MenuItem<SoundscapeTray> {

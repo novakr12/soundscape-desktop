@@ -222,16 +222,173 @@ impl App {
                 is_local,
             } => {
                 self.reset_finder();
-                if is_local {
-                    self.update(Message::OpenLocalAlbum(artist, title))
-                } else if let Some(node) = node {
-                    self.update(Message::LoadNode(node))
+                if action == FinderAction::Open {
+                    if is_local {
+                        self.update(Message::OpenLocalAlbum(artist, title))
+                    } else if let Some(node) = node {
+                        self.update(Message::LoadNode(node))
+                    } else {
+                        self.update(Message::OpenAlbum {
+                            artist,
+                            title,
+                            cover,
+                        })
+                    }
+                } else if is_local {
+                    let pool = self
+                        .local
+                        .cached_albums
+                        .iter()
+                        .find(|g| {
+                            g.artist.eq_ignore_ascii_case(&artist)
+                                && g.title.eq_ignore_ascii_case(&title)
+                        })
+                        .map(|g| Arc::clone(&g.pool));
+                    if let Some(pool) = pool.filter(|p| !p.is_empty()) {
+                        self.apply_finder_tracks_action(pool, action)
+                    } else {
+                        self.update(Message::OpenLocalAlbum(artist, title))
+                    }
                 } else {
-                    self.update(Message::OpenAlbum {
-                        artist,
-                        title,
-                        cover,
-                    })
+                    let (Some(server_url), Some(tok)) = (self.server.clone(), self.token.clone())
+                    else {
+                        return Task::none();
+                    };
+                    Task::perform(
+                        async move {
+                            let mut tracks: Vec<Track> = Vec::new();
+                            let mut primary_err: Option<ApiError> = None;
+
+                            if let Some(ref node_id) = node {
+                                match api::fetch_library(&server_url, &tok, node_id).await {
+                                    Ok(mut page) => {
+                                        let node_album_id =
+                                            node_id.strip_prefix("album:").map(str::to_string);
+                                        if node_album_id.is_some() {
+                                            api::sort_album_items(&mut page.items);
+                                        }
+                                        tracks = page
+                                            .items
+                                            .into_iter()
+                                            .filter_map(|item| match item {
+                                                LibraryItem::Song { track } => {
+                                                    let mut native_track = track.into_native();
+                                                    if native_track.album_id.is_none() {
+                                                        native_track.album_id =
+                                                            node_album_id.clone();
+                                                    }
+                                                    Some(native_track)
+                                                }
+                                                LibraryItem::Folder { .. } => None,
+                                            })
+                                            .collect();
+                                    }
+                                    Err(err) => {
+                                        primary_err = Some(err);
+                                    }
+                                }
+                            }
+
+                            if tracks.is_empty() {
+                                match api::fetch_album_by_name(&server_url, &tok, &artist, &title)
+                                    .await
+                                {
+                                    Ok(mut direct_page) => {
+                                        api::sort_album_items(&mut direct_page.items);
+                                        tracks = direct_page
+                                            .items
+                                            .into_iter()
+                                            .filter_map(|item| match item {
+                                                LibraryItem::Song { track } => {
+                                                    Some(track.into_native())
+                                                }
+                                                LibraryItem::Folder { .. } => None,
+                                            })
+                                            .collect();
+                                    }
+                                    Err(err) => {
+                                        if primary_err.is_none() {
+                                            primary_err = Some(err);
+                                        }
+                                    }
+                                }
+                            }
+
+                            if tracks.is_empty() {
+                                let query = format!("{artist} {title}");
+                                if let Ok(lib_page) =
+                                    api::search_library(&server_url, &tok, &query).await
+                                {
+                                    let all_api: Vec<api::ApiTrack> = lib_page
+                                        .items
+                                        .into_iter()
+                                        .filter_map(|item| match item {
+                                            LibraryItem::Song { track } => Some(track),
+                                            LibraryItem::Folder { .. } => None,
+                                        })
+                                        .collect();
+                                    let exact: Vec<api::ApiTrack> = all_api
+                                        .iter()
+                                        .filter(|t| {
+                                            t.album
+                                                .as_deref()
+                                                .is_some_and(|a| a.eq_ignore_ascii_case(&title))
+                                                && t.artist.eq_ignore_ascii_case(&artist)
+                                        })
+                                        .cloned()
+                                        .collect();
+                                    let mut matched = if !exact.is_empty() {
+                                        exact
+                                    } else {
+                                        all_api
+                                            .into_iter()
+                                            .filter(|t| {
+                                                t.album
+                                                    .as_deref()
+                                                    .is_some_and(|a| a.eq_ignore_ascii_case(&title))
+                                            })
+                                            .collect()
+                                    };
+                                    if let Some(album_id) =
+                                        matched.iter().find_map(|t| t.album_id.as_deref())
+                                        && let Ok(mut album_page) = api::fetch_library(
+                                            &server_url,
+                                            &tok,
+                                            &format!("album:{album_id}"),
+                                        )
+                                        .await
+                                    {
+                                        api::sort_album_items(&mut album_page.items);
+                                        tracks = album_page
+                                            .items
+                                            .into_iter()
+                                            .filter_map(|item| match item {
+                                                LibraryItem::Song { track } => {
+                                                    Some(track.into_native())
+                                                }
+                                                LibraryItem::Folder { .. } => None,
+                                            })
+                                            .collect();
+                                    }
+                                    if tracks.is_empty() {
+                                        api::sort_album_api_tracks(&mut matched);
+                                        tracks = matched
+                                            .into_iter()
+                                            .map(api::ApiTrack::into_native)
+                                            .collect();
+                                    }
+                                }
+                            }
+
+                            if tracks.is_empty()
+                                && let Some(err) = primary_err
+                            {
+                                return (action, Err(err));
+                            }
+                            (action, Ok(Arc::from(tracks)))
+                        },
+                        |(action, tracks)| Message::FinderAlbumActionLoaded { action, tracks },
+                    )
                 }
             }
             FinderEntryKind::Song(track) => {
@@ -243,6 +400,22 @@ impl App {
                     FinderAction::Open => self.update(Message::OpenSong(track)),
                 }
             }
+        }
+    }
+
+    pub(super) fn apply_finder_tracks_action(
+        &mut self,
+        tracks: Arc<[Track]>,
+        action: FinderAction,
+    ) -> Task<Message> {
+        if tracks.is_empty() {
+            return Task::none();
+        }
+        match action {
+            FinderAction::Play => self.update(Message::PlayTracks(tracks, 0)),
+            FinderAction::PlayNext => self.update(Message::EnqueueTracks(tracks, true)),
+            FinderAction::QueueAdd => self.update(Message::EnqueueTracks(tracks, false)),
+            FinderAction::Open => Task::none(),
         }
     }
 
@@ -365,38 +538,40 @@ impl App {
                         action: FinderAction::Open,
                     });
 
-                let row_elem: Element<'_, Message> =
-                    if matches!(item.kind, FinderEntryKind::Song(_)) {
-                        row![
-                            main_btn,
-                            button(icons::icon(Icon::Play, 13.0, fg))
-                                .style(theme::icon_button)
-                                .padding([6, 7])
-                                .on_press(Message::FinderRowAction {
-                                    index,
-                                    action: FinderAction::Play,
-                                }),
-                            button(icons::icon(Icon::PlayNext, 15.0, muted))
-                                .style(theme::icon_button)
-                                .padding([6, 7])
-                                .on_press(Message::FinderRowAction {
-                                    index,
-                                    action: FinderAction::PlayNext,
-                                }),
-                            button(icons::icon(Icon::QueueAdd, 15.0, muted))
-                                .style(theme::icon_button)
-                                .padding([6, 7])
-                                .on_press(Message::FinderRowAction {
-                                    index,
-                                    action: FinderAction::QueueAdd,
-                                }),
-                        ]
-                        .spacing(2)
-                        .align_y(Alignment::Center)
-                        .into()
-                    } else {
-                        main_btn.into()
-                    };
+                let row_elem: Element<'_, Message> = if matches!(
+                    item.kind,
+                    FinderEntryKind::Song(_) | FinderEntryKind::Album { .. }
+                ) {
+                    row![
+                        main_btn,
+                        button(icons::icon(Icon::Play, 13.0, fg))
+                            .style(theme::icon_button)
+                            .padding([6, 7])
+                            .on_press(Message::FinderRowAction {
+                                index,
+                                action: FinderAction::Play,
+                            }),
+                        button(icons::icon(Icon::PlayNext, 15.0, muted))
+                            .style(theme::icon_button)
+                            .padding([6, 7])
+                            .on_press(Message::FinderRowAction {
+                                index,
+                                action: FinderAction::PlayNext,
+                            }),
+                        button(icons::icon(Icon::QueueAdd, 15.0, muted))
+                            .style(theme::icon_button)
+                            .padding([6, 7])
+                            .on_press(Message::FinderRowAction {
+                                index,
+                                action: FinderAction::QueueAdd,
+                            }),
+                    ]
+                    .spacing(2)
+                    .align_y(Alignment::Center)
+                    .into()
+                } else {
+                    main_btn.into()
+                };
 
                 list = list.push(row_elem);
             }
@@ -418,7 +593,7 @@ impl App {
             .width(Fill)
             .style(theme::hairline);
         let help = container(
-            text("↑↓ navigate · Enter open · Shift+Enter play · Alt+Enter next · Esc close")
+            text("↑↓ navigate · Enter open · Shift+Enter play · Alt+Enter next · Ctrl+Enter queue · Esc close")
                 .size(11)
                 .color(muted),
         )

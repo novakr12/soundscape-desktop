@@ -10,9 +10,11 @@ mod windows;
 #[cfg(target_os = "linux")]
 pub use launcher::sync_launcher_icon;
 #[cfg(target_os = "linux")]
-pub use linux::{SoundscapeTray, create, icons, menu, recolor, refresh, shutdown};
+pub use linux::{
+    SoundscapeTray, create, icons, menu, recolor, recolor_launcher, recolor_tray, refresh, shutdown,
+};
 #[cfg(target_os = "windows")]
-pub use windows::{create, recolor, refresh, shutdown};
+pub use windows::{create, recolor, recolor_launcher, recolor_tray, refresh, shutdown};
 
 use crate::config::Config;
 use crate::friends::Friend;
@@ -224,6 +226,12 @@ pub fn refresh(_app: &AppHandle) {}
 
 #[cfg(not(any(target_os = "linux", target_os = "windows")))]
 pub fn recolor(_accent: Option<u32>) {}
+
+#[cfg(not(any(target_os = "linux", target_os = "windows")))]
+pub fn recolor_launcher(_accent: Option<u32>) {}
+
+#[cfg(not(any(target_os = "linux", target_os = "windows")))]
+pub fn recolor_tray(_accent: Option<u32>) {}
 
 #[cfg(not(any(target_os = "linux", target_os = "windows")))]
 pub fn shutdown() {}

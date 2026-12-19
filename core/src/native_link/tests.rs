@@ -197,6 +197,36 @@ fn follows_the_page_player_settings() {
     assert_eq!(icon_accent(true, 0x8b5cf6), Some(0x8b5cf6));
     assert_eq!(icon_accent(false, 0x8b5cf6), None);
     assert_eq!(icon_accent(true, DEFAULT_ACCENT), None);
+    assert_eq!(
+        effective_tray_accent(Some(0x8b5cf6), true, true, Some(0xe03c3c)),
+        Some(0xe03c3c)
+    );
+    assert_eq!(
+        effective_tray_accent(Some(0x8b5cf6), true, true, Some(DEFAULT_ACCENT)),
+        None
+    );
+    assert_eq!(
+        effective_tray_accent(Some(0x8b5cf6), true, false, Some(0xe03c3c)),
+        Some(0x8b5cf6)
+    );
+    assert_eq!(
+        effective_tray_accent(Some(0x8b5cf6), false, true, Some(0xe03c3c)),
+        Some(0x8b5cf6)
+    );
+    assert_eq!(
+        effective_tray_accent(None, true, true, Some(0xe03c3c)),
+        Some(0xe03c3c)
+    );
+    assert_eq!(
+        asked(
+            r##"soundscape-native {"do":"accent","accent":"#e03c3c","fromCover":true,"coverMatched":true}"##
+        ),
+        Some(Asked::Accent {
+            accent: Some(0xe03c3c),
+            from_cover: true,
+            cover_matched: true,
+        })
+    );
     let page: PageSettings = serde_json::from_str(r#"{"accent_icon":true}"#).unwrap();
     assert!(page.accent_icon);
     assert_eq!(theme_choice(Some(true)).as_deref(), Some("dark"));

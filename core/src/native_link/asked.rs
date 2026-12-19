@@ -63,6 +63,14 @@ pub enum Asked {
         #[serde(default)]
         on: Option<bool>,
     },
+    Accent {
+        #[serde(default, deserialize_with = "hex_color")]
+        accent: Option<u32>,
+        #[serde(default, rename = "fromCover")]
+        from_cover: bool,
+        #[serde(default, rename = "coverMatched")]
+        cover_matched: bool,
+    },
 }
 
 pub fn asked(message: &str) -> Option<Asked> {
@@ -214,6 +222,14 @@ pub(super) fn handle_asked(app: &AppHandle, asked: Asked, sync_page: bool) {
         }
         Asked::Fullscreen { on } => {
             app.host().fullscreen(on);
+            return;
+        }
+        Asked::Accent {
+            accent,
+            from_cover,
+            cover_matched,
+        } => {
+            apply_dynamic_accent(app, accent, from_cover, cover_matched);
             return;
         }
         _ => {}

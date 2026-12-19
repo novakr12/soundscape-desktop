@@ -10,6 +10,7 @@ mod library;
 mod local;
 mod lyrics;
 mod mini;
+mod offline;
 mod playback;
 mod player_bar;
 mod playlists;
@@ -27,8 +28,8 @@ use format::push_history;
 use settings::{saved_crossfade, saved_visualizer};
 use state::{
     AccentTransition, DeviceSyncState, FinderState, LocalLibraryState, LyricScrollGlide,
-    LyricsViewState, NavState, PlaybackPrefs, PlaylistUiState, RadioState, SetupState, SocialState,
-    TrackExtras, WindowState,
+    LyricsViewState, NavState, OfflineState, PlaybackPrefs, PlaylistUiState, RadioState,
+    SetupState, SocialState, TrackExtras, WindowState,
 };
 pub use types::*;
 
@@ -45,7 +46,7 @@ use soundscape_core::config::Config;
 use soundscape_core::friends;
 use soundscape_core::host::async_runtime;
 use soundscape_core::keyring;
-use soundscape_core::native::{Equalizer, Handover, Player, Snapshot, Track};
+use soundscape_core::native::{Equalizer, Handover, OfflineStore, Player, Snapshot, Track};
 use soundscape_core::native_link;
 use soundscape_core::server;
 use soundscape_core::today;
@@ -92,6 +93,7 @@ pub struct App {
     queue_scroll: ListScroll,
     radio: RadioState,
     local: LocalLibraryState,
+    offline: OfflineState,
     extras: TrackExtras,
     lyrics: LyricsViewState,
     playback: PlaybackPrefs,
@@ -206,6 +208,11 @@ impl App {
             queue_scroll: ListScroll::default(),
             radio: RadioState::default(),
             local: LocalLibraryState::default(),
+            offline: OfflineState {
+                store: OfflineStore::load(&dir),
+                job: None,
+                status: None,
+            },
             extras: TrackExtras::default(),
             lyrics: LyricsViewState {
                 generation: 0,
@@ -232,6 +239,7 @@ impl App {
                 crossfade: saved_crossfade(config.crossfade),
                 visualizer: saved_visualizer(&config),
                 equalizer,
+                eq_preset_input: String::new(),
             },
             window: WindowState {
                 width: window_width,
@@ -424,36 +432,47 @@ impl App {
     }
 
     pub fn theme(&self) -> Theme {
-        theme::soundscape_theme_color(self.window.dark, self.accent.current)
+        theme::soundscape_theme_color(
+            self.window.dark,
+            self.accent.current,
+            self.config.accent_theme,
+        )
     }
 
     pub(super) fn accent_color(&self) -> iced::Color {
         self.accent.current
     }
 
-    fn target_accent_color(&self) -> iced::Color {
+    pub(super) fn sync_dynamic_accent(&mut self) {
         let fallback = theme::rgb(self.config.icon_accent.unwrap_or(DEFAULT_ACCENT));
-        if !self.config.accent_from_cover {
-            return fallback;
-        }
-        self.snapshot
+        let status = self
+            .snapshot
             .as_ref()
             .and_then(|s| s.track.cover.as_deref())
-            .and_then(|key| self.covers.tint(key))
-            .map(|tint| crate::covers::resolve_tint_for_theme(tint, self.window.dark))
-            .unwrap_or(fallback)
-    }
-
-    pub(super) fn sync_dynamic_accent(&mut self) {
-        let target = self.target_accent_color();
+            .map(|key| {
+                if !soundscape_core::native::is_local_cover_key(key)
+                    && (self.server.is_none() || self.token.is_none())
+                {
+                    crate::covers::CoverTintStatus::Missing
+                } else {
+                    self.covers.tint_status(key)
+                }
+            });
+        let (target, next_cover_tint) = state::resolve_dynamic_accent(
+            self.config.accent_from_cover,
+            fallback,
+            self.window.dark,
+            status,
+            self.accent.cover_tint,
+        );
+        self.accent.cover_tint = next_cover_tint;
         self.accent.set_target(target, std::time::Instant::now());
         let target_hex = theme::color_to_hex(target);
         if target_hex != self.accent.logo_hex {
             self.accent.logo_hex = target_hex;
-            self.brand_logo = brand_logo(
-                (target_hex != DEFAULT_ACCENT).then_some(target_hex),
-                self.window.scale_factor,
-            );
+            let icon_hex = (target_hex != DEFAULT_ACCENT).then_some(target_hex);
+            self.brand_logo = brand_logo(icon_hex, self.window.scale_factor);
+            self.desktop.recolor_tray(icon_hex);
         }
     }
 
@@ -515,6 +534,7 @@ impl App {
                 }
             }
             Screen::Queue => self.fetch_missing_queue_covers(),
+            Screen::Offline => self.fetch_missing_offline_covers(),
             Screen::Devices => self.update(Message::RefreshDevices),
             Screen::Artist { name } => {
                 if self
@@ -767,6 +787,7 @@ impl App {
             Screen::Theater => self.view_theater(),
             Screen::Queue => self.view_queue(),
             Screen::LocalFiles => self.view_local_files(),
+            Screen::Offline => self.view_offline(),
             Screen::Devices => self.view_devices(),
             Screen::Settings => self.view_settings(),
         };

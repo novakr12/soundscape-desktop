@@ -6,7 +6,7 @@ use crate::one_line::one_line;
 use crate::smooth_scroll::smooth_scroll;
 use crate::theme;
 use crate::virtual_list::{OVERSCAN_ROWS, VIRTUALIZE_THRESHOLD, VisibleWindow, visible_window};
-use iced::widget::{Column, button, column, container, row, scrollable, space, text};
+use iced::widget::{Column, button, column, container, row, scrollable, space, text, text_input};
 use iced::{Alignment, Element, Fill};
 
 impl App {
@@ -62,6 +62,14 @@ impl App {
         }
 
         if !self.queue_tracks.is_empty() {
+            if self.server.is_some() && self.token.is_some() {
+                header = header.push(
+                    button(text("Save as playlist").size(12))
+                        .style(theme::subtle_button)
+                        .padding([6, 12])
+                        .on_press(Message::ToggleSaveQueuePlaylist),
+                );
+            }
             header = header.push(
                 button(text("Clear queue").size(12))
                     .style(theme::subtle_button)
@@ -214,6 +222,48 @@ impl App {
             )
         };
 
-        column![header, body].spacing(14).height(Fill).into()
+        let mut content = Column::new().spacing(14).height(Fill).push(header);
+        if self.playlists.queue_save_open && !self.queue_tracks.is_empty() {
+            let can_save =
+                !self.playlists.queue_saving && !self.playlists.queue_save_name.trim().is_empty();
+            let save_label = if self.playlists.queue_saving {
+                "Saving…"
+            } else {
+                "Save"
+            };
+            content = content.push(
+                container(
+                    row![
+                        text_input("Playlist name", &self.playlists.queue_save_name)
+                            .on_input(Message::QueueSaveNameChanged)
+                            .on_submit(Message::SaveQueuePlaylistSubmitted)
+                            .style(theme::search_input)
+                            .padding([6, 10])
+                            .width(Fill),
+                        button(text(save_label).size(12))
+                            .style(theme::play_pill)
+                            .padding([6, 14])
+                            .on_press_maybe(
+                                can_save.then_some(Message::SaveQueuePlaylistSubmitted)
+                            ),
+                        button(text("Cancel").size(12))
+                            .style(theme::subtle_button)
+                            .padding([6, 12])
+                            .on_press(Message::ToggleSaveQueuePlaylist),
+                    ]
+                    .spacing(8)
+                    .align_y(Alignment::Center),
+                )
+                .padding(10)
+                .style(theme::card),
+            );
+        }
+        if let Some(notice) = &self.playlists.queue_save_notice {
+            content = content.push(text(notice).size(12).color(accent));
+        }
+        if let Some(err) = &self.playlists.queue_save_error {
+            content = content.push(text(err).size(12).color(theme.palette().danger));
+        }
+        content.push(body).into()
     }
 }

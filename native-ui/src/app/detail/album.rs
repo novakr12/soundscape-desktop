@@ -1,12 +1,13 @@
 use crate::api::{self, ApiError, ApiTrack, LibraryItem};
 use crate::app::format::format_total_duration;
+use crate::app::offline::{OfflineGroupSpec, offline_album_key};
 use crate::app::{AlbumDetail, App, Message};
 use crate::icons::{self, Icon};
 use crate::smooth_scroll::smooth_scroll;
 use crate::theme;
 use iced::widget::{Column, button, column, container, row, scrollable, text};
 use iced::{Alignment, Element, Fill, Task};
-use soundscape_core::native::Track;
+use soundscape_core::native::{OfflineGroupKind, Track};
 use std::sync::Arc;
 
 impl App {
@@ -111,6 +112,14 @@ impl App {
                     .style(theme::subtle_button)
                     .padding([8, 14])
                     .on_press(Message::EnqueueTracks(Arc::clone(&track_pool), false)),
+                    self.offline_action_button(OfflineGroupSpec {
+                        group_key: offline_album_key(&detail.artist, &detail.title),
+                        kind: OfflineGroupKind::Album,
+                        title: detail.title.clone(),
+                        subtitle: Some(detail.artist.clone()),
+                        cover: detail.cover.clone(),
+                        tracks: Arc::clone(&track_pool),
+                    }),
                 ]
                 .spacing(8)
                 .padding([4, 0]),

@@ -225,10 +225,11 @@ impl App {
         Task::batch(tasks)
     }
 
-    pub(super) fn start_player(&mut self, handover: Handover) -> Result<(), String> {
+    pub(super) fn start_player(&mut self, mut handover: Handover) -> Result<(), String> {
         let (Some(server_url), Some(tok)) = (self.server.clone(), self.token.clone()) else {
             return Err("Connect to Soundscape first.".into());
         };
+        self.offline.store.hydrate_tracks(&mut handover.tracks);
         self.player = None;
         let listen_queue = self.desktop.listen_queue();
         let report_server = server_url.clone();

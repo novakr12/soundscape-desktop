@@ -5,7 +5,7 @@ use crate::icons::Icon;
 use soundscape_core::native::Track;
 use std::collections::{HashMap, HashSet};
 
-const FINDER_PAGES: [(&str, &str, &str, Icon); 10] = [
+const FINDER_PAGES: [(&str, &str, &str, Icon); 11] = [
     ("Recent", "library albums added", "albums:added", Icon::Home),
     (
         "Most played",
@@ -35,6 +35,12 @@ const FINDER_PAGES: [(&str, &str, &str, Icon); 10] = [
         Icon::Queue,
     ),
     (
+        "Offline",
+        "downloads cached albums playlists",
+        "@offline",
+        Icon::Queue,
+    ),
+    (
         "Devices",
         "connect transfer remote",
         "@devices",
@@ -53,6 +59,7 @@ pub(super) fn page_screen_for_key(key: &str) -> Screen {
         "@theater" => Screen::Theater,
         "@queue" => Screen::Queue,
         "@local" => Screen::LocalFiles,
+        "@offline" => Screen::Offline,
         "@devices" => Screen::Devices,
         "@settings" => Screen::Settings,
         node => Screen::Library(node.to_string()),

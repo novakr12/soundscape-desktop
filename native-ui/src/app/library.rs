@@ -98,6 +98,7 @@ impl App {
             self.sync_dynamic_accent();
         } else {
             self.covers.mark_failed(&key);
+            self.sync_dynamic_accent();
         }
         self.pump_cover_queue()
     }
@@ -220,6 +221,7 @@ impl App {
                             }
                         )
                     };
+                    let offline_subtitle = shared_artist.clone();
                     let mut meta_col = column![text(title).size(24)].spacing(4).width(Fill);
                     if let Some(artist) = shared_artist {
                         meta_col = meta_col.push(
@@ -283,6 +285,24 @@ impl App {
                             .padding([8, 14])
                             .on_press(Message::TogglePlaylistAddSongs),
                         );
+                    }
+                    if !song_pool.is_empty()
+                        && (is_playlist || self.nav.current_node.starts_with("album:"))
+                    {
+                        hero_actions = hero_actions.push(self.offline_action_button(
+                            crate::app::offline::OfflineGroupSpec {
+                                group_key: self.nav.current_node.clone(),
+                                kind: if is_playlist {
+                                    soundscape_core::native::OfflineGroupKind::Playlist
+                                } else {
+                                    soundscape_core::native::OfflineGroupKind::Album
+                                },
+                                title: title.to_string(),
+                                subtitle: offline_subtitle,
+                                cover: hero_cover.map(str::to_string),
+                                tracks: Arc::clone(song_pool),
+                            },
+                        ));
                     }
                     meta_col = meta_col.push(container(hero_actions).padding([6, 0]));
 

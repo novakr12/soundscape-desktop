@@ -679,6 +679,72 @@ pub async fn create_playlist_with_song(
     .await
 }
 
+#[derive(Debug, Clone)]
+pub struct QueuePlaylistSaved {
+    pub name: String,
+    pub saved: usize,
+    pub total: usize,
+    pub missing: usize,
+}
+
+pub async fn save_queue_playlist(
+    server: &Url,
+    token: &str,
+    name: &str,
+    tracks: &[Track],
+) -> Result<QueuePlaylistSaved, ApiError> {
+    let target = server::address(server, "/api/music/queue-playlist").map_err(ApiError::from)?;
+    let items: Vec<serde_json::Value> = tracks
+        .iter()
+        .take(500)
+        .map(|track| {
+            let mut obj = serde_json::json!({
+                "trackId": track.track_id,
+                "title": track.title,
+                "artist": track.artist,
+            });
+            if let Some(song_id) = &track.song_id {
+                obj["songId"] = serde_json::Value::String(song_id.clone());
+            }
+            obj
+        })
+        .collect();
+    let payload = serde_json::json!({ "name": name, "tracks": items });
+    let response = server::client()
+        .post(target)
+        .timeout(std::time::Duration::from_secs(30))
+        .header("authorization", format!("Token {token}"))
+        .json(&payload)
+        .send()
+        .await
+        .map_err(|_| ApiError::Message("Could not reach the Soundscape server.".into()))?;
+    let status = response.status();
+    if status.as_u16() == 401 || status.as_u16() == 403 {
+        return Err(ApiError::SignedOut);
+    }
+    let body: serde_json::Value = response
+        .json()
+        .await
+        .map_err(|_| ApiError::Message("Couldn't read the server's reply.".into()))?;
+    if !status.is_success() {
+        let message = body
+            .get("error")
+            .and_then(|v| v.as_str())
+            .unwrap_or("Couldn't save that playlist.");
+        return Err(ApiError::Message(message.to_string()));
+    }
+    Ok(QueuePlaylistSaved {
+        name: body
+            .get("name")
+            .and_then(|v| v.as_str())
+            .unwrap_or(name)
+            .to_string(),
+        saved: body.get("saved").and_then(|v| v.as_u64()).unwrap_or(0) as usize,
+        total: body.get("total").and_then(|v| v.as_u64()).unwrap_or(0) as usize,
+        missing: body.get("missing").and_then(|v| v.as_u64()).unwrap_or(0) as usize,
+    })
+}
+
 pub async fn remove_song_from_playlist(
     server: &Url,
     token: &str,

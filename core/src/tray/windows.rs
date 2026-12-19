@@ -268,6 +268,12 @@ pub fn refresh(app: &AppHandle) {
     }
 }
 
+pub fn recolor_launcher(_accent: Option<u32>) {}
+
+pub fn recolor_tray(accent: Option<u32>) {
+    recolor(accent);
+}
+
 pub fn recolor(accent: Option<u32>) {
     let Some(shared) = STATE.get() else {
         return;

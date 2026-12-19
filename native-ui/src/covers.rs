@@ -6,6 +6,13 @@ use std::time::{Duration, Instant};
 pub const MAX_COVERS: usize = 192;
 const FAILED_RETRY_SECS: u64 = 15;
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum CoverTintStatus {
+    Tint(Color),
+    Missing,
+    Pending,
+}
+
 #[derive(Default)]
 pub struct CoverCache {
     entries: HashMap<String, Handle>,
@@ -27,6 +34,26 @@ impl CoverCache {
 
     pub fn tint(&self, key: &str) -> Option<Color> {
         self.tints.get(key).copied()
+    }
+
+    pub fn tint_status(&self, key: &str) -> CoverTintStatus {
+        if key.is_empty() {
+            return CoverTintStatus::Missing;
+        }
+        if let Some(color) = self.tints.get(key).copied() {
+            return CoverTintStatus::Tint(color);
+        }
+        if self.entries.contains_key(key) {
+            return CoverTintStatus::Missing;
+        }
+        if self
+            .failed
+            .get(key)
+            .is_some_and(|at| at.elapsed() < Duration::from_secs(FAILED_RETRY_SECS))
+        {
+            return CoverTintStatus::Missing;
+        }
+        CoverTintStatus::Pending
     }
 
     pub fn pin(&mut self, key: Option<&str>) {
@@ -312,5 +339,25 @@ mod tests {
         let warm = extract_ambient_tint(&dark_with_ochre).expect("warm ochre tint");
         assert_ne!(warm, MONOCHROME_TINT_DARK);
         assert!(warm.r > warm.b && warm.g > warm.b);
+    }
+
+    #[test]
+    fn reports_cover_tint_status_for_pending_missing_and_loaded_keys() {
+        let mut cache = CoverCache::default();
+        assert_eq!(cache.tint_status(""), CoverTintStatus::Missing);
+        assert_eq!(cache.tint_status("unseen"), CoverTintStatus::Pending);
+
+        assert!(cache.request("unseen"));
+        assert_eq!(cache.tint_status("unseen"), CoverTintStatus::Pending);
+
+        let blue = Color::from_rgb(0.2, 0.5, 0.95);
+        cache.insert("tinted".into(), dummy_handle(1), Some(blue));
+        assert_eq!(cache.tint_status("tinted"), CoverTintStatus::Tint(blue));
+
+        cache.insert("no-tint".into(), dummy_handle(2), None);
+        assert_eq!(cache.tint_status("no-tint"), CoverTintStatus::Missing);
+
+        cache.mark_failed("failed");
+        assert_eq!(cache.tint_status("failed"), CoverTintStatus::Missing);
     }
 }

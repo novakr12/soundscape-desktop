@@ -126,6 +126,18 @@ impl App {
             Message::FinderLibraryLoaded(query, result) => {
                 self.on_finder_library_loaded(query, result)
             }
+            Message::FinderAlbumActionLoaded { action, tracks } => match tracks {
+                Ok(tracks) => {
+                    self.signed_out = false;
+                    self.apply_finder_tracks_action(tracks, action)
+                }
+                Err(err) => {
+                    if err.is_signed_out() {
+                        self.signed_out = true;
+                    }
+                    Task::none()
+                }
+            },
             Message::OpenArtist { name, cover } => {
                 let target = Screen::Artist { name: name.clone() };
                 push_history(
@@ -240,7 +252,8 @@ impl App {
             }
             Message::CoverLoaded(key, decoded) => self.on_cover_loaded(key, decoded),
             Message::PlayTracks(tracks, position) => self.on_play_tracks(tracks, position),
-            Message::EnqueueTrack(track, next) => {
+            Message::EnqueueTrack(mut track, next) => {
+                self.offline.store.hydrate_track(&mut track);
                 if self.player.is_some() {
                     self.send_command(Command::Enqueue(Box::new(track), next));
                     self.sync_player_state();
@@ -254,7 +267,9 @@ impl App {
                     return Task::none();
                 }
                 if self.player.is_some() {
-                    self.send_command(Command::EnqueueMany(tracks.to_vec(), next));
+                    let mut list = tracks.to_vec();
+                    self.offline.store.hydrate_tracks(&mut list);
+                    self.send_command(Command::EnqueueMany(list, next));
                     self.sync_player_state();
                     self.persist_queue();
                     return self.schedule_device_report();
@@ -608,6 +623,143 @@ impl App {
                 }
                 Task::none()
             }
+            Message::ToggleSaveQueuePlaylist => {
+                self.playlists.queue_save_open = !self.playlists.queue_save_open;
+                self.playlists.queue_save_error = None;
+                self.playlists.queue_save_notice = None;
+                if self.playlists.queue_save_open
+                    && self.playlists.queue_save_name.trim().is_empty()
+                    && let Some(seed) = &self.radio.active
+                {
+                    self.playlists.queue_save_name = format!("{} Radio", seed.label());
+                }
+                Task::none()
+            }
+            Message::QueueSaveNameChanged(value) => {
+                self.playlists.queue_save_name = value;
+                self.playlists.queue_save_error = None;
+                Task::none()
+            }
+            Message::SaveQueuePlaylistSubmitted => {
+                let name = self.playlists.queue_save_name.trim().to_string();
+                if name.is_empty() || self.queue_tracks.is_empty() || self.playlists.queue_saving {
+                    return Task::none();
+                }
+                let (Some(server_url), Some(tok)) = (self.server.clone(), self.token.clone())
+                else {
+                    return Task::none();
+                };
+                self.playlists.queue_saving = true;
+                self.playlists.queue_save_error = None;
+                self.playlists.queue_save_notice = None;
+                let tracks = self.queue_tracks.clone();
+                Task::perform(
+                    async move { api::save_queue_playlist(&server_url, &tok, &name, &tracks).await },
+                    Message::QueuePlaylistSavedResult,
+                )
+            }
+            Message::QueuePlaylistSavedResult(result) => {
+                self.playlists.queue_saving = false;
+                match result {
+                    Ok(saved) => {
+                        self.signed_out = false;
+                        self.playlists.queue_save_open = false;
+                        self.playlists.queue_save_name.clear();
+                        let summary = if saved.missing > 0 {
+                            format!(
+                                "Saved {} of {} songs to \"{}\" ({} not in Navidrome).",
+                                saved.saved, saved.total, saved.name, saved.missing
+                            )
+                        } else {
+                            format!(
+                                "Saved {} {} to \"{}\".",
+                                saved.saved,
+                                if saved.saved == 1 { "song" } else { "songs" },
+                                saved.name
+                            )
+                        };
+                        self.playlists.queue_save_notice = Some(summary);
+                        self.fetch_sidebar_playlists()
+                    }
+                    Err(err) => {
+                        if err.is_signed_out() {
+                            self.signed_out = true;
+                        }
+                        self.playlists.queue_save_error = Some(err.message().to_string());
+                        Task::none()
+                    }
+                }
+            }
+            Message::EqPresetPicked(name) => {
+                if let Some(preset) = soundscape_core::native::EQ_PRESETS
+                    .iter()
+                    .find(|p| p.name.eq_ignore_ascii_case(&name))
+                {
+                    let enable = self.playback.equalizer.on || preset.name != "Flat";
+                    self.playback.equalizer = Equalizer::new(enable, &preset.bands);
+                    return self.save_eq_and_push();
+                }
+                if let Some(saved) = self
+                    .config
+                    .eq_presets
+                    .iter()
+                    .find(|p| p.name.eq_ignore_ascii_case(&name))
+                {
+                    let eq = Equalizer::from_saved(soundscape_core::config::SavedEqualizer {
+                        on: true,
+                        bands: saved.bands,
+                    });
+                    self.playback.equalizer = eq;
+                    return self.save_eq_and_push();
+                }
+                Task::none()
+            }
+            Message::EqPresetNameChanged(value) => {
+                self.playback.eq_preset_input = value;
+                Task::none()
+            }
+            Message::SaveEqPreset => {
+                let name: String = self
+                    .playback
+                    .eq_preset_input
+                    .trim()
+                    .chars()
+                    .take(40)
+                    .collect();
+                if name.is_empty() || name.eq_ignore_ascii_case("Custom") {
+                    return Task::none();
+                }
+                if soundscape_core::native::EQ_PRESETS
+                    .iter()
+                    .any(|p| p.name.eq_ignore_ascii_case(&name))
+                {
+                    return Task::none();
+                }
+                let bands = self.playback.equalizer.to_saved().bands;
+                if let Some(existing) = self
+                    .config
+                    .eq_presets
+                    .iter_mut()
+                    .find(|p| p.name.eq_ignore_ascii_case(&name))
+                {
+                    existing.name = name;
+                    existing.bands = bands;
+                } else if self.config.eq_presets.len() < 20 {
+                    self.config
+                        .eq_presets
+                        .push(soundscape_core::config::SavedEqPreset { name, bands });
+                }
+                self.playback.eq_preset_input.clear();
+                keyring::save(&self.config, &self.dir, self.in_keyring);
+                Task::none()
+            }
+            Message::DeleteEqPreset(name) => {
+                self.config
+                    .eq_presets
+                    .retain(|p| !p.name.eq_ignore_ascii_case(&name));
+                keyring::save(&self.config, &self.dir, self.in_keyring);
+                Task::none()
+            }
             Message::ResetEq => {
                 self.playback.equalizer =
                     Equalizer::new(self.playback.equalizer.on, &[0.0; EQ_BAND_COUNT]);
@@ -658,7 +810,7 @@ impl App {
             Message::AccentPicked(hex) => {
                 self.config.icon_accent = (hex != DEFAULT_ACCENT).then_some(hex);
                 keyring::save(&self.config, &self.dir, self.in_keyring);
-                self.desktop.recolor(self.config.icon_accent);
+                self.desktop.recolor_launcher(self.config.icon_accent);
                 self.sync_dynamic_accent();
                 let icon = crate::app_icon(self.config.icon_accent);
                 window::latest().then(move |id| match (id, icon.clone()) {
@@ -670,6 +822,11 @@ impl App {
                 self.config.accent_from_cover = on;
                 keyring::save(&self.config, &self.dir, self.in_keyring);
                 self.sync_dynamic_accent();
+                Task::none()
+            }
+            Message::ToggleAccentTheme(on) => {
+                self.config.accent_theme = on;
+                keyring::save(&self.config, &self.dir, self.in_keyring);
                 Task::none()
             }
             Message::ToggleKeepRunning(on) => {
@@ -810,6 +967,29 @@ impl App {
             Message::LocalScrolled(offset_y, viewport_h) => {
                 self.on_local_scrolled(offset_y, viewport_h)
             }
+            Message::StartOfflineDownload {
+                group_key,
+                kind,
+                title,
+                subtitle,
+                cover,
+                tracks,
+            } => self.on_start_offline_download(crate::app::offline::OfflineGroupSpec {
+                group_key,
+                kind,
+                title,
+                subtitle,
+                cover,
+                tracks,
+            }),
+            Message::OfflineTrackDownloaded {
+                group_key,
+                track,
+                result,
+            } => self.on_offline_track_downloaded(group_key, track, result),
+            Message::CancelOfflineDownload => self.on_cancel_offline_download(),
+            Message::RemoveOfflineGroup(key) => self.on_remove_offline_group(key),
+            Message::RemoveAllOffline => self.on_remove_all_offline(),
             Message::Disconnect => self.on_disconnect(),
         }
     }

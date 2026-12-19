@@ -98,6 +98,14 @@
   </supports>
 
   <releases>
+    <release version="0.17.15" date="2026-12-19">
+      <description>
+        <ul>
+          <li>Live tray icon color syncing when "Match album cover color" is enabled</li>
+          <li>Offline cache core support, saved EQ preset config, and shared dynamic accent handling</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.17.14" date="2026-12-19">
       <description>
         <ul>

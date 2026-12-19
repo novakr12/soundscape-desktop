@@ -4,6 +4,7 @@ mod equalizer;
 mod events;
 mod local;
 mod model;
+mod offline;
 mod pipeline;
 mod player;
 mod queue;
@@ -16,7 +17,8 @@ mod waveform;
 
 use self::{engine::*, pipeline::*};
 pub use self::{
-    equalizer::*, local::*, model::*, player::*, queue::*, rules::*, spectrum::*, waveform::*,
+    equalizer::*, local::*, model::*, offline::*, player::*, queue::*, rules::*, spectrum::*,
+    waveform::*,
 };
 
 use crate::media::{Preview, UpNext};

@@ -156,7 +156,18 @@ pub fn init(saved_volume: Option<u8>, saved_equalizer: Option<SavedEqualizer>) {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct DynamicAccent {
+    active: bool,
+    accent: Option<u32>,
+}
+
 pub(super) static SETTINGS: Mutex<Settings> = Mutex::new(Settings::DEFAULT);
+static DYNAMIC_ACCENT: Mutex<DynamicAccent> = Mutex::new(DynamicAccent {
+    active: false,
+    accent: None,
+});
+static LAST_TRAY_ACCENT: Mutex<Option<Option<u32>>> = Mutex::new(None);
 
 pub(super) static SHUFFLE: AtomicBool = AtomicBool::new(false);
 
@@ -239,9 +250,15 @@ pub fn set_repeat(app: &AppHandle, mode: &str) -> bool {
 }
 
 pub(super) fn apply(app: &AppHandle, page: PageSettings) {
+    let dyn_accent = *DYNAMIC_ACCENT.locked();
     let (fresh, changed, eq_changed) = {
         let mut stored = SETTINGS.locked();
-        let fresh = stored.with(page);
+        let mut fresh = stored.with(page);
+        if dyn_accent.active
+            && let Some(cover_accent) = dyn_accent.accent
+        {
+            fresh.accent = cover_accent;
+        }
         let changed = *stored != fresh;
         let eq_changed = stored.equalizer != fresh.equalizer;
         *stored = fresh;
@@ -251,11 +268,17 @@ pub(super) fn apply(app: &AppHandle, page: PageSettings) {
     if state.config().visualizer != fresh.visualizer.on {
         state.update(|config| config.visualizer = fresh.visualizer.on);
     }
-    let icon = icon_accent(page.accent_icon, fresh.accent);
+    let icon = icon_accent(page.accent_icon, page.accent.unwrap_or(DEFAULT_ACCENT));
     if state.config().icon_accent != icon {
         state.update(|config| config.icon_accent = icon);
-        crate::tray::recolor(icon);
+        crate::tray::recolor_launcher(icon);
         app.host().icon(icon);
+        push_tray_accent(effective_tray_accent(
+            icon,
+            dyn_accent.active,
+            dyn_accent.active,
+            dyn_accent.accent,
+        ));
         crate::mini::wake();
     }
     let theme = theme_choice(page.theme);
@@ -269,6 +292,59 @@ pub(super) fn apply(app: &AppHandle, page: PageSettings) {
     }
     if eq_changed {
         save_equalizer_later(app, fresh.equalizer);
+    }
+}
+
+pub(super) fn apply_dynamic_accent(
+    app: &AppHandle,
+    accent: Option<u32>,
+    from_cover: bool,
+    cover_matched: bool,
+) {
+    let active = from_cover && cover_matched;
+    {
+        let mut dyn_accent = DYNAMIC_ACCENT.locked();
+        dyn_accent.active = active;
+        dyn_accent.accent = active.then_some(accent).flatten();
+    }
+    {
+        let mut stored = SETTINGS.locked();
+        if active {
+            stored.accent = accent.unwrap_or(DEFAULT_ACCENT);
+        } else if let Some(fallback) = accent {
+            stored.accent = fallback;
+        }
+    }
+    let static_icon = app.state::<AppState>().config().icon_accent;
+    push_tray_accent(effective_tray_accent(
+        static_icon,
+        from_cover,
+        cover_matched,
+        accent,
+    ));
+    crate::mini::wake();
+}
+
+fn push_tray_accent(accent: Option<u32>) {
+    let mut last = LAST_TRAY_ACCENT.locked();
+    if *last == Some(accent) {
+        return;
+    }
+    *last = Some(accent);
+    drop(last);
+    crate::tray::recolor_tray(accent);
+}
+
+pub fn effective_tray_accent(
+    static_icon: Option<u32>,
+    from_cover: bool,
+    cover_matched: bool,
+    cover_accent: Option<u32>,
+) -> Option<u32> {
+    if from_cover && cover_matched {
+        cover_accent.filter(|color| *color != DEFAULT_ACCENT)
+    } else {
+        static_icon
     }
 }
 

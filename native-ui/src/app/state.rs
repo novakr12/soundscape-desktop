@@ -6,7 +6,9 @@ use crate::app::{AlbumDetail, ArtistDetail, Screen, SongDetail};
 use crate::virtual_list::ListScroll;
 use iced::window;
 use soundscape_core::friends::Friend;
-use soundscape_core::native::{Equalizer, LocalScanResult, LocalTrack, Track, Visualizer};
+use soundscape_core::native::{
+    Equalizer, LocalScanResult, LocalTrack, OfflineGroupKind, OfflineStore, Track, Visualizer,
+};
 use soundscape_core::today::Today;
 use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
@@ -55,6 +57,11 @@ pub(super) struct PlaylistUiState {
     pub add_gen: u64,
     pub notice: Option<String>,
     pub notice_ticks: u8,
+    pub queue_save_open: bool,
+    pub queue_save_name: String,
+    pub queue_saving: bool,
+    pub queue_save_notice: Option<String>,
+    pub queue_save_error: Option<String>,
 }
 
 pub(super) struct FinderState {
@@ -124,6 +131,7 @@ pub(super) struct PlaybackPrefs {
     pub crossfade: f64,
     pub visualizer: Visualizer,
     pub equalizer: Equalizer,
+    pub eq_preset_input: String,
 }
 
 pub(super) struct DeviceSyncState {
@@ -351,6 +359,7 @@ pub(super) struct AccentTransition {
     from: iced::Color,
     started: Option<std::time::Instant>,
     pub logo_hex: u32,
+    pub cover_tint: Option<iced::Color>,
 }
 
 impl AccentTransition {
@@ -361,6 +370,7 @@ impl AccentTransition {
             from: initial,
             started: None,
             logo_hex: initial_hex,
+            cover_tint: None,
         }
     }
 
@@ -404,6 +414,51 @@ impl AccentTransition {
     }
 }
 
+pub(super) fn resolve_dynamic_accent(
+    accent_from_cover: bool,
+    fallback: iced::Color,
+    dark: bool,
+    status: Option<crate::covers::CoverTintStatus>,
+    previous_cover_tint: Option<iced::Color>,
+) -> (iced::Color, Option<iced::Color>) {
+    if !accent_from_cover {
+        return (fallback, None);
+    }
+    match status {
+        Some(crate::covers::CoverTintStatus::Tint(tint)) => (
+            crate::covers::resolve_tint_for_theme(tint, dark),
+            Some(tint),
+        ),
+        Some(crate::covers::CoverTintStatus::Pending) => match previous_cover_tint {
+            Some(tint) => (
+                crate::covers::resolve_tint_for_theme(tint, dark),
+                Some(tint),
+            ),
+            None => (fallback, None),
+        },
+        Some(crate::covers::CoverTintStatus::Missing) | None => (fallback, None),
+    }
+}
+
+pub(super) struct OfflineDownloadJob {
+    pub group_key: String,
+    pub kind: OfflineGroupKind,
+    pub title: String,
+    pub subtitle: Option<String>,
+    pub cover: Option<String>,
+    pub tracks: Vec<Track>,
+    pub completed: usize,
+    pub failed: usize,
+    pub total: usize,
+    pub next_index: usize,
+}
+
+pub(super) struct OfflineState {
+    pub store: OfflineStore,
+    pub job: Option<OfflineDownloadJob>,
+    pub status: Option<String>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::AccentTransition;
@@ -435,5 +490,79 @@ mod tests {
         assert!(!anim.step(start + Duration::from_millis(600)));
         assert_eq!(anim.current, green);
         assert!(!anim.is_animating());
+    }
+
+    #[test]
+    fn holds_previous_cover_tint_while_next_cover_is_pending() {
+        use super::resolve_dynamic_accent;
+        use crate::covers::{CoverTintStatus, MONOCHROME_TINT_DARK, MONOCHROME_TINT_LIGHT};
+
+        let fallback = Color::from_rgb(0.11, 0.72, 0.33);
+        let red = Color::from_rgb(0.9, 0.2, 0.2);
+
+        // Hold previous tint while loading
+        assert_eq!(
+            resolve_dynamic_accent(
+                true,
+                fallback,
+                true,
+                Some(CoverTintStatus::Pending),
+                Some(red)
+            ),
+            (red, Some(red))
+        );
+        // Re-resolve monochrome tint for light theme while pending
+        assert_eq!(
+            resolve_dynamic_accent(
+                true,
+                fallback,
+                false,
+                Some(CoverTintStatus::Pending),
+                Some(MONOCHROME_TINT_DARK),
+            ),
+            (MONOCHROME_TINT_LIGHT, Some(MONOCHROME_TINT_DARK))
+        );
+        // No previous tint falls back
+        assert_eq!(
+            resolve_dynamic_accent(true, fallback, true, Some(CoverTintStatus::Pending), None),
+            (fallback, None)
+        );
+        // New tint replaces immediately
+        let blue = Color::from_rgb(0.2, 0.5, 0.95);
+        assert_eq!(
+            resolve_dynamic_accent(
+                true,
+                fallback,
+                true,
+                Some(CoverTintStatus::Tint(blue)),
+                Some(red),
+            ),
+            (blue, Some(blue))
+        );
+        // Missing, None, or disabled clears back to fallback
+        assert_eq!(
+            resolve_dynamic_accent(
+                true,
+                fallback,
+                true,
+                Some(CoverTintStatus::Missing),
+                Some(red)
+            ),
+            (fallback, None)
+        );
+        assert_eq!(
+            resolve_dynamic_accent(true, fallback, true, None, Some(red)),
+            (fallback, None)
+        );
+        assert_eq!(
+            resolve_dynamic_accent(
+                false,
+                fallback,
+                true,
+                Some(CoverTintStatus::Tint(blue)),
+                Some(red)
+            ),
+            (fallback, None)
+        );
     }
 }

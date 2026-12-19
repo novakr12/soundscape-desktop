@@ -30,6 +30,13 @@ pub struct SavedEqualizer {
     pub bands: [i16; 10],
 }
 
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+pub struct SavedEqPreset {
+    pub name: String,
+    #[serde(default)]
+    pub bands: [i16; 10],
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 pub struct Config {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -114,12 +121,16 @@ pub struct Config {
     pub icon_accent: Option<u32>,
     #[serde(default, skip_serializing_if = "is_false")]
     pub accent_from_cover: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub accent_theme: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub volume: Option<u8>,
     #[serde(default, skip_serializing_if = "is_false")]
     pub muted: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub equalizer: Option<SavedEqualizer>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub eq_presets: Vec<SavedEqPreset>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub theme: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -192,9 +203,11 @@ impl Default for Config {
             crossfade: 0,
             icon_accent: None,
             accent_from_cover: false,
+            accent_theme: false,
             volume: None,
             muted: false,
             equalizer: None,
+            eq_presets: Vec::new(),
             theme: None,
             local_dirs: Vec::new(),
         }
@@ -301,7 +314,9 @@ mod tests {
         assert!(config.visualizer_bars.is_none());
         assert!(config.volume.is_none() && !config.muted);
         assert!(!config.accent_from_cover);
+        assert!(!config.accent_theme);
         assert!(config.equalizer.is_none());
+        assert!(config.eq_presets.is_empty());
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -321,10 +336,15 @@ mod tests {
             volume: Some(15),
             muted: true,
             accent_from_cover: true,
+            accent_theme: true,
             equalizer: Some(SavedEqualizer {
                 on: true,
                 bands: [50, 45, 35, 20, 5, 0, -5, -10, 15, 25],
             }),
+            eq_presets: vec![SavedEqPreset {
+                name: "Headphones".into(),
+                bands: [30, 20, 0, 0, -10, 0, 10, 20, 25, 15],
+            }],
             ..Config::default()
         };
         config.players.insert("firefox".into(), true);

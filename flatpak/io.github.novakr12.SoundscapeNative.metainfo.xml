@@ -34,6 +34,16 @@
   <content_rating type="oars-1.1" />
 
   <releases>
+    <release version="0.1.16" date="2026-12-19">
+      <description>
+        <ul>
+          <li>Offline album and playlist caching with automatic local playback and an Offline library view</li>
+          <li>Built-in and custom saved equalizer presets plus Save Queue as Playlist</li>
+          <li>Subtle "Tint theme to accent" option and album quick-play/queue actions in the fuzzy finder</li>
+          <li>Live tray icon color syncing with "Match album cover color" and flicker-free fast-skipping</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.1.15" date="2026-12-19">
       <description>
         <ul>

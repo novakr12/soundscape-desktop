@@ -172,6 +172,11 @@ impl App {
                 self.nav.screen == Screen::LocalFiles,
             ),
             (
+                "Offline",
+                Screen::Offline,
+                self.nav.screen == Screen::Offline,
+            ),
+            (
                 "Now Playing",
                 Screen::Theater,
                 self.nav.screen == Screen::Theater,
@@ -200,6 +205,8 @@ impl App {
                 format!("{label} ({})", self.queue_tracks.len())
             } else if matches!(target, Screen::LocalFiles) && !self.local.tracks.is_empty() {
                 format!("{label} ({})", self.local.tracks.len())
+            } else if matches!(target, Screen::Offline) && self.offline.store.total_tracks() > 0 {
+                format!("{label} ({})", self.offline.store.total_tracks())
             } else if matches!(target, Screen::Devices) && other_devices > 0 {
                 format!("{label} ({other_devices})")
             } else {

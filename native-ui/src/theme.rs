@@ -24,13 +24,102 @@ pub fn color_to_hex(color: Color) -> u32 {
     (r << 16) | (g << 8) | b
 }
 
-pub fn soundscape_theme_color(dark: bool, accent: Color) -> Theme {
+pub struct TintedPalette {
+    pub background: Color,
+    pub surface: Color,
+    pub text: Color,
+    pub muted: Color,
+}
+
+fn rgb_to_hsl(color: Color) -> (f32, f32, f32) {
+    let max = color.r.max(color.g).max(color.b);
+    let min = color.r.min(color.g).min(color.b);
+    let l = (max + min) * 0.5;
+    let d = max - min;
+    if d == 0.0 {
+        return (0.0, 0.0, l);
+    }
+    let s = if l > 0.5 {
+        d / (2.0 - max - min)
+    } else {
+        d / (max + min)
+    };
+    let h = if (max - color.r).abs() < f32::EPSILON {
+        (color.g - color.b) / d + if color.g < color.b { 6.0 } else { 0.0 }
+    } else if (max - color.g).abs() < f32::EPSILON {
+        (color.b - color.r) / d + 2.0
+    } else {
+        (color.r - color.g) / d + 4.0
+    };
+    (h * 60.0, s, l)
+}
+
+fn hsl_to_color(h: f32, s: f32, l: f32) -> Color {
+    let c = (1.0 - (2.0 * l - 1.0).abs()) * s;
+    let x = c * (1.0 - (((h / 60.0) % 2.0) - 1.0).abs());
+    let m = l - c * 0.5;
+    let (r, g, b) = if h < 60.0 {
+        (c, x, 0.0)
+    } else if h < 120.0 {
+        (x, c, 0.0)
+    } else if h < 180.0 {
+        (0.0, c, x)
+    } else if h < 240.0 {
+        (0.0, x, c)
+    } else if h < 300.0 {
+        (x, 0.0, c)
+    } else {
+        (c, 0.0, x)
+    };
+    Color::from_rgb(
+        (r + m).clamp(0.0, 1.0),
+        (g + m).clamp(0.0, 1.0),
+        (b + m).clamp(0.0, 1.0),
+    )
+}
+
+fn is_tinted_bg(bg: Color) -> bool {
+    (bg.r - bg.g).abs() > 0.002 || (bg.g - bg.b).abs() > 0.002
+}
+
+pub fn tinted_palette(dark: bool, accent: Color) -> Option<TintedPalette> {
+    let (h, s, _) = rgb_to_hsl(accent);
+    if s < 0.10 {
+        return None;
+    }
     if dark {
+        Some(TintedPalette {
+            background: hsl_to_color(h, (s * 0.42).min(0.30), 0.075),
+            surface: hsl_to_color(h, (s * 0.36).min(0.26), 0.108),
+            text: hsl_to_color(h, (s * 0.14).min(0.10), 0.94),
+            muted: hsl_to_color(h, (s * 0.18).min(0.14), 0.66),
+        })
+    } else {
+        Some(TintedPalette {
+            background: hsl_to_color(h, (s * 0.45).min(0.36), 0.965),
+            surface: hsl_to_color(h, (s * 0.40).min(0.30), 0.935),
+            text: hsl_to_color(h, (s * 0.20).min(0.16), 0.085),
+            muted: hsl_to_color(h, (s * 0.22).min(0.18), 0.34),
+        })
+    }
+}
+
+pub fn soundscape_theme_color(dark: bool, accent: Color, tinted: bool) -> Theme {
+    let tp = tinted.then(|| tinted_palette(dark, accent)).flatten();
+    if dark {
+        let (name, background, text) = match tp {
+            Some(p) => ("Soundscape Dark Tinted", p.background, p.text),
+            None => (
+                "Soundscape Dark",
+                Color::from_rgb8(0x11, 0x11, 0x11),
+                Color::from_rgb8(0xee, 0xee, 0xee),
+            ),
+        };
         Theme::custom(
-            "Soundscape Dark",
+            name,
             Palette {
-                background: Color::from_rgb8(0x11, 0x11, 0x11),
-                text: Color::from_rgb8(0xee, 0xee, 0xee),
+                background,
+                text,
                 primary: accent,
                 success: accent,
                 warning: Color::from_rgb8(0xe0, 0xa8, 0x2e),
@@ -38,11 +127,19 @@ pub fn soundscape_theme_color(dark: bool, accent: Color) -> Theme {
             },
         )
     } else {
+        let (name, background, text) = match tp {
+            Some(p) => ("Soundscape Light Tinted", p.background, p.text),
+            None => (
+                "Soundscape Light",
+                Color::from_rgb8(0xff, 0xff, 0xff),
+                Color::from_rgb8(0x11, 0x11, 0x11),
+            ),
+        };
         Theme::custom(
-            "Soundscape Light",
+            name,
             Palette {
-                background: Color::from_rgb8(0xff, 0xff, 0xff),
-                text: Color::from_rgb8(0x11, 0x11, 0x11),
+                background,
+                text,
                 primary: accent,
                 success: accent,
                 warning: Color::from_rgb8(0xb5, 0x74, 0x12),
@@ -71,7 +168,13 @@ pub fn accent_fg(accent: Color) -> Color {
 
 pub fn surface_color(theme: &Theme) -> Color {
     let p = theme.palette();
-    if p.background.r < 0.5 {
+    let dark = p.background.r < 0.5;
+    if is_tinted_bg(p.background)
+        && let Some(tp) = tinted_palette(dark, p.primary)
+    {
+        return tp.surface;
+    }
+    if dark {
         Color::from_rgb8(0x17, 0x17, 0x17)
     } else {
         Color::from_rgb8(0xfa, 0xfa, 0xfa)
@@ -80,7 +183,13 @@ pub fn surface_color(theme: &Theme) -> Color {
 
 pub fn muted_color(theme: &Theme) -> Color {
     let p = theme.palette();
-    if p.background.r < 0.5 {
+    let dark = p.background.r < 0.5;
+    if is_tinted_bg(p.background)
+        && let Some(tp) = tinted_palette(dark, p.primary)
+    {
+        return tp.muted;
+    }
+    if dark {
         Color::from_rgb8(0x99, 0x99, 0x99)
     } else {
         Color::from_rgb8(0x66, 0x66, 0x66)
@@ -480,5 +589,50 @@ mod tests {
     fn converts_colors_back_to_hex() {
         assert_eq!(color_to_hex(rgb(DEFAULT_ACCENT)), DEFAULT_ACCENT);
         assert_eq!(color_to_hex(rgb(0xec4899)), 0xec4899);
+    }
+
+    #[test]
+    fn tinted_palette_keeps_high_contrast_and_skips_monochrome() {
+        let luminance = |c: Color| {
+            let lin = |ch: f32| {
+                if ch <= 0.04045 {
+                    ch / 12.92
+                } else {
+                    ((ch + 0.055) / 1.055).powf(2.4)
+                }
+            };
+            0.2126 * lin(c.r) + 0.7152 * lin(c.g) + 0.0722 * lin(c.b)
+        };
+        let contrast = |a: Color, b: Color| {
+            let (la, lb) = (luminance(a), luminance(b));
+            let (hi, lo) = if la > lb { (la, lb) } else { (lb, la) };
+            (hi + 0.05) / (lo + 0.05)
+        };
+
+        let presets = [
+            DEFAULT_ACCENT,
+            0x14b8a6,
+            0x3b82f6,
+            0x8b5cf6,
+            0xec4899,
+            0xef4444,
+            0xf97316,
+            0xeab308,
+        ];
+        for hex in presets {
+            for dark in [true, false] {
+                let tp = tinted_palette(dark, rgb(hex)).expect("preset should tint");
+                assert!(contrast(tp.text, tp.background) >= 10.0);
+                assert!(contrast(tp.text, tp.surface) >= 10.0);
+                assert!(contrast(tp.muted, tp.background) >= 4.5);
+                assert!(contrast(tp.muted, tp.surface) >= 4.5);
+                let theme = soundscape_theme_color(dark, rgb(hex), true);
+                assert_eq!(surface_color(&theme), tp.surface);
+                assert_eq!(muted_color(&theme), tp.muted);
+            }
+        }
+        assert!(tinted_palette(true, rgb(0xc8c8d0)).is_none());
+        assert!(tinted_palette(false, rgb(0x52525b)).is_none());
+        assert!(tinted_palette(true, rgb(0x808080)).is_none());
     }
 }

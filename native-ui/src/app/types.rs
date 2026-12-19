@@ -1,6 +1,6 @@
 use crate::api::{
-    ApiError, FinderResponse, LibraryPage, LyricsState, PlaylistSummary, RadioSeed, RemoteCommand,
-    RemoteDevice,
+    ApiError, FinderResponse, LibraryPage, LyricsState, PlaylistSummary, QueuePlaylistSaved,
+    RadioSeed, RemoteCommand, RemoteDevice,
 };
 use crate::app::devices;
 use crate::app::settings::{BounceChoice, CrossfadeChoice, StyleChoice};
@@ -8,7 +8,7 @@ use crate::app::state::LocalTab;
 use iced::keyboard;
 use iced::window;
 use soundscape_core::friends::Friend;
-use soundscape_core::native::{LocalScanResult, SleepSnapshot, Track};
+use soundscape_core::native::{LocalScanResult, OfflineGroupKind, SleepSnapshot, Track};
 use soundscape_core::today::Today;
 use std::sync::Arc;
 use url::Url;
@@ -78,6 +78,7 @@ pub enum Screen {
     Theater,
     Queue,
     LocalFiles,
+    Offline,
     Devices,
     Settings,
 }
@@ -171,6 +172,10 @@ pub enum Message {
     FinderSearchRun(String),
     FinderLoaded(String, Result<FinderResponse, ApiError>),
     FinderLibraryLoaded(String, Result<LibraryPage, ApiError>),
+    FinderAlbumActionLoaded {
+        action: FinderAction,
+        tracks: Result<Arc<[Track]>, ApiError>,
+    },
     OpenArtist {
         name: String,
         cover: Option<String>,
@@ -267,6 +272,10 @@ pub enum Message {
     QueueJump(usize),
     QueueMove(usize, usize),
     QueueRemove(usize),
+    ToggleSaveQueuePlaylist,
+    QueueSaveNameChanged(String),
+    SaveQueuePlaylistSubmitted,
+    QueuePlaylistSavedResult(Result<QueuePlaylistSaved, ApiError>),
     StartRadio(RadioSeed),
     StopRadio,
     RadioStarted {
@@ -283,6 +292,10 @@ pub enum Message {
     CrossfadePicked(CrossfadeChoice),
     ToggleEqualizer(bool),
     EqBandChanged(usize, f64),
+    EqPresetPicked(String),
+    EqPresetNameChanged(String),
+    SaveEqPreset,
+    DeleteEqPreset(String),
     ResetEq,
     ToggleVisualizer(bool),
     VisualizerStylePicked(StyleChoice),
@@ -292,6 +305,7 @@ pub enum Message {
     SleepPicked(SleepChoice),
     AccentPicked(u32),
     ToggleAccentFromCover(bool),
+    ToggleAccentTheme(bool),
     ToggleKeepRunning(bool),
     ToggleAutostart(bool),
     AutostartApplied(Result<bool, String>),
@@ -322,5 +336,21 @@ pub enum Message {
     LibraryScrolled(f32, f32),
     QueueScrolled(f32, f32),
     LocalScrolled(f32, f32),
+    StartOfflineDownload {
+        group_key: String,
+        kind: OfflineGroupKind,
+        title: String,
+        subtitle: Option<String>,
+        cover: Option<String>,
+        tracks: Arc<[Track]>,
+    },
+    OfflineTrackDownloaded {
+        group_key: String,
+        track: Box<Track>,
+        result: Result<(String, u64), String>,
+    },
+    CancelOfflineDownload,
+    RemoveOfflineGroup(String),
+    RemoveAllOffline,
     Disconnect,
 }

@@ -2,7 +2,7 @@
 %global _lto_cflags %{nil}
 
 Name:           soundscape-desktop
-Version:        0.17.15
+Version:        0.17.16
 Release:        1%{?dist}
 Summary:        Desktop app and scrobbler for your Soundscape server
 
@@ -106,6 +106,9 @@ desktop-file-validate \
 %{_datadir}/icons/hicolor/512x512/apps/io.github.novakr12.SoundscapeDesktop.png
 
 %changelog
+* Sun Dec 20 2026 novakr12 <novakr12@users.noreply.github.com> - 0.17.16-1
+- Add debounced .desktop launcher icon syncing with Match album cover color and serialize launcher icon writes (0.17.16)
+
 * Sat Dec 19 2026 novakr12 <novakr12@users.noreply.github.com> - 0.17.15-1
 - Add live tray icon color syncing with Match album cover color, offline cache core module, saved EQ preset config, and shared dynamic accent handling (0.17.15)
 

@@ -41,13 +41,24 @@ pub fn icons(accent: Option<u32>) -> Vec<Icon> {
         .collect()
 }
 
+const DYNAMIC_LAUNCHER_DEBOUNCE: std::time::Duration = std::time::Duration::from_millis(400);
+
 pub fn recolor_launcher(accent: Option<u32>) {
-    async_runtime::spawn(async move {
-        let _ = tokio::task::spawn_blocking(move || {
-            super::launcher::sync_launcher_icon(crate::IDENTIFIER, "soundscape", accent);
-        })
-        .await;
-    });
+    super::launcher::schedule_launcher_icon(
+        crate::IDENTIFIER,
+        "soundscape",
+        accent,
+        std::time::Duration::ZERO,
+    );
+}
+
+pub fn recolor_launcher_debounced(accent: Option<u32>) {
+    super::launcher::schedule_launcher_icon(
+        crate::IDENTIFIER,
+        "soundscape",
+        accent,
+        DYNAMIC_LAUNCHER_DEBOUNCE,
+    );
 }
 
 pub fn recolor_tray(accent: Option<u32>) {

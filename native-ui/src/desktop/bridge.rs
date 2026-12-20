@@ -261,20 +261,29 @@ impl DesktopBridge {
 
     #[cfg(target_os = "linux")]
     pub fn recolor_launcher(&self, accent: Option<u32>) {
-        soundscape_core::host::async_runtime::spawn(async move {
-            let _ = tokio::task::spawn_blocking(move || {
-                soundscape_core::tray::sync_launcher_icon(
-                    INSTANCE_BUS,
-                    "soundscape-native",
-                    accent,
-                );
-            })
-            .await;
-        });
+        soundscape_core::tray::schedule_launcher_icon(
+            INSTANCE_BUS,
+            "soundscape-native",
+            accent,
+            std::time::Duration::ZERO,
+        );
     }
 
     #[cfg(not(target_os = "linux"))]
     pub fn recolor_launcher(&self, _accent: Option<u32>) {}
+
+    #[cfg(target_os = "linux")]
+    pub fn recolor_launcher_debounced(&self, accent: Option<u32>) {
+        soundscape_core::tray::schedule_launcher_icon(
+            INSTANCE_BUS,
+            "soundscape-native",
+            accent,
+            std::time::Duration::from_millis(400),
+        );
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    pub fn recolor_launcher_debounced(&self, _accent: Option<u32>) {}
 
     #[cfg(target_os = "linux")]
     pub fn recolor_tray(&self, accent: Option<u32>) {

@@ -218,7 +218,7 @@ impl App {
                         .color(muted),
                 );
             }
-            body = body.push(container(lcol).padding(14).style(theme::card));
+            body = body.push(container(lcol).width(Fill).padding(14).style(theme::card));
         }
 
         if !detail.related.is_empty() {
@@ -253,9 +253,9 @@ impl App {
         Task::perform(
             async move {
                 let query = format!("{} {}", track.artist, track.title);
-                let (finder_res, artist_lib_res, lyrics_state) = tokio::join!(
+                let (finder_res, artist_page_res, lyrics_state) = tokio::join!(
                     api::fetch_finder(&server_url, &tok, &query),
-                    api::search_library(&server_url, &tok, &track.artist),
+                    api::fetch_artist_by_name(&server_url, &tok, &track.artist),
                     api::fetch_lyrics(&server_url, &tok, &track),
                 );
                 let finder = finder_res.unwrap_or_default();
@@ -287,19 +287,58 @@ impl App {
                     resolved_track.cover = finder_match.and_then(|s| s.cover.clone());
                 }
 
-                let related: Vec<Track> = artist_lib_res
+                let mut related: Vec<Track> = artist_page_res
                     .map(|page| {
-                        page.items
-                            .into_iter()
-                            .filter_map(|item| match item {
-                                LibraryItem::Song { track } => Some(track.into_native()),
-                                LibraryItem::Folder { .. } => None,
-                            })
-                            .filter(|t| t.track_id != resolved_track.track_id)
-                            .take(16)
-                            .collect()
+                        let songs = page.items.into_iter().filter_map(|item| match item {
+                            LibraryItem::Song { track } => Some(track.into_native()),
+                            LibraryItem::Folder { .. } => None,
+                        });
+                        super::filter_related_tracks(
+                            songs,
+                            &resolved_track.track_id,
+                            &resolved_track.artist,
+                            16,
+                        )
                     })
                     .unwrap_or_default();
+
+                if related.is_empty() {
+                    let album_name = resolved_track.album.as_deref().filter(|a| !a.is_empty());
+                    let (search_res, album_res) = match album_name {
+                        Some(album) => {
+                            let (s, a) = tokio::join!(
+                                api::search_library(&server_url, &tok, &resolved_track.artist),
+                                api::fetch_album_by_name(
+                                    &server_url,
+                                    &tok,
+                                    &resolved_track.artist,
+                                    album,
+                                ),
+                            );
+                            (s.ok(), a.ok())
+                        }
+                        None => (
+                            api::search_library(&server_url, &tok, &resolved_track.artist)
+                                .await
+                                .ok(),
+                            None,
+                        ),
+                    };
+                    let mut fallback_songs = Vec::new();
+                    for page in [search_res, album_res].into_iter().flatten() {
+                        for item in page.items {
+                            if let LibraryItem::Song { track } = item {
+                                fallback_songs.push(track.into_native());
+                            }
+                        }
+                    }
+                    related = super::filter_related_tracks(
+                        fallback_songs,
+                        &resolved_track.track_id,
+                        &resolved_track.artist,
+                        16,
+                    );
+                }
 
                 Ok(SongDetail {
                     track: resolved_track,

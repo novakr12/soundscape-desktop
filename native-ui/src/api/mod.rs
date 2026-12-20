@@ -5,11 +5,11 @@ mod types;
 
 pub use client::{
     QueuePlaylistSaved, add_song_to_playlist, create_playlist, create_playlist_with_song,
-    decode_local_waveform, fetch_album_by_name, fetch_cover_rgba, fetch_devices, fetch_finder,
-    fetch_library, fetch_loved, fetch_lyrics, fetch_playlist_summaries, fetch_radio,
-    fetch_waveform, leave_device, load_local_cover_rgba, parse_lrc_lyrics,
-    remove_song_from_playlist, report_device, save_queue_playlist, search_library,
-    send_device_command, set_loved, take_device_commands, validate_connection,
+    decode_local_waveform, fetch_album_by_name, fetch_artist_by_name, fetch_cover_rgba,
+    fetch_devices, fetch_finder, fetch_library, fetch_loved, fetch_lyrics,
+    fetch_playlist_summaries, fetch_radio, fetch_waveform, leave_device, load_local_cover_rgba,
+    parse_lrc_lyrics, remove_song_from_playlist, report_device, save_queue_playlist,
+    search_library, send_device_command, set_loved, take_device_commands, validate_connection,
 };
 pub use types::{
     ApiError, ApiTrack, FinderArtist, FinderLibrarySong, FinderResponse, FinderSong, HandedTrack,

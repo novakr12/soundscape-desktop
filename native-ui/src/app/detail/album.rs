@@ -249,10 +249,9 @@ impl App {
                                 ..
                             } = item
                                 && folder_title.eq_ignore_ascii_case(&title)
-                                && subtitle.as_deref().is_some_and(|sub| {
-                                    sub.eq_ignore_ascii_case(&artist)
-                                        || sub.to_lowercase().contains(&artist.to_lowercase())
-                                })
+                                && subtitle
+                                    .as_deref()
+                                    .is_some_and(|sub| super::matches_artist_name(sub, &artist))
                             {
                                 matched_node = Some((node, folder_cover));
                                 break;
@@ -297,7 +296,7 @@ impl App {
                             t.album
                                 .as_deref()
                                 .is_some_and(|a| a.eq_ignore_ascii_case(&title))
-                                && t.artist.eq_ignore_ascii_case(&artist)
+                                && super::matches_artist_name(&t.artist, &artist)
                         })
                         .cloned()
                         .collect();

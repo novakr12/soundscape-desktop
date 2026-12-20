@@ -810,9 +810,11 @@ impl App {
             Message::AccentPicked(hex) => {
                 self.config.icon_accent = (hex != DEFAULT_ACCENT).then_some(hex);
                 keyring::save(&self.config, &self.dir, self.in_keyring);
-                self.desktop.recolor_launcher(self.config.icon_accent);
                 self.sync_dynamic_accent();
-                let icon = crate::app_icon(self.config.icon_accent);
+                let active_icon =
+                    (self.accent.logo_hex != DEFAULT_ACCENT).then_some(self.accent.logo_hex);
+                self.desktop.recolor_launcher(active_icon);
+                let icon = crate::app_icon(active_icon);
                 window::latest().then(move |id| match (id, icon.clone()) {
                     (Some(wid), Some(ic)) => window::set_icon(wid, ic),
                     _ => Task::none(),
@@ -822,7 +824,14 @@ impl App {
                 self.config.accent_from_cover = on;
                 keyring::save(&self.config, &self.dir, self.in_keyring);
                 self.sync_dynamic_accent();
-                Task::none()
+                let active_icon =
+                    (self.accent.logo_hex != DEFAULT_ACCENT).then_some(self.accent.logo_hex);
+                self.desktop.recolor_launcher(active_icon);
+                let icon = crate::app_icon(active_icon);
+                window::latest().then(move |id| match (id, icon.clone()) {
+                    (Some(wid), Some(ic)) => window::set_icon(wid, ic),
+                    _ => Task::none(),
+                })
             }
             Message::ToggleAccentTheme(on) => {
                 self.config.accent_theme = on;

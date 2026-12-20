@@ -232,13 +232,16 @@ impl App {
         let key_name = name.clone();
         Task::perform(
             async move {
-                let (finder_res, lib_res, albums_res) = tokio::join!(
+                let (finder_res, artist_page_res, albums_res) = tokio::join!(
                     api::fetch_finder(&server_url, &tok, &name),
-                    api::search_library(&server_url, &tok, &name),
+                    api::fetch_artist_by_name(&server_url, &tok, &name),
                     api::fetch_library(&server_url, &tok, "albums:album"),
                 );
                 let finder = finder_res.unwrap_or_default();
-                let lib_page = lib_res?;
+                let lib_page = match artist_page_res {
+                    Ok(page) if !page.items.is_empty() => page,
+                    _ => api::search_library(&server_url, &tok, &name).await?,
+                };
                 let matched_artist = find_matching_artist(&finder.artists, &name);
 
                 let mut lib_album_nodes: HashMap<String, String> = HashMap::new();
@@ -256,15 +259,12 @@ impl App {
                         }
                         LibraryItem::Folder { .. } => None,
                     })
-                    .filter(|t| {
-                        t.artist.eq_ignore_ascii_case(&name)
-                            || t.artist.to_lowercase().contains(&name.to_lowercase())
-                    })
+                    .filter(|t| super::matches_artist_name(&t.artist, &name))
                     .collect();
                 let finder_songs: Vec<Track> = finder
                     .songs
                     .iter()
-                    .filter(|s| s.artist.eq_ignore_ascii_case(&name))
+                    .filter(|s| super::matches_artist_name(&s.artist, &name))
                     .map(api::FinderSong::to_native)
                     .collect();
                 songs = merge_finder_tracks(&songs, &finder_songs);
@@ -280,10 +280,9 @@ impl App {
                             cover: folder_cover,
                             ..
                         } = item
-                            && subtitle.as_deref().is_some_and(|sub| {
-                                sub.eq_ignore_ascii_case(&name)
-                                    || sub.to_lowercase().contains(&name.to_lowercase())
-                            })
+                            && subtitle
+                                .as_deref()
+                                .is_some_and(|sub| super::matches_artist_name(sub, &name))
                         {
                             let norm = title.to_lowercase();
                             if seen_albums.insert(norm) {
@@ -298,7 +297,7 @@ impl App {
                     }
                 }
                 for a in &finder.albums {
-                    if a.artist.eq_ignore_ascii_case(&name)
+                    if super::matches_artist_name(&a.artist, &name)
                         && seen_albums.insert(a.title.to_lowercase())
                     {
                         let norm = a.title.to_lowercase();

@@ -1,9 +1,15 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
 
 const ICON_SVG: &str = include_str!("../../../icons/icon.svg");
 pub(super) const OVERRIDE_MARKER: &str = "X-Soundscape-Icon-Override=true";
+
+static LAUNCHER_LOCK: Mutex<()> = Mutex::new(());
+static LAUNCHER_GEN: AtomicU64 = AtomicU64::new(0);
 
 fn shade(hex: u32, darker: bool) -> String {
     let channels = [(hex >> 16) & 0xff, (hex >> 8) & 0xff, hex & 0xff].map(|c| {
@@ -184,7 +190,7 @@ fn resolve_system_data_dirs(data_home: &Path) -> Vec<PathBuf> {
     dirs
 }
 
-pub fn sync_launcher_icon(app_id: &str, dir_name: &str, accent: Option<u32>) {
+fn sync_launcher_icon_locked(app_id: &str, dir_name: &str, accent: Option<u32>) {
     if crate::autostart::in_flatpak() {
         return;
     }
@@ -201,4 +207,33 @@ pub fn sync_launcher_icon(app_id: &str, dir_name: &str, accent: Option<u32>) {
             .stderr(Stdio::null())
             .spawn();
     }
+}
+
+pub fn sync_launcher_icon(app_id: &str, dir_name: &str, accent: Option<u32>) {
+    let _guard = LAUNCHER_LOCK.lock().unwrap_or_else(|err| err.into_inner());
+    sync_launcher_icon_locked(app_id, dir_name, accent);
+}
+
+pub fn schedule_launcher_icon(
+    app_id: &'static str,
+    dir_name: &'static str,
+    accent: Option<u32>,
+    delay: Duration,
+) {
+    let generation = LAUNCHER_GEN.fetch_add(1, Ordering::AcqRel) + 1;
+    crate::host::async_runtime::spawn(async move {
+        if !delay.is_zero() {
+            tokio::time::sleep(delay).await;
+        }
+        if LAUNCHER_GEN.load(Ordering::Acquire) != generation {
+            return;
+        }
+        let _ = tokio::task::spawn_blocking(move || {
+            let _guard = LAUNCHER_LOCK.lock().unwrap_or_else(|err| err.into_inner());
+            if LAUNCHER_GEN.load(Ordering::Acquire) == generation {
+                sync_launcher_icon_locked(app_id, dir_name, accent);
+            }
+        })
+        .await;
+    });
 }

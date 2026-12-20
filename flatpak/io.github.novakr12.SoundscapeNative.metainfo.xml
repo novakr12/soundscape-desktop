@@ -34,6 +34,16 @@
   <content_rating type="oars-1.1" />
 
   <releases>
+    <release version="0.1.17" date="2026-12-20">
+      <description>
+        <ul>
+          <li>Debounced .desktop launcher icon syncing when "Match album cover color" is enabled</li>
+          <li>Fixed "More by" on song pages showing title matches from unrelated artists</li>
+          <li>Stricter Unicode-aware artist matching across Song, Artist, and Album detail pages</li>
+          <li>Expanded the Lyrics card on song pages to span the full content width</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.1.16" date="2026-12-19">
       <description>
         <ul>

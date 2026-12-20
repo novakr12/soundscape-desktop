@@ -473,6 +473,7 @@ impl App {
             let icon_hex = (target_hex != DEFAULT_ACCENT).then_some(target_hex);
             self.brand_logo = brand_logo(icon_hex, self.window.scale_factor);
             self.desktop.recolor_tray(icon_hex);
+            self.desktop.recolor_launcher_debounced(icon_hex);
         }
     }
 

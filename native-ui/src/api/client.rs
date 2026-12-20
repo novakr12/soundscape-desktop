@@ -81,6 +81,16 @@ pub async fn fetch_album_by_name(
     .map_err(ApiError::from)
 }
 
+pub async fn fetch_artist_by_name(
+    server: &Url,
+    token: &str,
+    artist: &str,
+) -> Result<LibraryPage, ApiError> {
+    server::get_json(server, token, "/api/app/library", &[("artist", artist)])
+        .await
+        .map_err(ApiError::from)
+}
+
 pub async fn search_library(
     server: &Url,
     token: &str,

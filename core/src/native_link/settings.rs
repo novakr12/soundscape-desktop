@@ -271,14 +271,13 @@ pub(super) fn apply(app: &AppHandle, page: PageSettings) {
     let icon = icon_accent(page.accent_icon, page.accent.unwrap_or(DEFAULT_ACCENT));
     if state.config().icon_accent != icon {
         state.update(|config| config.icon_accent = icon);
-        crate::tray::recolor_launcher(icon);
-        app.host().icon(icon);
-        push_tray_accent(effective_tray_accent(
+        let effective = effective_tray_accent(
             icon,
             dyn_accent.active,
             dyn_accent.active,
             dyn_accent.accent,
-        ));
+        );
+        push_tray_accent(app, effective, true);
         crate::mini::wake();
     }
     let theme = theme_choice(page.theme);
@@ -316,16 +315,12 @@ pub(super) fn apply_dynamic_accent(
         }
     }
     let static_icon = app.state::<AppState>().config().icon_accent;
-    push_tray_accent(effective_tray_accent(
-        static_icon,
-        from_cover,
-        cover_matched,
-        accent,
-    ));
+    let effective = effective_tray_accent(static_icon, from_cover, cover_matched, accent);
+    push_tray_accent(app, effective, !from_cover);
     crate::mini::wake();
 }
 
-fn push_tray_accent(accent: Option<u32>) {
+fn push_tray_accent(app: &AppHandle, accent: Option<u32>, immediate_launcher: bool) {
     let mut last = LAST_TRAY_ACCENT.locked();
     if *last == Some(accent) {
         return;
@@ -333,6 +328,12 @@ fn push_tray_accent(accent: Option<u32>) {
     *last = Some(accent);
     drop(last);
     crate::tray::recolor_tray(accent);
+    app.host().icon(accent);
+    if immediate_launcher {
+        crate::tray::recolor_launcher(accent);
+    } else {
+        crate::tray::recolor_launcher_debounced(accent);
+    }
 }
 
 pub fn effective_tray_accent(

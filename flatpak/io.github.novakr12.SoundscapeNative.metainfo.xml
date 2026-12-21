@@ -34,6 +34,14 @@
   <content_rating type="oars-1.1" />
 
   <releases>
+    <release version="0.1.18" date="2026-12-21">
+      <description>
+        <ul>
+          <li>Pass track duration to /api/lyrics for more accurate LRCLIB matching</li>
+          <li>Re-fetch song page lyrics when Finder hydrates missing song ID, album, or duration metadata</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.1.17" date="2026-12-20">
       <description>
         <ul>

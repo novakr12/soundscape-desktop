@@ -379,18 +379,30 @@ pub(super) fn prepare_cover_rgba(decoded: image::DynamicImage) -> (u32, u32, Vec
     (rgba.width(), rgba.height(), rgba.into_raw())
 }
 
-pub async fn fetch_lyrics(server: &Url, token: &str, track: &Track) -> LyricsState {
-    let mut query: Vec<(&str, &str)> = vec![
-        ("trackId", track.track_id.as_str()),
-        ("artist", track.artist.as_str()),
-        ("title", track.title.as_str()),
+pub(crate) fn lyrics_query_params(track: &Track) -> Vec<(&'static str, String)> {
+    let mut query: Vec<(&'static str, String)> = vec![
+        ("trackId", track.track_id.clone()),
+        ("artist", track.artist.clone()),
+        ("title", track.title.clone()),
     ];
     if let Some(song_id) = track.song_id.as_deref() {
-        query.push(("songId", song_id));
+        query.push(("songId", song_id.to_string()));
     }
     if let Some(album) = track.album.as_deref() {
-        query.push(("album", album));
+        query.push(("album", album.to_string()));
     }
+    if let Some(duration) = track
+        .duration
+        .filter(|d| d.is_finite() && (1.0..=86_400.0).contains(d))
+    {
+        query.push(("duration", format!("{duration:.1}")));
+    }
+    query
+}
+
+pub async fn fetch_lyrics(server: &Url, token: &str, track: &Track) -> LyricsState {
+    let owned = lyrics_query_params(track);
+    let query: Vec<(&str, &str)> = owned.iter().map(|(k, v)| (*k, v.as_str())).collect();
     match server::get_json::<LyricsResponse>(server, token, "/api/lyrics", &query).await {
         Ok(LyricsResponse {
             lyrics: Some(lyrics),

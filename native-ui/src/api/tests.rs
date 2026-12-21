@@ -140,6 +140,50 @@ fn tracks_active_lyric_line_and_deserializes_lyrics() {
 }
 
 #[test]
+fn lyrics_query_params_include_valid_duration_only() {
+    let base = soundscape_core::native::Track {
+        track_id: "t-1".into(),
+        song_id: Some("s-1".into()),
+        title: "Koala".into(),
+        artist: "Oliver Heldens".into(),
+        album: Some("Koala (Radio Edit) [feat. KStewart]".into()),
+        album_id: None,
+        cover: None,
+        gain: None,
+        duration: Some(196.24),
+        local_path: None,
+    };
+    let with_dur = super::client::lyrics_query_params(&base);
+    assert!(
+        with_dur
+            .iter()
+            .any(|(k, v)| *k == "duration" && v == "196.2")
+    );
+    assert!(with_dur.iter().any(|(k, v)| *k == "songId" && v == "s-1"));
+    assert!(
+        with_dur
+            .iter()
+            .any(|(k, v)| *k == "album" && v == "Koala (Radio Edit) [feat. KStewart]")
+    );
+
+    for bad in [
+        None,
+        Some(0.0),
+        Some(-5.0),
+        Some(f64::NAN),
+        Some(f64::INFINITY),
+    ] {
+        let mut t = base.clone();
+        t.duration = bad;
+        let params = super::client::lyrics_query_params(&t);
+        assert!(
+            !params.iter().any(|(k, _)| *k == "duration"),
+            "unexpected duration param for {bad:?}"
+        );
+    }
+}
+
+#[test]
 fn deserializes_devices_and_remote_commands() {
     let devices_raw = r#"{
         "devices": [

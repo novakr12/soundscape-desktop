@@ -2,7 +2,7 @@
 %global _lto_cflags %{nil}
 
 Name:           soundscape-native
-Version:        0.1.17
+Version:        0.1.18
 Release:        1%{?dist}
 Summary:        Low-RAM native desktop player for Soundscape
 
@@ -88,6 +88,9 @@ desktop-file-validate \
 %{_datadir}/icons/hicolor/512x512/apps/io.github.novakr12.SoundscapeNative.png
 
 %changelog
+* Mon Dec 21 2026 novakr12 <novakr12@users.noreply.github.com> - 0.1.18-1
+- Pass track duration to /api/lyrics and re-fetch song page lyrics when Finder hydrates metadata (0.1.18)
+
 * Sun Dec 20 2026 novakr12 <novakr12@users.noreply.github.com> - 0.1.17-1
 - Sync .desktop launcher icon with Match album cover color, fix More by artist filtering, tighten artist matching across detail pages, and widen song Lyrics card (0.1.17)
 

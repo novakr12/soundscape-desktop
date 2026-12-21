@@ -287,6 +287,22 @@ impl App {
                     resolved_track.cover = finder_match.and_then(|s| s.cover.clone());
                 }
 
+                let mut lyrics_state = lyrics_state;
+                let gained_metadata = resolved_track.song_id != track.song_id
+                    || resolved_track.album != track.album
+                    || resolved_track.duration != track.duration;
+                let needs_refetch = matches!(lyrics_state, LyricsState::Empty)
+                    || matches!(&lyrics_state, LyricsState::Found(l) if l.instrumental);
+                if gained_metadata && needs_refetch {
+                    let retried = api::fetch_lyrics(&server_url, &tok, &resolved_track).await;
+                    let is_vocal = matches!(&retried, LyricsState::Found(l) if !l.instrumental);
+                    let replaces_empty = matches!(lyrics_state, LyricsState::Empty)
+                        && matches!(&retried, LyricsState::Found(_));
+                    if is_vocal || replaces_empty {
+                        lyrics_state = retried;
+                    }
+                }
+
                 let mut related: Vec<Track> = artist_page_res
                     .map(|page| {
                         let songs = page.items.into_iter().filter_map(|item| match item {

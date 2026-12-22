@@ -605,6 +605,20 @@ fn clamps_and_saves_equalizer_bands() {
 }
 
 #[test]
+fn creates_equalizers_on_several_threads_at_once() {
+    let _ = gst::init();
+    let start_together = std::sync::Barrier::new(8);
+    std::thread::scope(|scope| {
+        for _ in 0..8 {
+            scope.spawn(|| {
+                start_together.wait();
+                make_audio_filter(false, Equalizer::default());
+            });
+        }
+    });
+}
+
+#[test]
 fn shapes_audio_through_10band_equalizer_and_spectrum_bin() {
     let _ = gst::init();
     let make_peak = |eq: Equalizer| -> Option<f32> {

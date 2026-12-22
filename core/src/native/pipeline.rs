@@ -1,5 +1,7 @@
 use super::*;
 
+static EQUALIZER_SETUP: Mutex<()> = Mutex::new(());
+
 pub(super) fn apply_equalizer(element: &gst::Element, equalizer: Equalizer) {
     let gains = equalizer.effective_gains();
     for (name, gain) in EQ_BAND_NAMES.iter().zip(gains) {
@@ -22,7 +24,10 @@ pub(super) fn make_audio_filter(
         spec.set_property("interval", SPECTRUM_EVERY.as_nanos() as u64);
         spec.set_property("post-messages", visualizer);
     }
-    let eq = gst::ElementFactory::make("equalizer-10bands").build().ok();
+    let eq = {
+        let _one_at_a_time = EQUALIZER_SETUP.locked();
+        gst::ElementFactory::make("equalizer-10bands").build().ok()
+    };
     if let Some(ref eq_elem) = eq {
         apply_equalizer(eq_elem, equalizer);
     }

@@ -443,7 +443,9 @@ impl App {
                 Task::none()
             }
             Message::ToggleLove => self.on_toggle_love(),
-            Message::LoveSaved(track_id, result) => self.on_love_saved(track_id, result),
+            Message::LoveSaved(track_id, wanted, result) => {
+                self.on_love_saved(track_id, wanted, result)
+            }
             Message::ToggleFullscreen => {
                 self.window.fullscreen = !self.window.fullscreen;
                 let mode = if self.window.fullscreen {
@@ -458,30 +460,12 @@ impl App {
             Message::ToggleMiniMode => self.on_toggle_mini_mode(),
             Message::ToggleTheaterLyrics => {
                 self.lyrics.theater_shown = !self.lyrics.theater_shown;
-                self.lyrics.active_idx = None;
-                self.lyrics.prev_idx = None;
-                self.lyrics.focus_started = None;
-                self.lyrics.focus_t = 1.0;
-                self.lyrics.scroll_glide.stop();
-                self.lyrics.user_scroll_until = None;
-                self.lyrics.pending_snap = false;
-                self.lyrics.needs_measured_snap = false;
-                self.lyrics.viewport_height = None;
-                self.lyrics.content_height = None;
+                self.lyrics.reset_view();
                 self.sync_lyrics_focus(std::time::Instant::now(), true)
             }
             Message::ToggleLyricsPanel => {
                 self.lyrics.panel_open = !self.lyrics.panel_open;
-                self.lyrics.active_idx = None;
-                self.lyrics.prev_idx = None;
-                self.lyrics.focus_started = None;
-                self.lyrics.focus_t = 1.0;
-                self.lyrics.scroll_glide.stop();
-                self.lyrics.user_scroll_until = None;
-                self.lyrics.pending_snap = false;
-                self.lyrics.needs_measured_snap = false;
-                self.lyrics.viewport_height = None;
-                self.lyrics.content_height = None;
+                self.lyrics.reset_view();
                 self.sync_lyrics_focus(std::time::Instant::now(), true)
             }
             Message::RefreshDevices => self.on_refresh_devices(),
@@ -811,27 +795,13 @@ impl App {
                 self.config.icon_accent = (hex != DEFAULT_ACCENT).then_some(hex);
                 keyring::save(&self.config, &self.dir, self.in_keyring);
                 self.sync_dynamic_accent();
-                let active_icon =
-                    (self.accent.logo_hex != DEFAULT_ACCENT).then_some(self.accent.logo_hex);
-                self.desktop.recolor_launcher(active_icon);
-                let icon = crate::app_icon(active_icon);
-                window::latest().then(move |id| match (id, icon.clone()) {
-                    (Some(wid), Some(ic)) => window::set_icon(wid, ic),
-                    _ => Task::none(),
-                })
+                self.recolor_app_icon()
             }
             Message::ToggleAccentFromCover(on) => {
                 self.config.accent_from_cover = on;
                 keyring::save(&self.config, &self.dir, self.in_keyring);
                 self.sync_dynamic_accent();
-                let active_icon =
-                    (self.accent.logo_hex != DEFAULT_ACCENT).then_some(self.accent.logo_hex);
-                self.desktop.recolor_launcher(active_icon);
-                let icon = crate::app_icon(active_icon);
-                window::latest().then(move |id| match (id, icon.clone()) {
-                    (Some(wid), Some(ic)) => window::set_icon(wid, ic),
-                    _ => Task::none(),
-                })
+                self.recolor_app_icon()
             }
             Message::ToggleAccentTheme(on) => {
                 self.config.accent_theme = on;

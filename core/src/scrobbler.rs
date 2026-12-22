@@ -92,15 +92,14 @@ pub async fn flush_queue(
             return Ok(sent);
         }
         match submit::listens(server, token, &batch).await {
-            Ok(()) => {
-                sent += batch.len();
-                let _ = queue.drop_first(batch.len());
-            }
-            Err(Failure::Refused(_)) => {
-                let _ = queue.drop_first(batch.len());
-            }
+            Ok(()) => sent += batch.len(),
+            Err(Failure::Refused(_)) => {}
             Err(Failure::SignedOut) => return Err(Failure::SignedOut),
             Err(Failure::Offline) => return Err(Failure::Offline),
+        }
+        if let Err(error) = queue.drop_first(batch.len()) {
+            eprintln!("Couldn't update the waiting listens: {error}");
+            return Ok(sent);
         }
     }
 }

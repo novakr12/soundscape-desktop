@@ -2,7 +2,7 @@
 %global _lto_cflags %{nil}
 
 Name:           soundscape-native
-Version:        0.1.18
+Version:        0.1.19
 Release:        1%{?dist}
 Summary:        Low-RAM native desktop player for Soundscape
 
@@ -88,6 +88,9 @@ desktop-file-validate \
 %{_datadir}/icons/hicolor/512x512/apps/io.github.novakr12.SoundscapeNative.png
 
 %changelog
+* Tue Dec 22 2026 novakr12 <novakr12@users.noreply.github.com> - 0.1.19-1
+- Restart the last song after the queue ends, roll back failed hearts, recover the media relay, and stop resending listens (0.1.19)
+
 * Mon Dec 21 2026 novakr12 <novakr12@users.noreply.github.com> - 0.1.18-1
 - Pass track duration to /api/lyrics and re-fetch song page lyrics when Finder hydrates metadata (0.1.18)
 

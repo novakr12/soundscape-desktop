@@ -477,6 +477,16 @@ impl App {
         }
     }
 
+    pub(super) fn recolor_app_icon(&self) -> Task<Message> {
+        let accent = (self.accent.logo_hex != DEFAULT_ACCENT).then_some(self.accent.logo_hex);
+        self.desktop.recolor_launcher(accent);
+        let icon = crate::app_icon(accent);
+        window::latest().then(move |id| match (id, icon.clone()) {
+            (Some(id), Some(icon)) => window::set_icon(id, icon),
+            _ => Task::none(),
+        })
+    }
+
     pub(super) fn accent_animating(&self) -> bool {
         self.accent.is_animating()
     }

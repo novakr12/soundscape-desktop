@@ -53,27 +53,7 @@ impl Engine {
                                 None
                             }
                         };
-                        if let Some(next) = next {
-                            {
-                                let mut queue = self.queue.locked();
-                                queue.at = next;
-                                queue.coming = None;
-                            }
-                            self.want_playing = false;
-                            let _ = self.playbin.set_state(gst::State::Null);
-                            self.released = true;
-                            self.resume_time = 0.0;
-                            self.last_shown.set(0.0);
-                            self.seek_target.set(None);
-                            self.heard = 0.0;
-                            self.last = None;
-                            self.counted = false;
-                            self.paused_since = Some(Instant::now());
-                        } else {
-                            self.want_playing = false;
-                            let _ = self.playbin.set_state(gst::State::Paused);
-                            self.paused_since = Some(Instant::now());
-                        }
+                        self.park(next);
                     } else {
                         let next = {
                             let queue = self.queue.locked();
@@ -84,9 +64,7 @@ impl Engine {
                                 self.load(next, 0.0);
                             }
                         } else {
-                            self.want_playing = false;
-                            let _ = self.playbin.set_state(gst::State::Paused);
-                            self.paused_since = Some(Instant::now());
+                            self.park(None);
                         }
                     }
                 }

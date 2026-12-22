@@ -98,6 +98,14 @@
   </supports>
 
   <releases>
+    <release version="0.17.17" date="2026-12-22">
+      <description>
+        <ul>
+          <li>Recover the local media relay after a failed connection instead of stopping until restart</li>
+          <li>Stop resending the same listens when the scrobble queue file can't be updated</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.17.16" date="2026-12-20">
       <description>
         <ul>

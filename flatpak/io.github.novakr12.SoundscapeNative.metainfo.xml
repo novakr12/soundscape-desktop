@@ -34,6 +34,16 @@
   <content_rating type="oars-1.1" />
 
   <releases>
+    <release version="0.1.19" date="2026-12-22">
+      <description>
+        <ul>
+          <li>Play restarts the last song after the queue ends</li>
+          <li>The heart returns to its previous state when saving it fails</li>
+          <li>Recover streaming after a failed local connection instead of stopping until restart</li>
+          <li>Stop resending the same listens when the scrobble queue file can't be updated</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.1.18" date="2026-12-21">
       <description>
         <ul>

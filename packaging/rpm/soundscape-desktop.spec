@@ -2,7 +2,7 @@
 %global _lto_cflags %{nil}
 
 Name:           soundscape-desktop
-Version:        0.17.16
+Version:        0.17.17
 Release:        1%{?dist}
 Summary:        Desktop app and scrobbler for your Soundscape server
 
@@ -106,6 +106,9 @@ desktop-file-validate \
 %{_datadir}/icons/hicolor/512x512/apps/io.github.novakr12.SoundscapeDesktop.png
 
 %changelog
+* Tue Dec 22 2026 novakr12 <novakr12@users.noreply.github.com> - 0.17.17-1
+- Recover the local media relay after a failed connection and stop resending listens when the scrobble queue can't be updated (0.17.17)
+
 * Sun Dec 20 2026 novakr12 <novakr12@users.noreply.github.com> - 0.17.16-1
 - Add debounced .desktop launcher icon syncing with Match album cover color and serialize launcher icon writes (0.17.16)
 

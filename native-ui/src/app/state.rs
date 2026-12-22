@@ -110,12 +110,16 @@ impl LyricsViewState {
         self.generation = self.generation.wrapping_add(1);
         self.track_id = track_id;
         self.state = state;
+        self.scroll_current = 0.0;
+        self.reset_view();
+    }
+
+    pub(super) fn reset_view(&mut self) {
         self.active_idx = None;
         self.prev_idx = None;
         self.focus_started = None;
         self.focus_t = 1.0;
-        self.scroll_current = 0.0;
-        self.scroll_glide = LyricScrollGlide::default();
+        self.scroll_glide.stop();
         self.user_scroll_until = None;
         self.pending_snap = false;
         self.needs_measured_snap = false;

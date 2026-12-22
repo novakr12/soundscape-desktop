@@ -273,6 +273,24 @@ impl Engine {
         self.paused_since = (!playing).then(Instant::now);
     }
 
+    pub(super) fn park(&mut self, next: Option<usize>) {
+        if let Some(next) = next {
+            let mut queue = self.queue.locked();
+            queue.at = next;
+            queue.coming = None;
+        }
+        self.want_playing = false;
+        let _ = self.playbin.set_state(gst::State::Null);
+        self.released = true;
+        self.resume_time = 0.0;
+        self.last_shown.set(0.0);
+        self.seek_target.set(None);
+        self.heard = 0.0;
+        self.last = None;
+        self.counted = false;
+        self.paused_since = Some(Instant::now());
+    }
+
     pub(super) fn move_by(&mut self, step: i64) {
         let (at, length, repeat) = {
             let queue = self.queue.locked();

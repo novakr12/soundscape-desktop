@@ -126,19 +126,21 @@ impl App {
         let title = snapshot.track.title;
         Task::perform(
             async move { api::set_loved(&server_url, &tok, &artist, &title, next).await },
-            move |res| Message::LoveSaved(id.clone(), res),
+            move |res| Message::LoveSaved(id.clone(), next, res),
         )
     }
 
     pub(super) fn on_love_saved(
         &mut self,
         track_id: String,
+        wanted: bool,
         result: Result<bool, ApiError>,
     ) -> Task<Message> {
         if self.extras.loved_track_id.as_deref() == Some(track_id.as_str()) {
             match result {
                 Ok(loved) => self.extras.loved = loved,
                 Err(err) => {
+                    self.extras.loved = !wanted;
                     if err.is_signed_out() {
                         self.signed_out = true;
                     }

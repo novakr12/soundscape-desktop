@@ -250,7 +250,7 @@ pub enum Message {
     LyricsLoaded(u64, String, LyricsState),
     LovedLoaded(String, Option<bool>),
     ToggleLove,
-    LoveSaved(String, Result<bool, ApiError>),
+    LoveSaved(String, bool, Result<bool, ApiError>),
     ToggleFullscreen,
     ToggleMiniMode,
     ToggleTheaterLyrics,

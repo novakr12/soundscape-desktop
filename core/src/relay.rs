@@ -322,6 +322,8 @@ async fn serve(mut stream: TcpStream, server: Url, token: String, secret: String
     }
 }
 
+const ACCEPT_RETRY: std::time::Duration = std::time::Duration::from_millis(100);
+
 impl Relay {
     pub fn start(server: Url, token: String) -> Result<Relay, String> {
         let listener =
@@ -352,7 +354,8 @@ impl Relay {
                     }
                     accepted = listener.accept() => {
                         let Ok((stream, _)) = accepted else {
-                            break;
+                            tokio::time::sleep(ACCEPT_RETRY).await;
+                            continue;
                         };
                         let server = server.clone();
                         let token = token.clone();

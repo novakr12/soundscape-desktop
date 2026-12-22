@@ -871,3 +871,61 @@ fn play_next_single_track_and_repeat_mode_invalidate_stale_coming_track() {
     // Mid-queue off -> all keeps index 1 as next track, so no reload is needed.
     assert_eq!(repeat_coming(0, 3, Some(1), "all"), (Some(1), false));
 }
+
+#[test]
+fn play_starts_the_last_song_again_after_the_queue_ends() {
+    let dir = std::env::temp_dir().join(format!("soundscape-replay-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("short.wav");
+    let samples = 8000u32;
+    let mut wav = Vec::new();
+    wav.extend_from_slice(b"RIFF");
+    wav.extend_from_slice(&(36 + samples * 2).to_le_bytes());
+    wav.extend_from_slice(b"WAVEfmt \x10\0\0\0\x01\0\x01\0");
+    wav.extend_from_slice(&8000u32.to_le_bytes());
+    wav.extend_from_slice(&16000u32.to_le_bytes());
+    wav.extend_from_slice(b"\x02\0\x10\0data");
+    wav.extend_from_slice(&(samples * 2).to_le_bytes());
+    wav.resize(wav.len() + samples as usize * 2, 0);
+    std::fs::write(&path, wav).unwrap();
+
+    let mut song = track("Short", None);
+    song.duration = Some(1.0);
+    song.local_path = Some(path.to_string_lossy().into_owned());
+    let handover = Handover {
+        tracks: vec![song],
+        position: 0,
+        time: 0.0,
+        playing: true,
+        volume: 0.0,
+        muted: true,
+        levelling: false,
+        repeat: "off".into(),
+        crossfade: 0.0,
+        shuffle: false,
+        restored: false,
+        unshuffled: None,
+        visualizer: Visualizer::default(),
+        equalizer: Equalizer::default(),
+    };
+    let server = Url::parse("http://127.0.0.1:9").unwrap();
+    let player = start(server, String::new(), handover, Box::new(|_, _| {})).unwrap();
+    let wait_for = |wanted: &dyn Fn(&Snapshot) -> bool| {
+        (0..100).any(|_| {
+            std::thread::sleep(Duration::from_millis(50));
+            player.snapshot().is_some_and(|shown| wanted(&shown))
+        })
+    };
+    let started = wait_for(&|shown| shown.playing && !shown.loading && shown.time > 0.1);
+    let ended = started && wait_for(&|shown| !shown.playing);
+    player.send(Command::Play);
+    let replayed =
+        wait_for(&|shown| shown.playing && !shown.loading && shown.time > 0.1 && shown.time < 0.8);
+    player.send(Command::Stop);
+    let _ = std::fs::remove_dir_all(&dir);
+    if !started {
+        return;
+    }
+    assert!(ended, "the song never ended");
+    assert!(replayed, "play did nothing after the queue ended");
+}

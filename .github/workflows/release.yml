@@ -111,7 +111,7 @@ jobs:
         run: |
           $url = "https://gstreamer.freedesktop.org/data/pkg/windows/1.28.9/msvc/gstreamer-1.0-msvc-x86_64-1.28.9.exe"
           $installer = Join-Path $env:RUNNER_TEMP "gstreamer-installer.exe"
-          Invoke-WebRequest -Uri $url -OutFile $installer
+          curl.exe -fsSL --retry 5 --retry-all-errors -o $installer $url
           $hash = (Get-FileHash -Path $installer -Algorithm SHA256).Hash.ToLowerInvariant()
           if ($hash -ne "ce4008705e8c6fe92803535b82fb3d6551e183f438e6ef26682ac4d0aca61076") {
             throw "Unexpected GStreamer checksum: $hash"

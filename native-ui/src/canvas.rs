@@ -10,13 +10,26 @@ use soundscape_core::native::{
 };
 use std::cell::Cell;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
+
+const UNFOCUSED_FRAME: Duration = Duration::from_millis(30);
 
 #[derive(Debug, Default)]
 pub struct VisualizerState {
     levels: Vec<f32>,
     color_mix: Option<f32>,
     last_frame: Option<Instant>,
+    unfocused: bool,
+}
+
+impl VisualizerState {
+    fn next_frame(&self, now: Instant) -> Action<Message> {
+        if self.unfocused {
+            Action::request_redraw_at(now + UNFOCUSED_FRAME)
+        } else {
+            Action::request_redraw()
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -53,6 +66,11 @@ impl Program<Message> for VisualizerCanvas {
         _bounds: Rectangle,
         _cursor: mouse::Cursor,
     ) -> Option<Action<Message>> {
+        match event {
+            canvas::Event::Window(window::Event::Focused) => state.unfocused = false,
+            canvas::Event::Window(window::Event::Unfocused) => state.unfocused = true,
+            _ => {}
+        }
         if let canvas::Event::Window(window::Event::RedrawRequested(now)) = event {
             let dt = state.last_frame.map_or(0.016, |prev| {
                 now.saturating_duration_since(prev).as_secs_f32()
@@ -69,12 +87,12 @@ impl Program<Message> for VisualizerCanvas {
                     .and_then(SpectrumFeed::levels)
                     .unwrap_or_default();
                 smooth_spectrum(&mut state.levels, &target, self.bars, dt, self.bounce);
-                return Some(Action::request_redraw());
+                return Some(state.next_frame(*now));
             }
             let moving = smooth_spectrum(&mut state.levels, &[], self.bars, dt, self.bounce);
             if moving || color_moving {
                 state.last_frame = Some(*now);
-                return Some(Action::request_redraw());
+                return Some(state.next_frame(*now));
             }
             state.last_frame = None;
         }
@@ -754,6 +772,42 @@ mod tests {
                 .iter()
                 .all(|pixel| pixel[3] == 255)
         );
+    }
+
+    #[test]
+    fn visualizer_runs_at_full_rate_only_while_focused() {
+        let canvas = VisualizerCanvas {
+            feed: None,
+            playing: true,
+            style: VisualizerStyle::Bars,
+            bounce: Bounce::Normal,
+            bars: 4,
+            accent: Color::WHITE,
+            muted: Color::BLACK,
+            compact: true,
+        };
+        let mut state = VisualizerState::default();
+        let mut send = |event| {
+            let bounds = Rectangle::with_size(Size::new(20.0, 18.0));
+            canvas
+                .update(
+                    &mut state,
+                    &canvas::Event::Window(event),
+                    bounds,
+                    mouse::Cursor::Unavailable,
+                )
+                .map(|action| action.into_inner().1)
+        };
+        let now = Instant::now();
+        let redraw = window::Event::RedrawRequested(now);
+        assert_eq!(send(redraw.clone()), Some(window::RedrawRequest::NextFrame));
+        send(window::Event::Unfocused);
+        assert_eq!(
+            send(redraw.clone()),
+            Some(window::RedrawRequest::At(now + UNFOCUSED_FRAME))
+        );
+        send(window::Event::Focused);
+        assert_eq!(send(redraw), Some(window::RedrawRequest::NextFrame));
     }
 
     #[test]

@@ -493,19 +493,6 @@ pub fn search_input(theme: &Theme, status: text_input::Status) -> text_input::St
     }
 }
 
-pub fn finder_backdrop(_theme: &Theme, _status: button::Status) -> button::Style {
-    button::Style {
-        background: Some(Background::Color(Color {
-            r: 0.0,
-            g: 0.0,
-            b: 0.0,
-            a: 0.48,
-        })),
-        border: Border::default(),
-        ..button::Style::default()
-    }
-}
-
 pub fn finder_dialog(theme: &Theme) -> container::Style {
     let p = theme.palette();
     container::Style {

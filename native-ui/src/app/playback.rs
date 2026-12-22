@@ -121,6 +121,9 @@ impl App {
         };
         let next = !self.extras.loved;
         self.extras.loved = next;
+        if next {
+            self.extras.love_taps += 1;
+        }
         let id = snapshot.track.track_id.clone();
         let artist = snapshot.track.artist;
         let title = snapshot.track.title;

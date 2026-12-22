@@ -179,6 +179,7 @@ pub(super) struct TrackExtras {
     pub waveform_task: Option<iced::task::Handle>,
     pub loved_track_id: Option<String>,
     pub loved: bool,
+    pub love_taps: u64,
 }
 
 impl TrackExtras {

@@ -2,6 +2,7 @@ use crate::api::{self, LyricsState};
 use crate::app::state::LyricScrollGlide;
 use crate::app::{App, Message, Screen};
 use crate::icons::{self, Icon};
+use crate::motion;
 use crate::smooth_scroll::smooth_scroll_with_wheel;
 use crate::theme;
 use iced::widget::{
@@ -358,36 +359,33 @@ impl App {
     }
 
     pub(super) fn view_main_with_lyrics(&self) -> Element<'_, Message> {
-        if !self.lyrics.panel_open {
-            return self.view_main();
+        let mut main = row![self.view_main()].height(Fill);
+        let mut floating = None;
+        if self.lyrics.panel_open {
+            if self.window.width >= LYRICS_DOCK_MIN_WIDTH {
+                let rule = container(space().width(1))
+                    .height(Fill)
+                    .style(theme::hairline);
+                main = main
+                    .push(rule)
+                    .push(motion::slide_left(self.view_lyrics_panel().height(Fill)));
+            } else {
+                let height = (self.window.height * 0.6).min(LYRICS_FLOAT_MAX_HEIGHT);
+                let panel = self
+                    .view_lyrics_panel()
+                    .height(height)
+                    .style(theme::finder_dialog);
+                floating = Some(
+                    container(motion::slide_left(opaque(panel)))
+                        .width(Fill)
+                        .height(Fill)
+                        .align_right(Fill)
+                        .align_bottom(Fill)
+                        .padding(16),
+                );
+            }
         }
-        if self.window.width >= LYRICS_DOCK_MIN_WIDTH {
-            let rule = container(space().width(1))
-                .height(Fill)
-                .style(theme::hairline);
-            return row![
-                self.view_main(),
-                rule,
-                self.view_lyrics_panel().height(Fill)
-            ]
-            .height(Fill)
-            .into();
-        }
-        let height = (self.window.height * 0.6).min(LYRICS_FLOAT_MAX_HEIGHT);
-        let floating = container(opaque(
-            self.view_lyrics_panel()
-                .height(height)
-                .style(theme::finder_dialog),
-        ))
-        .width(Fill)
-        .height(Fill)
-        .align_right(Fill)
-        .align_bottom(Fill)
-        .padding(16);
-        stack![self.view_main(), floating]
-            .width(Fill)
-            .height(Fill)
-            .into()
+        stack![main].push(floating).width(Fill).height(Fill).into()
     }
 
     pub(super) fn view_lyrics_panel(&self) -> iced::widget::Container<'_, Message> {

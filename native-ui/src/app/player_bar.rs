@@ -3,6 +3,7 @@ use crate::app::format::{format_sleep_badge, format_time};
 use crate::app::{App, Message, Screen};
 use crate::canvas::{VisualizerCanvas, WaveformCanvas, visualizer_size};
 use crate::icons::{self, Icon};
+use crate::motion;
 use crate::one_line::one_line;
 use crate::theme;
 use iced::advanced::layout::{self, Layout};
@@ -256,7 +257,11 @@ impl App {
             .style(theme::icon_button)
             .padding([6, 6])
             .on_press_maybe((!is_local).then_some(Message::ToggleLove));
-            left = left.push(hug_trailing(meta, heart, 8.0));
+            left = left.push(hug_trailing(
+                meta,
+                motion::pop(heart, self.extras.love_taps),
+                8.0,
+            ));
         } else {
             let meta = column![
                 one_line(title.to_string()).size(15).font(theme::BOLD_FONT),

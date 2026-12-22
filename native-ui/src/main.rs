@@ -9,6 +9,7 @@ mod drag_list;
 #[cfg(not(target_os = "windows"))]
 mod gpu_env;
 mod icons;
+mod motion;
 mod one_line;
 mod smooth_scroll;
 mod theme;
@@ -53,7 +54,17 @@ pub fn app_icon(accent: Option<u32>) -> Option<window::Icon> {
     window::icon::from_rgba(icon.rgba, icon.width, icon.height).ok()
 }
 
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+fn return_large_buffers_when_freed() {
+    const LARGE_BUFFER_BYTES: libc::c_int = 256 * 1024;
+    unsafe {
+        libc::mallopt(libc::M_MMAP_THRESHOLD, LARGE_BUFFER_BYTES);
+    }
+}
+
 fn main() -> iced::Result {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    return_large_buffers_when_freed();
     #[cfg(target_os = "windows")]
     setup_gstreamer();
     #[cfg(not(target_os = "windows"))]

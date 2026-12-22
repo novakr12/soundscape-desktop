@@ -6,12 +6,16 @@ use iced::advanced::{Clipboard, Shell};
 use iced::keyboard::{self, key};
 use iced::mouse;
 use iced::overlay;
+use iced::time::Instant;
+use iced::window;
 use iced::{
     Background, Border, Color, Element, Event, Length, Point, Rectangle, Shadow, Size, Vector,
 };
 
 const DRAG_THRESHOLD_PX: f32 = 6.0;
 const GRIP_HOTZONE_PX: f32 = 36.0;
+const SLIDE_SECS: f32 = 0.045;
+const SETTLED_PX: f32 = 0.5;
 
 pub fn drop_slot_for_y(rows: &[(f32, f32)], y: f32) -> usize {
     for (i, &(top, bottom)) in rows.iter().enumerate() {
@@ -82,6 +86,79 @@ fn pointer_pos(cursor: mouse::Cursor, fallback: Point) -> Point {
 #[derive(Debug, Default)]
 struct DragState {
     candidate: Option<Candidate>,
+    landing: Option<usize>,
+    base_index: usize,
+    offsets: Vec<f32>,
+    last_frame: Option<Instant>,
+}
+
+impl DragState {
+    fn dragged(&self) -> Option<Candidate> {
+        self.candidate.filter(|c| c.activated)
+    }
+
+    fn follow_window(&mut self, base_index: usize, len: usize) {
+        let shifted = |i: usize| (i + self.base_index).checked_sub(base_index);
+        let mut offsets = vec![0.0; len];
+        for (i, &offset) in self.offsets.iter().enumerate() {
+            if let Some(slot) = shifted(i).and_then(|i| offsets.get_mut(i)) {
+                *slot = offset;
+            }
+        }
+        self.candidate = self.candidate.and_then(|c| {
+            let from = shifted(c.from).filter(|&i| i < len)?;
+            let slot = shifted(c.slot).unwrap_or(0).min(len);
+            Some(Candidate { from, slot, ..c })
+        });
+        self.landing = self.landing.and_then(shifted).filter(|&i| i < len);
+        self.offsets = offsets;
+        self.base_index = base_index;
+    }
+
+    fn slide(&mut self, now: Instant, step: f32) -> bool {
+        let elapsed = self
+            .last_frame
+            .map_or(0.0, |last| now.duration_since(last).as_secs_f32());
+        let keep = (-elapsed / SLIDE_SECS).exp();
+        let drag = self.dragged();
+        let len = self.offsets.len();
+        let mut moving = false;
+        for (i, offset) in self.offsets.iter_mut().enumerate() {
+            let goal = match drag {
+                Some(drag) if drag.from == i => continue,
+                Some(drag) => {
+                    let target = target_index_for_slot(drag.from, drag.slot, len);
+                    row_shift_y(i, drag.from, target, step)
+                }
+                None => 0.0,
+            };
+            let left = (*offset - goal) * keep;
+            if left.abs() < SETTLED_PX {
+                *offset = goal;
+            } else {
+                *offset = goal + left;
+                moving = true;
+            }
+        }
+        self.last_frame = moving.then_some(now);
+        if !moving {
+            self.landing = None;
+        }
+        moving
+    }
+
+    fn land(&mut self, rows: &[Rectangle], from: usize, target: usize, step: f32) {
+        self.landing = Some(target);
+        if target == from {
+            return;
+        }
+        for (i, offset) in self.offsets.iter_mut().enumerate() {
+            *offset -= row_shift_y(i, from, target, step);
+        }
+        let landed_y = placeholder_bounds(rows, from, target).map_or(rows[from].y, |b| b.y);
+        let offset = self.offsets.remove(from) + rows[from].y - landed_y;
+        self.offsets.insert(target, offset);
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -128,6 +205,10 @@ pub struct DragList<'a, Message, Theme = iced::Theme, Renderer = iced::Renderer>
 }
 
 impl<'a, Message, Theme, Renderer> DragList<'a, Message, Theme, Renderer> {
+    fn row_rects(layout: Layout<'_>) -> Vec<Rectangle> {
+        layout.children().map(|child| child.bounds()).collect()
+    }
+
     fn row_bounds(layout: Layout<'_>) -> Vec<(f32, f32)> {
         layout
             .children()
@@ -193,60 +274,13 @@ where
         viewport: &Rectangle,
     ) {
         let state = tree.state.downcast_ref::<DragState>();
-        let active = state
-            .candidate
-            .filter(|c| c.activated && c.from < self.items.len());
-        let Some(drag) = active else {
-            for ((item, child_tree), child_layout) in self
-                .items
-                .iter()
-                .zip(tree.children.iter())
-                .zip(layout.children())
-            {
-                item.as_widget().draw(
-                    child_tree,
-                    renderer,
-                    theme,
-                    style,
-                    child_layout,
-                    cursor,
-                    viewport,
-                );
-            }
-            return;
+        let drag = state.dragged();
+        let lifted = drag.map(|d| d.from).or(state.landing);
+        let child_cursor = if drag.is_some() {
+            mouse::Cursor::Unavailable
+        } else {
+            cursor
         };
-
-        let child_cursor = mouse::Cursor::Unavailable;
-        let row_rects: Vec<Rectangle> = layout.children().map(|l| l.bounds()).collect();
-        let target = target_index_for_slot(drag.from, drag.slot, self.items.len());
-        let from_rect = row_rects[drag.from];
-        let dragged_step = from_rect.height + self.spacing;
-
-        if let Some(slot_bounds) = placeholder_bounds(&row_rects, drag.from, target) {
-            let (fill_alpha, border_alpha) = if target != drag.from {
-                (0.08, 0.55)
-            } else {
-                (0.04, 0.25)
-            };
-            renderer.fill_quad(
-                Quad {
-                    bounds: slot_bounds,
-                    border: Border {
-                        color: Color {
-                            a: border_alpha,
-                            ..self.accent
-                        },
-                        width: 1.5,
-                        radius: 6.0.into(),
-                    },
-                    ..Quad::default()
-                },
-                Background::Color(Color {
-                    a: fill_alpha,
-                    ..self.accent
-                }),
-            );
-        }
 
         for (i, ((item, child_tree), child_layout)) in self
             .items
@@ -255,10 +289,10 @@ where
             .zip(layout.children())
             .enumerate()
         {
-            if i == drag.from {
+            if lifted == Some(i) {
                 continue;
             }
-            let shift = row_shift_y(i, drag.from, target, dragged_step);
+            let shift = state.offsets.get(i).copied().unwrap_or(0.0);
             if shift != 0.0 {
                 let shifted_viewport = Rectangle {
                     y: viewport.y - shift,
@@ -288,14 +322,17 @@ where
             }
         }
 
-        if let Some(dragged_layout) = layout.children().nth(drag.from) {
-            let drag_dy = drag_offset_y(from_rect, layout.bounds(), drag.start_y, drag.current_y);
+        if let Some(lifted) = lifted
+            && let Some(dragged_layout) = layout.children().nth(lifted)
+        {
+            let from_rect = dragged_layout.bounds();
+            let drag_dy = state.offsets.get(lifted).copied().unwrap_or(0.0);
             let shifted_viewport = Rectangle {
                 y: viewport.y - drag_dy,
                 ..*viewport
             };
-            let dragged_item = &self.items[drag.from];
-            let dragged_tree = &tree.children[drag.from];
+            let dragged_item = &self.items[lifted];
+            let dragged_tree = &tree.children[lifted];
             let surface = surface_color(theme);
             let accent = self.accent;
 
@@ -351,7 +388,11 @@ where
     }
 
     fn state(&self) -> tree::State {
-        tree::State::new(DragState::default())
+        tree::State::new(DragState {
+            base_index: self.base_index,
+            offsets: vec![0.0; self.items.len()],
+            ..DragState::default()
+        })
     }
 
     fn children(&self) -> Vec<Tree> {
@@ -359,6 +400,9 @@ where
     }
 
     fn diff(&self, tree: &mut Tree) {
+        tree.state
+            .downcast_mut::<DragState>()
+            .follow_window(self.base_index, self.items.len());
         tree.diff_children(&self.items);
     }
 
@@ -392,11 +436,17 @@ where
         viewport: &Rectangle,
     ) {
         let state = tree.state.downcast_mut::<DragState>();
-        if state.candidate.is_some_and(|c| c.from >= self.items.len()) {
-            state.candidate = None;
-        }
 
         match event {
+            Event::Window(window::Event::RedrawRequested(now)) => {
+                let step = state
+                    .dragged()
+                    .and_then(|drag| layout.children().nth(drag.from))
+                    .map_or(0.0, |row| row.bounds().height + self.spacing);
+                if state.slide(*now, step) {
+                    shell.request_redraw();
+                }
+            }
             Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left))
                 if self.items.len() >= 2 =>
             {
@@ -417,6 +467,7 @@ where
                                 slot,
                                 captured_press: from_grip,
                             });
+                            state.landing = None;
                             if from_grip {
                                 shell.capture_event();
                                 shell.request_redraw();
@@ -438,6 +489,14 @@ where
                         let rows = Self::row_bounds(layout);
                         drag.slot = drop_slot_for_y(&rows, pos.y);
                         state.candidate = Some(drag);
+                        if let Some(row) = layout.children().nth(drag.from) {
+                            state.offsets[drag.from] = drag_offset_y(
+                                row.bounds(),
+                                layout.bounds(),
+                                drag.start_y,
+                                drag.current_y,
+                            );
+                        }
                         shell.capture_event();
                         shell.request_redraw();
                         return;
@@ -469,6 +528,9 @@ where
                         }
                     }
                     let target = target_index_for_slot(drag.from, drag.slot, self.items.len());
+                    let rows = Self::row_rects(layout);
+                    let step = rows[drag.from].height + self.spacing;
+                    state.land(&rows, drag.from, target, step);
                     if target != drag.from {
                         shell.publish((self.on_move)(
                             self.base_index + drag.from,
@@ -483,8 +545,8 @@ where
             Event::Keyboard(keyboard::Event::KeyPressed {
                 key: keyboard::Key::Named(key::Named::Escape),
                 ..
-            }) if state.candidate.is_some_and(|c| c.activated) => {
-                state.candidate = None;
+            }) if state.dragged().is_some() => {
+                state.landing = state.candidate.take().map(|c| c.from);
                 shell.capture_event();
                 shell.request_redraw();
                 return;
@@ -492,7 +554,7 @@ where
             _ => {}
         }
 
-        let effective_cursor = if state.candidate.is_some_and(|c| c.activated) {
+        let effective_cursor = if state.dragged().is_some() {
             mouse::Cursor::Unavailable
         } else {
             cursor
@@ -526,7 +588,7 @@ where
         renderer: &Renderer,
     ) -> mouse::Interaction {
         let state = tree.state.downcast_ref::<DragState>();
-        if state.candidate.is_some_and(|c| c.activated) {
+        if state.dragged().is_some() {
             return mouse::Interaction::Grabbing;
         }
         if self.items.len() >= 2
@@ -597,8 +659,8 @@ where
 #[cfg(test)]
 mod tests {
     use super::{
-        Rectangle, drag_offset_y, drop_slot_for_y, placeholder_bounds, row_shift_y,
-        target_index_for_slot,
+        Candidate, DragState, Instant, Rectangle, drag_offset_y, drop_slot_for_y,
+        placeholder_bounds, row_shift_y, target_index_for_slot,
     };
 
     #[test]
@@ -672,5 +734,60 @@ mod tests {
         assert_eq!(drag_offset_y(row1, list, 180.0, 210.0), 30.0);
         assert_eq!(drag_offset_y(row1, list, 180.0, 20.0), -58.0);
         assert_eq!(drag_offset_y(row1, list, 180.0, 500.0), 116.0);
+    }
+
+    fn dragging(from: usize, slot: usize, base_index: usize, len: usize) -> DragState {
+        DragState {
+            candidate: Some(Candidate {
+                from,
+                start_y: 0.0,
+                current_y: 0.0,
+                activated: true,
+                slot,
+                captured_press: true,
+            }),
+            base_index,
+            offsets: vec![0.0; len],
+            ..DragState::default()
+        }
+    }
+
+    #[test]
+    fn rows_slide_apart_and_the_dropped_row_glides_home() {
+        let step = 58.0;
+        let rows: Vec<Rectangle> = (0..4)
+            .map(|i| Rectangle::new([0.0, i as f32 * step].into(), [300.0, 50.0].into()))
+            .collect();
+        let start = Instant::now();
+        let frame = std::time::Duration::from_millis(16);
+        let mut state = dragging(0, 3, 0, 4);
+        state.offsets[0] = 100.0;
+
+        assert!(state.slide(start, step));
+        assert!(state.slide(start + frame, step));
+        assert!(state.offsets[1] < 0.0 && state.offsets[1] > -step);
+        assert!(!state.slide(start + frame * 60, step));
+        assert_eq!(state.offsets, [100.0, -step, -step, 0.0]);
+
+        state.candidate = None;
+        state.land(&rows, 0, 2, step);
+        assert_eq!(state.offsets, [0.0, 0.0, 100.0 - 2.0 * step, 0.0]);
+        assert_eq!(state.landing, Some(2));
+        assert!(state.slide(start + frame * 61, step));
+        assert!(!state.slide(start + frame * 120, step));
+        assert_eq!(state.offsets, [0.0; 4]);
+        assert_eq!(state.landing, None);
+    }
+
+    #[test]
+    fn scrolling_a_long_queue_keeps_hold_of_the_same_song() {
+        let mut state = dragging(5, 7, 10, 20);
+        state.offsets[5] = 30.0;
+        state.follow_window(13, 20);
+        let held = state.candidate.unwrap();
+        assert_eq!((held.from, held.slot), (2, 4));
+        assert_eq!(state.offsets[2], 30.0);
+        state.follow_window(16, 20);
+        assert!(state.candidate.is_none());
     }
 }

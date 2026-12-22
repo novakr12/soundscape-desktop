@@ -34,6 +34,15 @@
   <content_rating type="oars-1.1" />
 
   <releases>
+    <release version="0.1.20" date="2026-12-22">
+      <description>
+        <ul>
+          <li>Add short animations to page changes, the finder, the lyrics panel, and hearts.</li>
+          <li>Slide songs apart while dragging in the queue, and keep hold of the right song when scrolling a long queue.</li>
+          <li>Use less memory after loading covers, and less CPU for the visualizer when the window is not focused.</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.1.19" date="2026-12-22">
       <description>
         <ul>

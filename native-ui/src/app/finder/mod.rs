@@ -1,6 +1,7 @@
 use crate::api::{self, ApiError, FinderResponse, LibraryItem, LibraryPage};
 use crate::app::{App, FinderAction, Message, Screen};
 use crate::icons::{self, Icon};
+use crate::motion;
 use crate::one_line::one_line;
 use crate::smooth_scroll::smooth_scroll;
 use crate::theme;
@@ -610,7 +611,7 @@ impl App {
             .width(Fill)
             .height(Fill)
             .padding(0)
-            .style(theme::finder_backdrop)
+            .style(|_, _| button::Style::default())
             .on_press(Message::CloseFinder);
 
         let dialog_layer = container(dialog)
@@ -624,9 +625,6 @@ impl App {
                 left: 16.0,
             });
 
-        stack![backdrop, dialog_layer]
-            .width(Fill)
-            .height(Fill)
-            .into()
+        motion::modal(stack![backdrop, dialog_layer].width(Fill).height(Fill)).into()
     }
 }

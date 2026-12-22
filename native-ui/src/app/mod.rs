@@ -36,6 +36,7 @@ pub use types::*;
 use crate::api::{self, FinderResponse, LyricsState};
 use crate::covers::CoverCache;
 use crate::desktop::{DesktopBridge, ExternalScrobbleStatus};
+use crate::motion;
 use crate::theme::{self, DEFAULT_ACCENT};
 use crate::virtual_list::ListScroll;
 use iced::time::{self, Duration};
@@ -741,19 +742,14 @@ impl App {
                 .into()
         };
 
-        if self.finder.open {
-            stack![base, self.view_finder_modal()]
-                .width(Fill)
-                .height(Fill)
-                .into()
+        let modal = if self.finder.open {
+            Some(self.view_finder_modal())
         } else if self.playlists.picker_track.is_some() {
-            stack![base, self.view_playlist_picker_modal()]
-                .width(Fill)
-                .height(Fill)
-                .into()
+            Some(self.view_playlist_picker_modal())
         } else {
-            base
-        }
+            None
+        };
+        stack![base].push(modal).width(Fill).height(Fill).into()
     }
 
     pub(super) fn view_main(&self) -> Element<'_, Message> {
@@ -805,10 +801,10 @@ impl App {
 
         content = content.push(inner);
 
-        container(content)
-            .width(Fill)
-            .height(Fill)
-            .padding(20)
-            .into()
+        motion::page(
+            container(content).width(Fill).height(Fill).padding(20),
+            &self.nav.screen,
+        )
+        .into()
     }
 }

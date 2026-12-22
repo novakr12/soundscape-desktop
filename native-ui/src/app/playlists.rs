@@ -1,6 +1,7 @@
 use crate::api::{self, ApiError, LibraryItem, LibraryPage, PlaylistSummary};
 use crate::app::{App, Message};
 use crate::icons::{self, Icon};
+use crate::motion;
 use crate::one_line::one_line;
 use crate::smooth_scroll::smooth_scroll;
 use crate::theme;
@@ -579,7 +580,7 @@ impl App {
             .width(Fill)
             .height(Fill)
             .padding(0)
-            .style(theme::finder_backdrop)
+            .style(|_, _| button::Style::default())
             .on_press(Message::ClosePlaylistPicker);
 
         let centered = container(dialog)
@@ -593,7 +594,7 @@ impl App {
             })
             .center_x(Fill);
 
-        stack![backdrop, centered].width(Fill).height(Fill).into()
+        motion::modal(stack![backdrop, centered].width(Fill).height(Fill)).into()
     }
 }
 

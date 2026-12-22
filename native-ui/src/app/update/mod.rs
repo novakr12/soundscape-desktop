@@ -551,8 +551,16 @@ impl App {
                 Task::batch(tasks)
             }
             Message::QueueMove(from, to) => {
-                self.send_command(Command::MoveAt(from, to));
                 self.sync_player_state();
+                native::move_at(
+                    &mut self.queue_tracks,
+                    &mut self.queue_position,
+                    from,
+                    to,
+                    None,
+                    "off",
+                );
+                self.send_command(Command::MoveAt(from, to));
                 self.persist_queue();
                 self.schedule_device_report()
             }

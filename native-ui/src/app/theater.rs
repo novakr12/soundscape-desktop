@@ -2,6 +2,7 @@ use crate::app::format::{format_sleep_badge, format_time};
 use crate::app::{App, Message, SLEEP_CHOICES, Screen, SleepChoice};
 use crate::canvas::{TheaterBackdropCanvas, VisualizerCanvas, WaveformCanvas, visualizer_size};
 use crate::icons::{self, Icon};
+use crate::motion;
 use crate::one_line::one_line;
 use crate::theme;
 use iced::widget::{button, canvas, column, container, pick_list, row, slider, space, stack, text};
@@ -182,24 +183,27 @@ impl App {
             ]
             .spacing(4)
             .width(Fill),
-            button(icons::icon(
-                if !is_local && self.extras.loved {
-                    Icon::HeartFilled
-                } else {
-                    Icon::Heart
-                },
-                20.0,
-                if is_local {
-                    iced::Color { a: 0.35, ..muted }
-                } else if self.extras.loved {
-                    accent
-                } else {
-                    muted
-                },
-            ))
-            .style(theme::icon_button)
-            .padding([6, 6])
-            .on_press_maybe((!is_local).then_some(Message::ToggleLove)),
+            motion::pop(
+                button(icons::icon(
+                    if !is_local && self.extras.loved {
+                        Icon::HeartFilled
+                    } else {
+                        Icon::Heart
+                    },
+                    20.0,
+                    if is_local {
+                        iced::Color { a: 0.35, ..muted }
+                    } else if self.extras.loved {
+                        accent
+                    } else {
+                        muted
+                    },
+                ))
+                .style(theme::icon_button)
+                .padding([6, 6])
+                .on_press_maybe((!is_local).then_some(Message::ToggleLove)),
+                self.extras.love_taps
+            ),
         ]
         .spacing(10)
         .align_y(Alignment::Start)

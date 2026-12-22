@@ -2,6 +2,7 @@ use crate::api::{self, ApiError, LibraryItem, LyricsState, RadioSeed};
 use crate::app::format::{format_time, push_history};
 use crate::app::{App, Message, Screen, SongDetail};
 use crate::icons::{self, Icon};
+use crate::motion;
 use crate::smooth_scroll::smooth_scroll;
 use crate::theme;
 use iced::widget::{Column, button, column, container, row, scrollable, text};
@@ -168,7 +169,7 @@ impl App {
         .spacing(8)
         .align_y(Alignment::Center);
         if is_current {
-            actions = actions.push(
+            actions = actions.push(motion::pop(
                 button(icons::icon(
                     if self.extras.loved {
                         Icon::HeartFilled
@@ -181,7 +182,8 @@ impl App {
                 .style(theme::icon_button)
                 .padding([7, 8])
                 .on_press(Message::ToggleLove),
-            );
+                self.extras.love_taps,
+            ));
         }
         hero_meta = hero_meta.push(actions);
 

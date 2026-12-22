@@ -63,7 +63,7 @@ case "$target" in
     depends="libc6, libglib2.0-0t64 | libglib2.0-0, libgstreamer1.0-0, gstreamer1.0-plugins-base, gstreamer1.0-plugins-good, hicolor-icon-theme"
     recommends="gstreamer1.0-plugins-bad, gstreamer1.0-plugins-ugly, gstreamer1.0-libav, gstreamer1.0-pulseaudio | gstreamer1.0-pipewire"
     short_desc="Low-RAM native desktop player for Soundscape"
-    long_desc=$' Lightweight native Rust music player for your Soundscape and Navidrome library,\n rendered directly on the CPU with iced and tiny-skia without embedding a browser.'
+    long_desc=$' Lightweight native Rust music player for your Soundscape and Navidrome library,\n rendered on the GPU with iced without embedding a browser.'
     ;;
   desktop)
     pkg_name="soundscape-desktop"

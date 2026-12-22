@@ -33,8 +33,8 @@ Recommends:     gstreamer1-plugin-libav
 
 %description
 Soundscape Native is a lightweight native Rust music player for your self-hosted
-Soundscape and Navidrome library as well as local folders, rendered directly
-with iced and tiny-skia without embedding a browser engine.
+Soundscape and Navidrome library as well as local folders, rendered on the
+GPU with iced without embedding a browser engine.
 
 %prep
 %autosetup -n %{name}-%{version}

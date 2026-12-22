@@ -14,7 +14,7 @@
   <description>
     <p>
       Soundscape Native is a lightweight native Rust music player for your self-hosted Soundscape
-      and Navidrome library, rendered directly on the CPU with iced and tiny-skia without embedding
+      and Navidrome library, rendered on the GPU with iced without embedding
       a browser engine.
     </p>
     <ul>

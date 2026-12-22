@@ -3,14 +3,14 @@
 Desktop apps for [Soundscape](https://github.com/novakr12/soundscape) on Linux and Windows:
 
 - **Soundscape Desktop**: your Soundscape server in its own window (GTK 4 + WebKitGTK 6.0 on Linux, WebView2 on Windows) with MPRIS/SMTC scrobbling and a floating mini player.
-- **Soundscape Native**: a lightweight, low-RAM native Rust player built with [iced](https://iced.rs) and `tiny-skia` — no embedded browser engine.
+- **Soundscape Native**: a lightweight, low-RAM native Rust player built with [iced](https://iced.rs) — no embedded browser engine.
 
 ![Soundscape Desktop showing a Soundscape server](screenshots/home.png)
 
 ## Features
 
 - **Native background playback**: GStreamer player with gapless playback, ReplayGain, crossfade, 10-band equalizer, sleep timer, waveform seekbar, live FFT visualizer, queue drag-and-drop, radio, and saving queues as Navidrome playlists — keeps playing after closing the window.
-- **Soundscape Native**: standalone CPU-rendered player with Theater view, clickable synced lyrics, quick fuzzy finder (`Ctrl+P` / `/`), dark/light theme sync, and a smaller memory footprint.
+- **Soundscape Native**: standalone GPU-rendered player (falls back to CPU rendering with `tiny-skia`) with Theater view, clickable synced lyrics, quick fuzzy finder (`Ctrl+P` / `/`), dark/light theme sync, and a smaller memory footprint.
 - **Scrobbling & media keys**: scrobbles from external players via MPRIS (Linux) and SMTC (Windows) with offline play queueing (browsers opt-in), plus system media key controls.
 - **Tray & mini player**: live track info, stats, love/skip/fix actions, playlists, friends, and an always-on-top mini player in Soundscape Desktop (GNOME needs the AppIndicator extension).
 - **Desktop integration**: borderless fullscreen (`F11`), native notifications, GNOME/KDE search (Linux), accent-colored icons, in-app update checks, and optional Discord Rich Presence.

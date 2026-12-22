@@ -155,9 +155,11 @@ impl Engine {
                 muted,
                 levelling,
                 crossfade,
+                stream_quality,
                 visualizer,
                 equalizer,
             } => {
+                self.relay.set_quality(stream_quality);
                 self.volume = volume.clamp(0.0, 1.0);
                 self.muted = muted;
                 self.levelling = levelling;

@@ -110,6 +110,7 @@ pub fn start(
 ) -> Result<Player, String> {
     gst::init().map_err(|error| error.to_string())?;
     let relay = Relay::start(server.clone(), token)?;
+    relay.set_quality(handover.stream_quality);
 
     let handover_len = handover.tracks.len();
     let mut first = Queue {

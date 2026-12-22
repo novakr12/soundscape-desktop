@@ -1,6 +1,7 @@
 #[cfg(not(target_os = "windows"))]
 use std::io::Read;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, TcpStream};
@@ -20,6 +21,7 @@ struct RelayInner {
     port: u16,
     secret: String,
     stop: watch::Sender<bool>,
+    quality: AtomicU8,
 }
 
 impl Drop for RelayInner {
@@ -99,7 +101,43 @@ fn clean_id(raw: &str) -> Option<String> {
 pub struct Asked {
     pub kind: String,
     pub id: String,
+    pub quality: u8,
+    pub live: bool,
     pub range: Option<String>,
+}
+
+pub const SOUND_QUALITIES: [u8; 3] = [0, 160, 128];
+
+pub fn known_quality(quality: u8) -> u8 {
+    if SOUND_QUALITIES.contains(&quality) {
+        quality
+    } else {
+        0
+    }
+}
+
+pub fn is_live(url: &Url) -> bool {
+    url.query_pairs().any(|(name, _)| name == "live")
+}
+
+pub fn settled(mut url: Url) -> Url {
+    if is_live(&url) {
+        let quality = url
+            .query_pairs()
+            .find(|(name, _)| name == "bitrate")
+            .and_then(|(_, value)| value.parse().ok())
+            .unwrap_or(0);
+        url.set_query(None);
+        ask_quality(&mut url, quality);
+    }
+    url
+}
+
+pub fn ask_quality(url: &mut Url, quality: u8) {
+    if quality != 0 {
+        url.query_pairs_mut()
+            .append_pair("bitrate", &quality.to_string());
+    }
 }
 
 pub fn parse_head(head: &str, secret: &str) -> Option<Asked> {
@@ -117,7 +155,20 @@ pub fn parse_head(head: &str, secret: &str) -> Option<Asked> {
     if !matches!(kind, "full-song" | "listen" | "navidrome-cover" | "cover") {
         return None;
     }
-    let id = clean_id(parts.next()?)?;
+    let (id, query) = {
+        let last = parts.next()?;
+        last.split_once('?').unwrap_or((last, ""))
+    };
+    let id = clean_id(id)?;
+    let mut quality = 0;
+    let mut live = false;
+    for (name, value) in url::form_urlencoded::parse(query.as_bytes()) {
+        match name.as_ref() {
+            "bitrate" => quality = known_quality(value.parse().unwrap_or(0)),
+            "live" => live = value == "1",
+            _ => {}
+        }
+    }
     let range = lines.find_map(|line| {
         let (name, value) = line.split_once(':')?;
         name.trim()
@@ -127,6 +178,8 @@ pub fn parse_head(head: &str, secret: &str) -> Option<Asked> {
     Some(Asked {
         kind: kind.to_string(),
         id,
+        quality,
+        live,
         range,
     })
 }
@@ -146,6 +199,10 @@ fn upstream_target(server: &Url, asked: &Asked) -> Option<Url> {
             _ => return None,
         }
         segments.push(&asked.id);
+    }
+    ask_quality(&mut target, asked.quality);
+    if asked.live {
+        target.query_pairs_mut().append_pair("live", "1");
     }
     Some(target)
 }
@@ -186,9 +243,8 @@ pub fn response_head(status: u16, kind: &str, range: Option<&str>, length: Optio
         404 => "Not Found",
         _ => "Bad Gateway",
     };
-    let mut head = format!(
-        "HTTP/1.1 {status} {reason}\r\nContent-Type: {kind}\r\nAccept-Ranges: bytes\r\nConnection: close\r\n"
-    );
+    let mut head =
+        format!("HTTP/1.1 {status} {reason}\r\nContent-Type: {kind}\r\nConnection: close\r\n");
     let length = range
         .and_then(content_range)
         .and_then(|(start, end, _)| end.checked_sub(start)?.checked_add(1))
@@ -197,7 +253,9 @@ pub fn response_head(status: u16, kind: &str, range: Option<&str>, length: Optio
         head.push_str(&format!("Content-Range: {range}\r\n"));
     }
     if let Some(length) = length {
-        head.push_str(&format!("Content-Length: {length}\r\n"));
+        head.push_str(&format!(
+            "Accept-Ranges: bytes\r\nContent-Length: {length}\r\n"
+        ));
     }
     head.push_str("\r\n");
     head
@@ -368,7 +426,12 @@ impl Relay {
             }
         });
         Ok(Relay {
-            inner: Arc::new(RelayInner { port, secret, stop }),
+            inner: Arc::new(RelayInner {
+                port,
+                secret,
+                stop,
+                quality: AtomicU8::new(0),
+            }),
         })
     }
 
@@ -382,6 +445,35 @@ impl Relay {
             .push(kind)
             .push(id);
         Some(url)
+    }
+
+    pub fn set_quality(&self, quality: u8) {
+        self.inner
+            .quality
+            .store(known_quality(quality), Ordering::Relaxed);
+    }
+
+    pub fn song_address(&self, kind: &str, id: &str) -> Option<Url> {
+        let mut url = self.address(kind, id)?;
+        let quality = self.inner.quality.load(Ordering::Relaxed);
+        if quality != 0 {
+            ask_quality(&mut url, quality);
+            url.query_pairs_mut().append_pair("live", "1");
+        }
+        Some(url)
+    }
+
+    pub fn prepare(&self, song: Url) {
+        if song.query().is_none() {
+            return;
+        }
+        crate::host::async_runtime::spawn(async move {
+            let _ = crate::server::client()
+                .get(song)
+                .header("range", "bytes=0-0")
+                .send()
+                .await;
+        });
     }
 
     pub fn cover_url(&self, server: &Url, art: &str) -> Option<String> {
@@ -403,8 +495,24 @@ mod tests {
             Some(Asked {
                 kind: "full-song".into(),
                 id: "nd-1".into(),
+                quality: 0,
+                live: false,
                 range: Some("bytes=100-".into()),
             })
+        );
+        let smaller = parse_head(
+            "GET /s/k3y/full-song/nd-1?bitrate=160&live=1 HTTP/1.1\r\n\r\n",
+            "k3y",
+        )
+        .unwrap();
+        assert_eq!(
+            (smaller.id.as_str(), smaller.quality, smaller.live),
+            ("nd-1", 160, true)
+        );
+        let server = Url::parse("https://music.example/").unwrap();
+        assert_eq!(
+            upstream_target(&server, &smaller).unwrap().as_str(),
+            "https://music.example/api/full-song/nd-1?bitrate=160&live=1"
         );
         assert_eq!(
             parse_head("GET /s/k3y/listen/band-song HTTP/1.1\r\n\r\n", "k3y")

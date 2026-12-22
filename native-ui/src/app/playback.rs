@@ -71,6 +71,7 @@ impl App {
                 .as_ref()
                 .map_or_else(|| "off".into(), |s| s.repeat.clone()),
             crossfade: self.playback.crossfade,
+            stream_quality: self.config.stream_quality,
             shuffle: false,
             restored: false,
             unshuffled: None,
@@ -328,6 +329,7 @@ impl App {
             muted: self.playback.muted,
             levelling: self.playback.levelling,
             crossfade: self.playback.crossfade,
+            stream_quality: self.config.stream_quality,
             visualizer: self.playback.visualizer,
             equalizer: self.playback.equalizer,
         });
@@ -556,6 +558,7 @@ impl App {
                         .as_ref()
                         .map_or_else(|| "off".into(), |s| s.repeat.clone()),
                     crossfade: self.playback.crossfade,
+                    stream_quality: self.config.stream_quality,
                     shuffle: false,
                     restored: false,
                     unshuffled: None,

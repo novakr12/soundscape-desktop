@@ -3,7 +3,7 @@ use crate::api::{
     RadioSeed, RemoteCommand, RemoteDevice,
 };
 use crate::app::devices;
-use crate::app::settings::{BounceChoice, CrossfadeChoice, StyleChoice};
+use crate::app::settings::{BounceChoice, CrossfadeChoice, QualityChoice, StyleChoice};
 use crate::app::state::LocalTab;
 use iced::keyboard;
 use iced::window;
@@ -290,6 +290,8 @@ pub enum Message {
     ToggleLevelling(bool),
     ToggleAutoplay(bool),
     CrossfadePicked(CrossfadeChoice),
+    StreamQualityPicked(QualityChoice),
+    DownloadQualityPicked(QualityChoice),
     ToggleEqualizer(bool),
     EqBandChanged(usize, f64),
     EqPresetPicked(String),

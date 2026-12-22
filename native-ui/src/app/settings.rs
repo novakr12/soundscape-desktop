@@ -10,6 +10,7 @@ use soundscape_core::config::Config;
 use soundscape_core::native::{
     Bounce, EQ_BAND_COUNT, EQ_MAX_DB, EQ_MIN_DB, EQ_PRESETS, Style as VisualizerStyle, Visualizer,
 };
+use soundscape_core::relay::{SOUND_QUALITIES, known_quality};
 use soundscape_core::{autostart, keyring};
 
 const EQ_LABELS: [&str; EQ_BAND_COUNT] = [
@@ -42,6 +43,9 @@ const ACCENT_PRESETS: [(&str, u32); 8] = [
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct CrossfadeChoice(pub f64);
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct QualityChoice(pub u8);
+
 pub(super) fn saved_crossfade(seconds: u8) -> f64 {
     let secs = f64::from(seconds);
     if CROSSFADE_SECONDS.contains(&secs) {
@@ -68,6 +72,16 @@ impl std::fmt::Display for CrossfadeChoice {
             f.write_str("Off")
         } else {
             write!(f, "{}s", self.0 as u32)
+        }
+    }
+}
+
+impl std::fmt::Display for QualityChoice {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self.0 {
+            0 => f.write_str("Original"),
+            160 => f.write_str("High (Opus 160)"),
+            kbps => write!(f, "Data saver (Opus {kbps})"),
         }
     }
 }
@@ -165,6 +179,8 @@ impl App {
             .copied()
             .map(CrossfadeChoice)
             .collect();
+        let quality_options: Vec<QualityChoice> =
+            SOUND_QUALITIES.iter().copied().map(QualityChoice).collect();
         let style_options: Vec<StyleChoice> = STYLES.iter().copied().map(StyleChoice).collect();
         let bounce_options: Vec<BounceChoice> = BOUNCES.iter().copied().map(BounceChoice).collect();
         let bar_options: Vec<usize> = BAR_CHOICES.to_vec();
@@ -222,6 +238,38 @@ impl App {
                         crossfade_options,
                         Some(CrossfadeChoice(self.playback.crossfade)),
                         Message::CrossfadePicked
+                    ),
+                ]
+                .align_y(Alignment::Center),
+                row![
+                    column![
+                        text("Streaming quality").size(14),
+                        text("Smaller songs load faster on slow internet")
+                            .size(11)
+                            .color(muted),
+                    ]
+                    .spacing(2)
+                    .width(Fill),
+                    pick_list(
+                        quality_options.clone(),
+                        Some(QualityChoice(known_quality(self.config.stream_quality))),
+                        Message::StreamQualityPicked
+                    ),
+                ]
+                .align_y(Alignment::Center),
+                row![
+                    column![
+                        text("Quality of new downloads").size(14),
+                        text("Songs that are already small stay as they are")
+                            .size(11)
+                            .color(muted),
+                    ]
+                    .spacing(2)
+                    .width(Fill),
+                    pick_list(
+                        quality_options,
+                        Some(QualityChoice(known_quality(self.config.download_quality))),
+                        Message::DownloadQualityPicked
                     ),
                 ]
                 .align_y(Alignment::Center),
@@ -660,7 +708,8 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::{
-        BounceChoice, CrossfadeChoice, EQ_LABELS, StyleChoice, saved_crossfade, saved_visualizer,
+        BounceChoice, CrossfadeChoice, EQ_LABELS, QualityChoice, StyleChoice, saved_crossfade,
+        saved_visualizer,
     };
     use crate::app::SleepChoice;
     use soundscape_core::config::Config;
@@ -689,6 +738,9 @@ mod tests {
         );
         assert_eq!(StyleChoice(VisualizerStyle::Dots).to_string(), "Dots");
         assert_eq!(BounceChoice(Bounce::Lively).to_string(), "Lively");
+        assert_eq!(QualityChoice(0).to_string(), "Original");
+        assert_eq!(QualityChoice(160).to_string(), "High (Opus 160)");
+        assert_eq!(QualityChoice(128).to_string(), "Data saver (Opus 128)");
         assert_eq!(SleepChoice::Off.to_string(), "Off");
         assert_eq!(SleepChoice::AfterSong.to_string(), "End of song");
         assert_eq!(SleepChoice::Minutes(30).to_string(), "30 min");

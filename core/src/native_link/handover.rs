@@ -89,6 +89,7 @@ pub(super) fn start(
         levelling: settings().levelling,
         repeat,
         crossfade: settings().crossfade,
+        stream_quality: 0,
         shuffle,
         restored: false,
         unshuffled: None,

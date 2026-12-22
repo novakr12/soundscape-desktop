@@ -84,6 +84,14 @@ pub(super) fn make_playbin(
     if let Ok(fake) = gst::ElementFactory::make("fakesink").build() {
         playbin.set_property("video-sink", &fake);
     }
+    playbin.connect("source-setup", false, |values| {
+        if let Ok(source) = values[1].get::<gst::Element>()
+            && source.find_property("timeout").is_some()
+        {
+            source.set_property_from_str("timeout", "60");
+        }
+        None
+    });
     let active = Arc::new(AtomicBool::new(true));
     let still = active.clone();
     let next_queue = queue.clone();

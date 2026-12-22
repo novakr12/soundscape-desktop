@@ -342,6 +342,7 @@ impl App {
                     levelling: app.playback.levelling,
                     repeat: saved.repeat,
                     crossfade: app.playback.crossfade,
+                    stream_quality: app.config.stream_quality,
                     shuffle: saved.shuffle,
                     restored: true,
                     unshuffled: saved.unshuffled,

@@ -2,7 +2,7 @@
 %global _lto_cflags %{nil}
 
 Name:           soundscape-native
-Version:        0.1.20
+Version:        0.1.21
 Release:        1%{?dist}
 Summary:        Low-RAM native desktop player for Soundscape
 
@@ -88,6 +88,9 @@ desktop-file-validate \
 %{_datadir}/icons/hicolor/512x512/apps/io.github.novakr12.SoundscapeNative.png
 
 %changelog
+* Wed Dec 23 2026 novakr12 <novakr12@users.noreply.github.com> - 0.1.21-1
+- Add smaller Opus streaming and downloads for slow internet, and stop a crash when setting up the equalizer (0.1.21)
+
 * Tue Dec 22 2026 novakr12 <novakr12@users.noreply.github.com> - 0.1.20-1
 - Add light animations, slide songs apart while dragging in the queue, and use less memory for covers and less CPU for the unfocused visualizer (0.1.20)
 

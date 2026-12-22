@@ -71,6 +71,8 @@ pub struct Handover {
     pub repeat: String,
     #[serde(default)]
     pub crossfade: f64,
+    #[serde(skip)]
+    pub stream_quality: u8,
     #[serde(default)]
     pub shuffle: bool,
     #[serde(default)]
@@ -143,6 +145,7 @@ pub enum Command {
         muted: bool,
         levelling: bool,
         crossfade: f64,
+        stream_quality: u8,
         visualizer: Visualizer,
         equalizer: Equalizer,
     },

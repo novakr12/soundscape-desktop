@@ -102,7 +102,7 @@ fn valid_file_name(name: &str) -> bool {
     !name.is_empty() && name != "." && name != ".." && !name.contains('/') && !name.contains('\\')
 }
 
-pub fn audio_download_url(server: &Url, track: &Track) -> Option<Url> {
+pub fn audio_download_url(server: &Url, track: &Track, quality: u8) -> Option<Url> {
     let (route, id) = match track.song_id.as_deref() {
         Some(song_id) if valid_id_segment(song_id) => ("full-song", song_id),
         _ if valid_id_segment(&track.track_id) => ("listen", track.track_id.as_str()),
@@ -113,6 +113,7 @@ pub fn audio_download_url(server: &Url, track: &Track) -> Option<Url> {
         let mut segments = target.path_segments_mut().ok()?;
         segments.clear().push("api").push(route).push(id);
     }
+    crate::relay::ask_quality(&mut target, crate::relay::known_quality(quality));
     Some(target)
 }
 
@@ -391,8 +392,9 @@ pub async fn download_track_to_dir(
     token: &str,
     offline_dir: &Path,
     track: &Track,
+    quality: u8,
 ) -> Result<(String, u64), String> {
-    let url = audio_download_url(server, track)
+    let url = audio_download_url(server, track, quality)
         .ok_or_else(|| format!("Couldn't build download URL for \"{}\".", track.title))?;
     std::fs::create_dir_all(offline_dir)
         .map_err(|err| format!("Couldn't create offline directory: {err}"))?;
@@ -571,19 +573,23 @@ mod tests {
     #[test]
     fn builds_audio_download_urls_and_rejects_traversal() {
         let server = Url::parse("https://music.example.com").unwrap();
-        let full = audio_download_url(&server, &sample_track("t1", Some("song-9"))).unwrap();
+        let full = audio_download_url(&server, &sample_track("t1", Some("song-9")), 0).unwrap();
         assert_eq!(
             full.as_str(),
             "https://music.example.com/api/full-song/song-9"
         );
 
-        let listen = audio_download_url(&server, &sample_track("t1", None)).unwrap();
-        assert_eq!(listen.as_str(), "https://music.example.com/api/listen/t1");
+        let listen = audio_download_url(&server, &sample_track("t1", None), 160).unwrap();
+        assert_eq!(
+            listen.as_str(),
+            "https://music.example.com/api/listen/t1?bitrate=160"
+        );
 
-        let fallback = audio_download_url(&server, &sample_track("t2", Some("../bad"))).unwrap();
+        let fallback =
+            audio_download_url(&server, &sample_track("t2", Some("../bad")), 99).unwrap();
         assert_eq!(fallback.as_str(), "https://music.example.com/api/listen/t2");
 
-        assert!(audio_download_url(&server, &sample_track("../bad", None)).is_none());
+        assert!(audio_download_url(&server, &sample_track("../bad", None), 0).is_none());
     }
 
     #[test]

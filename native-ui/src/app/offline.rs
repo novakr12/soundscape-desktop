@@ -89,8 +89,11 @@ impl App {
             let group_key = job.group_key.clone();
             let dir = self.offline.store.dir().to_path_buf();
             let download_track = track.clone();
+            let quality = self.config.download_quality;
             return Task::perform(
-                async move { download_track_to_dir(&server, &token, &dir, &download_track).await },
+                async move {
+                    download_track_to_dir(&server, &token, &dir, &download_track, quality).await
+                },
                 move |result| Message::OfflineTrackDownloaded {
                     group_key,
                     track: Box::new(track),

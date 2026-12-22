@@ -140,6 +140,7 @@ impl Settings {
             muted: self.muted,
             levelling: self.levelling,
             crossfade: self.crossfade,
+            stream_quality: 0,
             visualizer: self.visualizer,
             equalizer: self.equalizer,
         }

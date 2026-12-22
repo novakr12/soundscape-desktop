@@ -117,6 +117,10 @@ pub struct Config {
     pub levelling: bool,
     #[serde(default, skip_serializing_if = "is_zero_u8")]
     pub crossfade: u8,
+    #[serde(default, skip_serializing_if = "is_zero_u8")]
+    pub stream_quality: u8,
+    #[serde(default, skip_serializing_if = "is_zero_u8")]
+    pub download_quality: u8,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub icon_accent: Option<u32>,
     #[serde(default, skip_serializing_if = "is_false")]
@@ -201,6 +205,8 @@ impl Default for Config {
             visualizer_bars: None,
             levelling: true,
             crossfade: 0,
+            stream_quality: 0,
+            download_quality: 0,
             icon_accent: None,
             accent_from_cover: false,
             accent_theme: false,

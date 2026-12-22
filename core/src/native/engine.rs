@@ -129,6 +129,19 @@ impl Engine {
         {
             (self.report)("now-playing", track);
         }
+        self.prepare_next();
+    }
+
+    fn prepare_next(&self) {
+        let next = {
+            let queue = self.queue.locked();
+            next_index(queue.at, queue.tracks.len(), &queue.repeat)
+                .filter(|next| *next != queue.at)
+                .and_then(|next| source_for(&self.relay, &queue.tracks[next]))
+        };
+        if let Some(song) = next {
+            self.relay.prepare(song);
+        }
     }
 
     pub(super) fn load(&mut self, at: usize, time: f64) {
@@ -150,6 +163,11 @@ impl Engine {
         self.buffering = false;
         self.heard_ahead.clear();
         self.smooth_bins.clear();
+        let uri = if time > 0.5 {
+            crate::relay::settled(uri)
+        } else {
+            uri
+        };
         self.playbin.set_property("uri", uri.as_str());
         self.seek_when_ready = (time > 0.5).then_some(time);
         self.released = false;
@@ -167,8 +185,11 @@ impl Engine {
         if self.released {
             return;
         }
+        self.reload_at(self.position());
+    }
+
+    fn reload_at(&mut self, pos: f64) {
         self.drop_standby();
-        let pos = self.position();
         let uri = {
             let mut queue = self.queue.locked();
             queue.coming = None;
@@ -184,7 +205,8 @@ impl Engine {
         self.buffering = false;
         self.heard_ahead.clear();
         self.smooth_bins.clear();
-        self.playbin.set_property("uri", uri.as_str());
+        self.playbin
+            .set_property("uri", crate::relay::settled(uri).as_str());
         self.seek_when_ready = (pos > 0.5).then_some(pos);
         self.seek_target.set(None);
         self.last_shown.set(pos);
@@ -245,6 +267,11 @@ impl Engine {
         self.smooth_bins.clear();
         self.seek_target.set(Some((seconds, Instant::now())));
         self.last = None;
+        if self.still_converting() {
+            self.reload_at(seconds);
+            self.publish();
+            return;
+        }
         self.publish();
         let target = gst::ClockTime::from_nseconds((seconds * 1e9) as u64);
         if self
@@ -255,6 +282,16 @@ impl Engine {
             self.seek_when_ready = Some(seconds);
         }
         self.seek_target.set(Some((seconds, Instant::now())));
+    }
+
+    fn still_converting(&self) -> bool {
+        let live = self
+            .playbin
+            .property::<Option<String>>("current-uri")
+            .and_then(|uri| Url::parse(&uri).ok())
+            .is_some_and(|uri| crate::relay::is_live(&uri));
+        let mut seekable = gst::query::Seeking::new(gst::Format::Time);
+        live && !(self.playbin.query(&mut seekable) && seekable.result().0)
     }
 
     pub(super) fn set_playing(&mut self, playing: bool) {

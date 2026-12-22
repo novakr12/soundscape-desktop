@@ -602,6 +602,17 @@ impl App {
                 self.push_settings();
                 Task::none()
             }
+            Message::StreamQualityPicked(choice) => {
+                self.config.stream_quality = choice.0;
+                keyring::save(&self.config, &self.dir, self.in_keyring);
+                self.push_settings();
+                Task::none()
+            }
+            Message::DownloadQualityPicked(choice) => {
+                self.config.download_quality = choice.0;
+                keyring::save(&self.config, &self.dir, self.in_keyring);
+                Task::none()
+            }
             Message::ToggleEqualizer(on) => {
                 self.playback.equalizer = Equalizer::new(on, &self.playback.equalizer.bands);
                 self.save_eq_and_push()

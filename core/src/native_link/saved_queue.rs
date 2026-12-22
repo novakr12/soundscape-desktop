@@ -112,6 +112,7 @@ pub fn restore(app: &AppHandle) {
         levelling: settings().levelling,
         repeat: saved.repeat,
         crossfade: settings().crossfade,
+        stream_quality: 0,
         shuffle: saved.shuffle,
         restored: true,
         unshuffled: saved.unshuffled,

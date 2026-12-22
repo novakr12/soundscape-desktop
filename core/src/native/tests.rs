@@ -99,6 +99,12 @@ fn streams_through_the_relay_with_full_songs_first() {
     assert_eq!(parts.len(), 5);
     assert_eq!((parts[1], parts[3], parts[4]), ("s", "full-song", "nd-One"));
     assert_eq!(parts[2].len(), 32);
+    relay.set_quality(160);
+    let smaller = source_for(&relay, &full).unwrap();
+    assert_eq!(smaller.query(), Some("bitrate=160&live=1"));
+    assert_eq!(crate::relay::settled(smaller).query(), Some("bitrate=160"));
+    relay.set_quality(77);
+    assert_eq!(source_for(&relay, &full).unwrap(), address);
     let preview = Track {
         song_id: None,
         track_id: "band-a b".into(),
@@ -916,6 +922,7 @@ fn play_starts_the_last_song_again_after_the_queue_ends() {
         levelling: false,
         repeat: "off".into(),
         crossfade: 0.0,
+        stream_quality: 0,
         shuffle: false,
         restored: false,
         unshuffled: None,

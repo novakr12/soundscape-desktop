@@ -258,8 +258,8 @@ pub fn source_for(relay: &Relay, track: &Track) -> Option<Url> {
         return Url::from_file_path(path).ok();
     }
     match &track.song_id {
-        Some(song) => relay.address("full-song", song),
-        None => relay.address("listen", &track.track_id),
+        Some(song) => relay.song_address("full-song", song),
+        None => relay.song_address("listen", &track.track_id),
     }
 }
 

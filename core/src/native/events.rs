@@ -207,6 +207,8 @@ impl Engine {
     }
 
     pub(super) fn publish(&self) {
+        let position = self.position();
+        let length = self.stream_length();
         let queue = self.queue.locked();
         let Some(track) = queue.tracks.get(queue.at) else {
             return;
@@ -214,7 +216,6 @@ impl Engine {
         let next = next_index(queue.at, queue.tracks.len(), &queue.repeat)
             .filter(|_| queue.repeat != "one")
             .and_then(|at| queue.tracks.get(at));
-        let position = self.position();
         let playing = self.want_playing && !self.released;
         let loading = self.is_loading();
         let effective_volume = if self.muted { 0.0 } else { self.volume };
@@ -226,7 +227,7 @@ impl Engine {
             playing,
             loading,
             position,
-            length: self.stream_length().or(track.duration),
+            length: length.or(track.duration),
             has_next: next_index(
                 queue.at,
                 queue.tracks.len(),
@@ -251,7 +252,7 @@ impl Engine {
             playing,
             loading,
             time: position,
-            duration: self.stream_length().or(track.duration),
+            duration: length.or(track.duration),
             volume: effective_volume,
             repeat: queue.repeat.clone(),
             shuffle: queue.unshuffled.is_some(),

@@ -178,7 +178,7 @@ impl App {
                     (line_size, w, h)
                 } else {
                     let w = (self.window.width.min(1152.0) - 48.0 - 32.0 - 36.0).max(220.0);
-                    let h = (self.window.height - 420.0).max(180.0);
+                    let h = (self.window.height - 334.0).max(180.0);
                     (line_size, w, h)
                 }
             }

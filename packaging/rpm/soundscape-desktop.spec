@@ -2,7 +2,7 @@
 %global _lto_cflags %{nil}
 
 Name:           soundscape-desktop
-Version:        0.17.18
+Version:        0.17.19
 Release:        1%{?dist}
 Summary:        Desktop app and scrobbler for your Soundscape server
 
@@ -106,6 +106,9 @@ desktop-file-validate \
 %{_datadir}/icons/hicolor/512x512/apps/io.github.novakr12.SoundscapeDesktop.png
 
 %changelog
+* Wed Dec 23 2026 novakr12 <novakr12@users.noreply.github.com> - 0.17.19-1
+- Remove light specks from the corners of the icon (0.17.19)
+
 * Wed Dec 23 2026 novakr12 <novakr12@users.noreply.github.com> - 0.17.18-1
 - Keep unsent plays with their account, and don't drop them after a server error (0.17.18)
 

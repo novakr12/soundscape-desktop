@@ -128,10 +128,12 @@ impl App {
             .unwrap_or(accent);
         let time = snapshot.time.max(0.0);
         let duration = snapshot.duration.or(snapshot.track.duration);
-        let cover_size: f32 = if self.window.width >= 880.0 {
-            280.0
+        let wide = self.window.width >= 880.0;
+        let stacked = self.lyrics.theater_shown && !wide;
+        let cover_size = if stacked {
+            104.0
         } else {
-            190.0
+            (self.window.height * 0.4).clamp(190.0, 280.0)
         };
 
         let is_local = snapshot.track.is_local();
@@ -206,47 +208,54 @@ impl App {
             ),
         ]
         .spacing(10)
-        .align_y(Alignment::Start)
-        .width(cover_size.max(280.0));
+        .align_y(Alignment::Start);
 
-        let mut meta = column![
-            self.cover_thumb(snapshot.track.cover.as_deref(), cover_size),
-            meta_row,
-        ]
-        .spacing(14)
-        .align_x(Alignment::Center);
-
-        if self.playback.visualizer.on {
+        let cover = self.cover_thumb(snapshot.track.cover.as_deref(), cover_size);
+        let visualizer = self.playback.visualizer.on.then(|| {
             let (viz_w, viz_h) = visualizer_size(
                 self.playback.visualizer.bars,
                 self.playback.visualizer.style,
-                false,
+                stacked,
             );
-            meta = meta.push(
-                canvas(VisualizerCanvas {
-                    feed: self.player.as_ref().map(Player::spectrum_feed),
-                    playing: snapshot.playing && !snapshot.loading,
-                    style: self.playback.visualizer.style,
-                    bounce: self.playback.visualizer.bounce,
-                    bars: self.playback.visualizer.bars,
-                    accent,
-                    muted,
-                    compact: false,
-                })
-                .width(viz_w)
-                .height(viz_h),
-            );
-        }
-
-        let left_panel = container(meta)
-            .padding([12, 20])
-            .width(if self.window.width >= 880.0 && self.lyrics.theater_shown {
-                iced::Length::Fixed(340.0)
-            } else {
-                Fill
+            canvas(VisualizerCanvas {
+                feed: self.player.as_ref().map(Player::spectrum_feed),
+                playing: snapshot.playing && !snapshot.loading,
+                style: self.playback.visualizer.style,
+                bounce: self.playback.visualizer.bounce,
+                bars: self.playback.visualizer.bars,
+                accent,
+                muted,
+                compact: stacked,
             })
-            .center_x(Fill)
-            .center_y(Fill);
+            .width(viz_w)
+            .height(viz_h)
+        });
+
+        let left_panel = if stacked {
+            let mut info = column![meta_row.width(Fill)].spacing(8);
+            if let Some(visualizer) = visualizer {
+                info = info.push(visualizer);
+            }
+            container(row![cover, info].spacing(16).align_y(Alignment::Center))
+                .padding([12, 16])
+                .width(Fill)
+        } else {
+            let mut meta = column![cover, meta_row.width(cover_size)]
+                .spacing(14)
+                .align_x(Alignment::Center);
+            if let Some(visualizer) = visualizer {
+                meta = meta.push(visualizer);
+            }
+            container(meta)
+                .padding([12, 20])
+                .width(if self.lyrics.theater_shown {
+                    iced::Length::Fixed(340.0)
+                } else {
+                    Fill
+                })
+                .center_x(Fill)
+                .center_y(Fill)
+        };
 
         let stage: Element<'_, Message> = if self.lyrics.theater_shown {
             let lyrics_panel = container(self.view_lyrics(20.0, time))
@@ -254,7 +263,7 @@ impl App {
                 .width(Fill)
                 .height(Fill);
 
-            let combined: Element<'_, Message> = if self.window.width >= 880.0 {
+            let combined: Element<'_, Message> = if wide {
                 row![left_panel, lyrics_panel]
                     .spacing(32)
                     .height(Fill)

@@ -34,6 +34,16 @@
   <content_rating type="oars-1.1" />
 
   <releases>
+    <release version="0.1.24" date="2026-12-23">
+      <description>
+        <ul>
+          <li>The window no longer freezes when the sound server doesn't answer.</li>
+          <li>The now playing view has a taller visualizer, and the song name lines up with the cover.</li>
+          <li>In narrow windows with lyrics, the artist, heart and visualizer are no longer cut off.</li>
+          <li>The icon no longer has light specks at its corners.</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.1.23" date="2026-12-23">
       <description>
         <ul>

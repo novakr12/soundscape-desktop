@@ -48,11 +48,11 @@ pub fn visualizer_size(bars: usize, style: VisualizerStyle, compact: bool) -> (f
     let count = bars.clamp(1, 12) as f32;
     match (style, compact) {
         (VisualizerStyle::Dots, true) => (count * 3.5 + (count - 1.0) * 2.0 + 3.0, 28.0),
-        (VisualizerStyle::Dots, false) => (count * 5.0 + (count - 1.0) * 4.0 + 4.0, 28.0),
+        (VisualizerStyle::Dots, false) => (count * 5.0 + (count - 1.0) * 4.0 + 4.0, 44.0),
         (VisualizerStyle::Wave, true) => (count * 3.0 + (count - 1.0) * 2.0 + 2.0, 36.0),
-        (VisualizerStyle::Wave, false) => (count * 4.0 + (count - 1.0) * 4.0 + 2.0, 36.0),
+        (VisualizerStyle::Wave, false) => (count * 4.0 + (count - 1.0) * 4.0 + 2.0, 56.0),
         (_, true) => (count * 3.0 + (count - 1.0) * 2.0 + 2.0, 28.0),
-        (_, false) => (count * 4.0 + (count - 1.0) * 4.0 + 2.0, 28.0),
+        (_, false) => (count * 4.0 + (count - 1.0) * 4.0 + 2.0, 44.0),
     }
 }
 
@@ -317,6 +317,7 @@ pub fn visualizer_dot_circle(
     let base_d = if compact { 3.5 } else { 5.0 };
     let target_gap = if compact { 2.0 } else { 4.0 };
     let h_pad = if compact { 1.5 } else { 2.0 };
+    let dot_lift = if compact { 24.0 } else { 38.0 };
     let inner_w = (width - h_pad * 2.0).max(2.0);
     let (slot_w, gap, start_x) = centered_layout(count, inner_w, h_pad, base_d, target_gap);
     let value = level.clamp(SPECTRUM_REST, 1.0);
@@ -324,7 +325,7 @@ pub fn visualizer_dot_circle(
     let scale = 0.85 + lift * 0.5;
     let radius = (slot_w * scale * 0.5).min(height * 0.5);
     let cx = start_x + index as f32 * (slot_w + gap) + slot_w * 0.5;
-    let cy = (height - slot_w * 0.5 - lift * 24.0).clamp(radius, (height - radius).max(radius));
+    let cy = (height - slot_w * 0.5 - lift * dot_lift).clamp(radius, (height - radius).max(radius));
     (cx, cy, radius)
 }
 

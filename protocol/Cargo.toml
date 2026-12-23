@@ -1,6 +1,6 @@
 [package]
 name = "soundscape-protocol"
-version = "0.17.18"
+version = "0.17.19"
 edition = "2024"
 publish = false
 

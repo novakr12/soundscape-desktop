@@ -2,7 +2,7 @@
 %global _lto_cflags %{nil}
 
 Name:           soundscape-native
-Version:        0.1.24
+Version:        0.1.25
 Release:        1%{?dist}
 Summary:        Low-RAM native desktop player for Soundscape
 
@@ -88,6 +88,9 @@ desktop-file-validate \
 %{_datadir}/icons/hicolor/512x512/apps/io.github.novakr12.SoundscapeNative.png
 
 %changelog
+* Wed Dec 23 2026 novakr12 <novakr12@users.noreply.github.com> - 0.1.25-1
+- Make the icon sharper by removing its blurry glow (0.1.25)
+
 * Wed Dec 23 2026 novakr12 <novakr12@users.noreply.github.com> - 0.1.24-1
 - Fix a freeze when the sound server does not answer, and tidy up the now playing view and the icon (0.1.24)
 

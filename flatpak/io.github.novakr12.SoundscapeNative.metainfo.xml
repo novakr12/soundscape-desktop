@@ -34,6 +34,11 @@
   <content_rating type="oars-1.1" />
 
   <releases>
+    <release version="0.1.25" date="2026-12-23">
+      <description>
+        <p>The icon is sharper, without the blurry glow around the line.</p>
+      </description>
+    </release>
     <release version="0.1.24" date="2026-12-23">
       <description>
         <ul>

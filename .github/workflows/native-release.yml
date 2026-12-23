@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Soundscape Native release version (e.g. 0.1.24)"
+        description: "Soundscape Native release version (e.g. 0.1.25)"
         type: string
-        default: "0.1.24"
+        default: "0.1.25"
         required: true
       publish:
         description: "Create GitHub release"

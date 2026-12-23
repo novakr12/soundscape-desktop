@@ -8,7 +8,8 @@ use iced::widget::{
 use iced::{Alignment, Element, Fill, Task};
 use soundscape_core::config::Config;
 use soundscape_core::native::{
-    Bounce, EQ_BAND_COUNT, EQ_MAX_DB, EQ_MIN_DB, EQ_PRESETS, Style as VisualizerStyle, Visualizer,
+    Bounce, EQ_BAND_COUNT, EQ_MAX_DB, EQ_MIN_DB, EQ_PRESETS, Equalizer, Style as VisualizerStyle,
+    Visualizer,
 };
 use soundscape_core::relay::{SOUND_QUALITIES, known_quality};
 use soundscape_core::{autostart, keyring};
@@ -125,6 +126,88 @@ fn resolve_autostart_outcome(
 }
 
 impl App {
+    pub(super) fn on_eq_band_changed(&mut self, index: usize, db: f64) -> Task<Message> {
+        if index < EQ_BAND_COUNT {
+            let mut bands = self.playback.equalizer.bands;
+            bands[index] = db;
+            self.playback.equalizer = Equalizer::new(self.playback.equalizer.on, &bands);
+            return self.save_eq_and_push();
+        }
+        Task::none()
+    }
+
+    pub(super) fn on_eq_preset_picked(&mut self, name: String) -> Task<Message> {
+        if let Some(preset) = soundscape_core::native::EQ_PRESETS
+            .iter()
+            .find(|p| p.name.eq_ignore_ascii_case(&name))
+        {
+            let enable = self.playback.equalizer.on || preset.name != "Flat";
+            self.playback.equalizer = Equalizer::new(enable, &preset.bands);
+            return self.save_eq_and_push();
+        }
+        if let Some(saved) = self
+            .config
+            .eq_presets
+            .iter()
+            .find(|p| p.name.eq_ignore_ascii_case(&name))
+        {
+            let eq = Equalizer::from_saved(soundscape_core::config::SavedEqualizer {
+                on: true,
+                bands: saved.bands,
+            });
+            self.playback.equalizer = eq;
+            return self.save_eq_and_push();
+        }
+        Task::none()
+    }
+
+    pub(super) fn on_save_eq_preset(&mut self) -> Task<Message> {
+        let name: String = self
+            .playback
+            .eq_preset_input
+            .trim()
+            .chars()
+            .take(40)
+            .collect();
+        if name.is_empty() || name.eq_ignore_ascii_case("Custom") {
+            return Task::none();
+        }
+        if soundscape_core::native::EQ_PRESETS
+            .iter()
+            .any(|p| p.name.eq_ignore_ascii_case(&name))
+        {
+            return Task::none();
+        }
+        let bands = self.playback.equalizer.to_saved().bands;
+        if let Some(existing) = self
+            .config
+            .eq_presets
+            .iter_mut()
+            .find(|p| p.name.eq_ignore_ascii_case(&name))
+        {
+            existing.name = name;
+            existing.bands = bands;
+        } else if self.config.eq_presets.len() < 20 {
+            self.config
+                .eq_presets
+                .push(soundscape_core::config::SavedEqPreset { name, bands });
+        }
+        self.playback.eq_preset_input.clear();
+        keyring::save(&self.config, &self.dir, self.in_keyring);
+        Task::none()
+    }
+
+    pub(super) fn on_visualizer_bars_picked(&mut self, bars: usize) -> Task<Message> {
+        self.playback.visualizer = Visualizer::new(
+            self.playback.visualizer.on,
+            self.playback.visualizer.style,
+            self.playback.visualizer.bounce,
+            bars,
+        );
+        self.save_visualizer_and_push();
+        Task::none()
+    }
+
     pub(super) fn on_toggle_autostart(&mut self, on: bool) -> Task<Message> {
         self.autostart_error = None;
         Task::perform(

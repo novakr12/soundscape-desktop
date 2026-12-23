@@ -1,4 +1,4 @@
-use crate::api::RadioSeed;
+use crate::api::{self, ApiError, QueuePlaylistSaved, RadioSeed};
 use crate::app::{App, Message};
 use crate::drag_list::{drag_list, drag_list_from};
 use crate::icons::{self, Icon};
@@ -7,9 +7,92 @@ use crate::smooth_scroll::smooth_scroll;
 use crate::theme;
 use crate::virtual_list::{OVERSCAN_ROWS, VIRTUALIZE_THRESHOLD, VisibleWindow, visible_window};
 use iced::widget::{Column, button, column, container, row, scrollable, space, text, text_input};
-use iced::{Alignment, Element, Fill};
+use iced::{Alignment, Element, Fill, Task};
+use soundscape_core::native::{self, Command};
 
 impl App {
+    pub(super) fn on_queue_move(&mut self, from: usize, to: usize) -> Task<Message> {
+        self.sync_player_state();
+        native::move_at(
+            &mut self.queue_tracks,
+            &mut self.queue_position,
+            from,
+            to,
+            None,
+            "off",
+        );
+        self.send_command(Command::MoveAt(from, to));
+        self.persist_queue();
+        self.schedule_device_report()
+    }
+
+    pub(super) fn on_toggle_save_queue_playlist(&mut self) -> Task<Message> {
+        self.playlists.queue_save_open = !self.playlists.queue_save_open;
+        self.playlists.queue_save_error = None;
+        self.playlists.queue_save_notice = None;
+        if self.playlists.queue_save_open
+            && self.playlists.queue_save_name.trim().is_empty()
+            && let Some(seed) = &self.radio.active
+        {
+            self.playlists.queue_save_name = format!("{} Radio", seed.label());
+        }
+        Task::none()
+    }
+
+    pub(super) fn on_save_queue_playlist_submitted(&mut self) -> Task<Message> {
+        let name = self.playlists.queue_save_name.trim().to_string();
+        if name.is_empty() || self.queue_tracks.is_empty() || self.playlists.queue_saving {
+            return Task::none();
+        }
+        let (Some(server_url), Some(tok)) = (self.server.clone(), self.token.clone()) else {
+            return Task::none();
+        };
+        self.playlists.queue_saving = true;
+        self.playlists.queue_save_error = None;
+        self.playlists.queue_save_notice = None;
+        let tracks = self.queue_tracks.clone();
+        Task::perform(
+            async move { api::save_queue_playlist(&server_url, &tok, &name, &tracks).await },
+            Message::QueuePlaylistSavedResult,
+        )
+    }
+
+    pub(super) fn on_queue_playlist_saved(
+        &mut self,
+        result: Result<QueuePlaylistSaved, ApiError>,
+    ) -> Task<Message> {
+        self.playlists.queue_saving = false;
+        match result {
+            Ok(saved) => {
+                self.signed_out = false;
+                self.playlists.queue_save_open = false;
+                self.playlists.queue_save_name.clear();
+                let summary = if saved.missing > 0 {
+                    format!(
+                        "Saved {} of {} songs to \"{}\" ({} not in Navidrome).",
+                        saved.saved, saved.total, saved.name, saved.missing
+                    )
+                } else {
+                    format!(
+                        "Saved {} {} to \"{}\".",
+                        saved.saved,
+                        if saved.saved == 1 { "song" } else { "songs" },
+                        saved.name
+                    )
+                };
+                self.playlists.queue_save_notice = Some(summary);
+                self.fetch_sidebar_playlists()
+            }
+            Err(err) => {
+                if err.is_signed_out() {
+                    self.signed_out = true;
+                }
+                self.playlists.queue_save_error = Some(err.message().to_string());
+                Task::none()
+            }
+        }
+    }
+
     pub(super) fn view_queue(&self) -> Element<'_, Message> {
         let theme = self.theme();
         let muted = theme::muted_color(&theme);

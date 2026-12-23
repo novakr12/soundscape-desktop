@@ -154,7 +154,7 @@ impl App {
                     keys.push(c.clone());
                 }
             }
-            for s in &d.songs {
+            for s in d.songs.iter() {
                 if let Some(c) = &s.cover {
                     keys.push(c.clone());
                 }
@@ -164,7 +164,7 @@ impl App {
             if let Some(c) = &d.cover {
                 keys.push(c.clone());
             }
-            for t in &d.tracks {
+            for t in d.tracks.iter() {
                 if let Some(c) = &t.cover {
                     keys.push(c.clone());
                 }
@@ -174,7 +174,7 @@ impl App {
             if let Some(c) = &d.track.cover {
                 keys.push(c.clone());
             }
-            for r in &d.related {
+            for r in d.related.iter() {
                 if let Some(c) = &r.cover {
                     keys.push(c.clone());
                 }

@@ -7,7 +7,7 @@ use crate::smooth_scroll::smooth_scroll;
 use crate::theme;
 use iced::widget::{Column, button, column, container, row, scrollable, text};
 use iced::{Alignment, Element, Fill, Task};
-use soundscape_core::native::{OfflineGroupKind, Track};
+use soundscape_core::native::OfflineGroupKind;
 use std::sync::Arc;
 
 impl App {
@@ -89,18 +89,18 @@ impl App {
         if !stats_parts.is_empty() {
             hero_meta = hero_meta.push(text(stats_parts.join(" · ")).size(13).color(muted));
         }
-        let track_pool: Arc<[Track]> = detail.tracks.clone().into();
+        let track_pool = &detail.tracks;
         if !track_pool.is_empty() {
             hero_meta = hero_meta.push(
                 row![
                     button(text("▶ Play").size(13))
                         .style(theme::play_pill)
                         .padding([8, 18])
-                        .on_press(Message::PlayTracks(Arc::clone(&track_pool), 0)),
+                        .on_press(Message::PlayTracks(Arc::clone(track_pool), 0)),
                     button(text("Shuffle").size(13))
                         .style(theme::subtle_button)
                         .padding([8, 14])
-                        .on_press(Message::PlayShuffled(Arc::clone(&track_pool))),
+                        .on_press(Message::PlayShuffled(Arc::clone(track_pool))),
                     button(
                         row![
                             icons::icon(Icon::QueueAdd, 15.0, theme.palette().text),
@@ -111,14 +111,14 @@ impl App {
                     )
                     .style(theme::subtle_button)
                     .padding([8, 14])
-                    .on_press(Message::EnqueueTracks(Arc::clone(&track_pool), false)),
+                    .on_press(Message::EnqueueTracks(Arc::clone(track_pool), false)),
                     self.offline_action_button(OfflineGroupSpec {
                         group_key: offline_album_key(&detail.artist, &detail.title),
                         kind: OfflineGroupKind::Album,
                         title: detail.title.clone(),
                         subtitle: Some(detail.artist.clone()),
                         cover: detail.cover.clone(),
-                        tracks: Arc::clone(&track_pool),
+                        tracks: Arc::clone(track_pool),
                     }),
                 ]
                 .spacing(8)
@@ -152,7 +152,7 @@ impl App {
                     track,
                     Some(i + 1),
                     Some(i),
-                    &track_pool,
+                    track_pool,
                 ));
             }
         }
@@ -347,7 +347,7 @@ impl App {
                         .unwrap_or_else(|| title.clone()),
                     cover: resolved_cover,
                     plays: finder_album.map(|a| a.plays),
-                    tracks,
+                    tracks: tracks.into(),
                     loading: false,
                     error: None,
                 })

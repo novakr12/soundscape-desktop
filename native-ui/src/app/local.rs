@@ -127,6 +127,19 @@ pub(super) fn group_local_albums<'a>(tracks: &[&'a LocalTrack]) -> Vec<LocalAlbu
 }
 
 impl App {
+    pub(super) fn on_local_filter_changed(&mut self, filter: String) -> Task<Message> {
+        self.local.filter = filter;
+        self.local.rebuild_filter_cache();
+        self.local.selected_album = None;
+        self.local.selected_folder = None;
+        self.local.local_scroll.reset();
+        if self.nav.screen == Screen::LocalFiles {
+            self.fetch_missing_local_covers()
+        } else {
+            self.navigate_to(Screen::LocalFiles, true)
+        }
+    }
+
     pub(super) fn add_local_dir_path(&mut self, raw: &str) -> Task<Message> {
         let Some(clean) = normalize_local_dir(raw) else {
             return Task::none();

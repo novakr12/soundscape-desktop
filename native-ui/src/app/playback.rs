@@ -1,11 +1,13 @@
-use crate::api::{self, ApiError, HandedTrack, LyricsState, RemoteCommand};
-use crate::app::{App, Message, Screen};
+use crate::api::{
+    self, ApiError, HandedTrack, LibraryItem, LibraryPage, LyricsState, RemoteCommand,
+};
+use crate::app::{App, Message, Screen, SleepChoice};
 use crate::desktop::DesktopAction;
 use iced::widget::operation;
 use iced::{Task, window};
 use soundscape_core::host::async_runtime;
 use soundscape_core::media::Preview;
-use soundscape_core::native::{self, Command, Handover, Player, SleepRequest, Track};
+use soundscape_core::native::{self, Command, Handover, Player, SleepRequest, Snapshot, Track};
 use soundscape_core::submit::{self, Listen};
 use soundscape_core::{keyring, native_link, scrobble};
 use std::sync::Arc;
@@ -36,7 +38,164 @@ pub(super) fn should_apply_lyrics(
         && snapshot_track_id == Some(response_track_id)
 }
 
+const SAVE_QUEUE_TICKS: u32 = 60;
+
+pub(super) type QueueState = (u64, usize, u64, String, bool);
+
+fn queue_state(snapshot: Option<&Snapshot>, version: u64, position: usize) -> Option<QueueState> {
+    snapshot.map(|now| {
+        (
+            version,
+            position,
+            now.time.to_bits(),
+            now.repeat.clone(),
+            now.shuffle,
+        )
+    })
+}
+
 impl App {
+    pub(super) fn on_enqueue_track(&mut self, mut track: Track, next: bool) -> Task<Message> {
+        self.offline.store.hydrate_track(&mut track);
+        if self.player.is_some() {
+            self.send_command(Command::Enqueue(Box::new(track), next));
+            self.sync_player_state();
+            self.persist_queue();
+            return self.schedule_device_report();
+        }
+        self.update(Message::PlayTracks(Arc::from([track]), 0))
+    }
+
+    pub(super) fn on_enqueue_tracks(&mut self, tracks: Arc<[Track]>, next: bool) -> Task<Message> {
+        if tracks.is_empty() {
+            return Task::none();
+        }
+        if self.player.is_some() {
+            let mut list = tracks.to_vec();
+            self.offline.store.hydrate_tracks(&mut list);
+            self.send_command(Command::EnqueueMany(list, next));
+            self.sync_player_state();
+            self.persist_queue();
+            return self.schedule_device_report();
+        }
+        self.update(Message::PlayTracks(tracks, 0))
+    }
+
+    pub(super) fn on_play_folder_node(&mut self, node: String) -> Task<Message> {
+        let (Some(server_url), Some(tok)) = (self.server.clone(), self.token.clone()) else {
+            return Task::none();
+        };
+        let target = node.clone();
+        Task::perform(
+            async move { (node, api::fetch_library(&server_url, &tok, &target).await) },
+            |(node, res)| Message::FolderPlayLoaded(node, res),
+        )
+    }
+
+    pub(super) fn on_folder_play_loaded(
+        &mut self,
+        node: String,
+        result: Result<LibraryPage, ApiError>,
+    ) -> Task<Message> {
+        match result {
+            Ok(mut page) => {
+                let node_album_id = node.strip_prefix("album:").map(str::to_string);
+                if node_album_id.is_some() {
+                    api::sort_album_items(&mut page.items);
+                }
+                let tracks: Arc<[Track]> = page
+                    .items
+                    .into_iter()
+                    .filter_map(|item| match item {
+                        LibraryItem::Song { track } => {
+                            let mut native_track = track.into_native();
+                            if native_track.album_id.is_none() {
+                                native_track.album_id = node_album_id.clone();
+                            }
+                            Some(native_track)
+                        }
+                        LibraryItem::Folder { .. } => None,
+                    })
+                    .collect::<Vec<_>>()
+                    .into();
+                self.update(Message::PlayTracks(tracks, 0))
+            }
+            Err(err) => {
+                if err.is_signed_out() {
+                    self.signed_out = true;
+                }
+                self.status_error = Some(err.message().to_string());
+                Task::none()
+            }
+        }
+    }
+
+    pub(super) fn on_waveform_loaded(
+        &mut self,
+        generation: u64,
+        track_id: String,
+        cache_key: String,
+        peaks: Option<Vec<u8>>,
+    ) -> Task<Message> {
+        let arc_peaks: Option<Arc<[u8]>> = peaks.map(Arc::from);
+        if (self.server.is_some() && self.token.is_some()) || cache_key.starts_with("local:") {
+            self.extras.cache_waveform(cache_key, arc_peaks.clone());
+        }
+        if generation == self.extras.waveform_generation
+            && self.extras.waveform_track_id.as_deref() == Some(track_id.as_str())
+            && self
+                .snapshot
+                .as_ref()
+                .is_some_and(|s| s.track.track_id == track_id)
+        {
+            self.extras.waveform_peaks = arc_peaks;
+            self.extras.waveform_loading = false;
+            self.extras.waveform_task = None;
+        }
+        Task::none()
+    }
+
+    pub(super) fn on_toggle_waveform(&mut self, on: bool) -> Task<Message> {
+        self.config.waveform = on;
+        keyring::save(&self.config, &self.dir, self.in_keyring);
+        if on {
+            self.start_waveform_for_current_track()
+        } else {
+            self.extras.waveform_generation = self.extras.waveform_generation.wrapping_add(1);
+            self.extras.waveform_task = None;
+            self.extras.waveform_loading = false;
+            self.extras.waveform_peaks = None;
+            Task::none()
+        }
+    }
+
+    pub(super) fn on_loved_loaded(
+        &mut self,
+        track_id: String,
+        loved: Option<bool>,
+    ) -> Task<Message> {
+        if self.extras.loved_track_id.as_deref() == Some(track_id.as_str())
+            && self
+                .snapshot
+                .as_ref()
+                .is_some_and(|s| s.track.track_id == track_id)
+        {
+            self.extras.loved = loved.unwrap_or(false);
+        }
+        Task::none()
+    }
+
+    pub(super) fn on_sleep_picked(&mut self, choice: SleepChoice) -> Task<Message> {
+        let req = match choice {
+            SleepChoice::Off => None,
+            SleepChoice::AfterSong => Some(SleepRequest::AfterSong),
+            SleepChoice::Minutes(m) => Some(SleepRequest::Seconds(f64::from(m) * 60.0)),
+        };
+        self.send_command(Command::Sleep(req));
+        self.sync_player_state();
+        self.schedule_device_report()
+    }
+
     pub(super) fn on_play_tracks(
         &mut self,
         tracks: Arc<[Track]>,
@@ -170,8 +329,18 @@ impl App {
             tasks.extend(self.ensure_current_track_meta());
             self.save_counter = self.save_counter.wrapping_add(1);
             if self.save_counter.is_multiple_of(30) {
-                self.persist_queue();
                 self.flush_window_size();
+            }
+            if self.save_counter.is_multiple_of(SAVE_QUEUE_TICKS) {
+                let state = queue_state(
+                    self.snapshot.as_ref(),
+                    self.queue_version,
+                    self.queue_position,
+                );
+                if state != self.saved_queue_state {
+                    self.persist_queue();
+                    self.saved_queue_state = state;
+                }
             }
             tasks.push(self.maybe_refill_radio());
         } else {
@@ -758,7 +927,50 @@ impl App {
 
 #[cfg(test)]
 mod tests {
-    use super::{should_apply_lyrics, track_meta_stale};
+    use super::{queue_state, should_apply_lyrics, track_meta_stale};
+    use soundscape_core::native::{Snapshot, Track};
+
+    #[test]
+    fn queue_state_only_changes_when_there_is_something_to_save() {
+        let paused = Snapshot {
+            track: Track {
+                track_id: "1".into(),
+                song_id: None,
+                title: "Song".into(),
+                artist: "Artist".into(),
+                album: None,
+                album_id: None,
+                cover: None,
+                gain: None,
+                duration: None,
+                local_path: None,
+            },
+            playing: false,
+            loading: false,
+            time: 12.5,
+            duration: Some(200.0),
+            volume: 1.0,
+            repeat: "off".into(),
+            shuffle: false,
+            sleep: None,
+            up_next: Vec::new(),
+        };
+        let saved = queue_state(Some(&paused), 3, 1);
+        assert_eq!(saved, queue_state(Some(&paused.clone()), 3, 1));
+
+        let further = Snapshot {
+            time: 27.5,
+            ..paused.clone()
+        };
+        let shuffled = Snapshot {
+            shuffle: true,
+            ..paused.clone()
+        };
+        assert_ne!(saved, queue_state(Some(&further), 3, 1));
+        assert_ne!(saved, queue_state(Some(&shuffled), 3, 1));
+        assert_ne!(saved, queue_state(Some(&paused), 4, 1));
+        assert_ne!(saved, queue_state(Some(&paused), 3, 2));
+    }
 
     #[test]
     fn detects_stale_track_metadata_against_live_snapshot() {

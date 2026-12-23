@@ -137,6 +137,29 @@ impl LyricScrollGlide {
 }
 
 impl App {
+    pub(super) fn on_lyrics_loaded(
+        &mut self,
+        generation: u64,
+        track_id: String,
+        lyrics_state: LyricsState,
+    ) -> Task<Message> {
+        if super::playback::should_apply_lyrics(
+            self.lyrics.generation,
+            self.lyrics.track_id.as_deref(),
+            self.snapshot.as_ref().map(|s| s.track.track_id.as_str()),
+            generation,
+            &track_id,
+        ) {
+            self.lyrics.state = lyrics_state;
+            self.lyrics.active_idx = None;
+            self.lyrics.prev_idx = None;
+            self.lyrics.focus_started = None;
+            self.lyrics.focus_t = 1.0;
+            return self.sync_lyrics_focus(std::time::Instant::now(), true);
+        }
+        Task::none()
+    }
+
     pub(super) fn lyrics_animating(&self) -> bool {
         self.lyrics_on_screen()
             && (self.lyrics.pending_snap

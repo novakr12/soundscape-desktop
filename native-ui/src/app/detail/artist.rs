@@ -83,7 +83,7 @@ impl App {
         .spacing(6)
         .width(Fill);
 
-        let song_pool: Arc<[Track]> = detail.songs.clone().into();
+        let song_pool = &detail.songs;
         let radio_seed = detail
             .artist_id
             .as_ref()
@@ -107,13 +107,13 @@ impl App {
                         button(text("▶ Play").size(13))
                             .style(theme::play_pill)
                             .padding([8, 18])
-                            .on_press(Message::PlayTracks(Arc::clone(&song_pool), 0)),
+                            .on_press(Message::PlayTracks(Arc::clone(song_pool), 0)),
                     )
                     .push(
                         button(text("Shuffle").size(13))
                             .style(theme::subtle_button)
                             .padding([8, 14])
-                            .on_press(Message::PlayShuffled(Arc::clone(&song_pool))),
+                            .on_press(Message::PlayShuffled(Arc::clone(song_pool))),
                     );
             }
             if let Some(seed) = radio_seed {
@@ -201,7 +201,7 @@ impl App {
             if !detail.songs.is_empty() {
                 body = body.push(text("Songs").size(16).font(theme::BOLD_FONT));
                 for (i, track) in detail.songs.iter().enumerate() {
-                    body = body.push(self.view_track_row(track, Some(i), &song_pool));
+                    body = body.push(self.view_track_row(track, Some(i), song_pool));
                 }
             } else if detail.albums.is_empty() {
                 body = body.push(
@@ -342,7 +342,7 @@ impl App {
                     cover: resolved_cover,
                     plays: matched_artist.map(|a| a.plays),
                     listeners: matched_artist.map(|a| a.listeners),
-                    songs,
+                    songs: songs.into(),
                     albums,
                     loading: false,
                     error: None,

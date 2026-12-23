@@ -1,4 +1,4 @@
-use crate::api::{self, ApiError, HandedTrack, RemoteDevice};
+use crate::api::{self, ApiError, HandedTrack, RemoteCommand, RemoteDevice};
 use crate::app::{App, Message, Screen};
 use crate::smooth_scroll::smooth_scroll;
 use crate::theme;
@@ -118,6 +118,63 @@ fn build_device_command_stream(key: &DeviceStreamKey) -> impl Stream<Item = Mess
 }
 
 impl App {
+    pub(super) fn on_device_stream_event(&mut self, event: DeviceStreamEvent) -> Task<Message> {
+        match event {
+            DeviceStreamEvent::CommandsReady => self.take_pending_commands(false),
+            DeviceStreamEvent::DeviceUpdated(device) => {
+                let cover = device.state.track.as_ref().and_then(|t| t.cover.clone());
+                merge_remote_device(&mut self.devices.list, *device);
+                cover
+                    .and_then(|key| self.request_cover(&key))
+                    .unwrap_or_else(Task::none)
+            }
+            DeviceStreamEvent::DeviceGone(id) => {
+                self.devices.list.retain(|d| d.id != id);
+                Task::none()
+            }
+        }
+    }
+
+    pub(super) fn on_report_device_due(&mut self, generation: u64) -> Task<Message> {
+        if generation != self.devices.report_gen {
+            return Task::none();
+        }
+        self.sync_player_state();
+        let mut tasks = self.ensure_current_track_meta();
+        tasks.push(self.send_device_report());
+        Task::batch(tasks)
+    }
+
+    pub(super) fn on_device_report_done(&mut self, result: Result<(), ApiError>) -> Task<Message> {
+        if let Err(err) = result
+            && err.is_signed_out()
+        {
+            self.signed_out = true;
+            self.status_error = Some(err.message().to_string());
+        }
+        Task::none()
+    }
+
+    pub(super) fn on_remote_commands_received(
+        &mut self,
+        commands: Vec<RemoteCommand>,
+        report_if_empty: bool,
+    ) -> Task<Message> {
+        if commands.is_empty() {
+            return if report_if_empty {
+                self.send_device_report()
+            } else {
+                Task::none()
+            };
+        }
+        let mut tasks = Vec::new();
+        for command in commands {
+            tasks.push(self.apply_remote_command(command));
+        }
+        tasks.push(self.schedule_device_report());
+        Task::batch(tasks)
+    }
+
     pub(super) fn on_refresh_devices(&mut self) -> Task<Message> {
         let (Some(server_url), Some(tok)) = (self.server.clone(), self.token.clone()) else {
             return Task::none();

@@ -13,10 +13,11 @@ use soundscape_core::native::Track;
 use std::sync::Arc;
 
 mod ranking;
+mod scoring;
 
 use ranking::build_finder_items;
 pub use ranking::merge_finder_tracks;
-pub(in crate::app) use ranking::{normalize_finder_text, strip_finder_punct};
+pub(in crate::app) use scoring::{normalize_finder_text, strip_finder_punct};
 
 const FINDER_DEBOUNCE_MS: u64 = 100;
 const MAX_FINDER_LIBRARY_ITEMS: usize = 12;
@@ -51,6 +52,25 @@ pub struct FinderEntry {
 }
 
 impl App {
+    pub(super) fn on_finder_album_action_loaded(
+        &mut self,
+        action: FinderAction,
+        tracks: Result<Arc<[Track]>, ApiError>,
+    ) -> Task<Message> {
+        match tracks {
+            Ok(tracks) => {
+                self.signed_out = false;
+                self.apply_finder_tracks_action(tracks, action)
+            }
+            Err(err) => {
+                if err.is_signed_out() {
+                    self.signed_out = true;
+                }
+                Task::none()
+            }
+        }
+    }
+
     pub(super) fn rebuild_finder_items(&mut self) {
         self.finder.items = build_finder_items(
             &self.finder.query,

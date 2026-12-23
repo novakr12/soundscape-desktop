@@ -104,7 +104,7 @@ impl App {
         }
 
         let mut play_pool_vec = vec![track.clone()];
-        for extra in &detail.related {
+        for extra in detail.related.iter() {
             if extra.track_id != track.track_id {
                 play_pool_vec.push(extra.clone());
             }
@@ -224,14 +224,14 @@ impl App {
         }
 
         if !detail.related.is_empty() {
-            let related_pool: Arc<[Track]> = detail.related.clone().into();
+            let related_pool = &detail.related;
             body = body.push(
                 text(format!("More by {}", track.artist))
                     .size(16)
                     .font(theme::BOLD_FONT),
             );
             for (i, other) in detail.related.iter().enumerate() {
-                body = body.push(self.view_track_row(other, Some(i), &related_pool));
+                body = body.push(self.view_track_row(other, Some(i), related_pool));
             }
         }
 
@@ -244,7 +244,7 @@ impl App {
             track: track.clone(),
             plays: None,
             listeners: None,
-            related: Vec::new(),
+            related: Arc::from([]),
             lyrics: LyricsState::Loading,
             loading: true,
             error: None,
@@ -362,7 +362,7 @@ impl App {
                     track: resolved_track,
                     plays: finder_match.map(|s| s.plays),
                     listeners: None,
-                    related,
+                    related: related.into(),
                     lyrics: lyrics_state,
                     loading: false,
                     error: None,

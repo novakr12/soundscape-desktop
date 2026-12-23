@@ -34,6 +34,14 @@
   <content_rating type="oars-1.1" />
 
   <releases>
+    <release version="0.1.22" date="2026-12-23">
+      <description>
+        <ul>
+          <li>The finder is several times faster with many local songs.</li>
+          <li>The queue is only saved when it changed, so nothing is written while paused.</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.1.21" date="2026-12-23">
       <description>
         <ul>

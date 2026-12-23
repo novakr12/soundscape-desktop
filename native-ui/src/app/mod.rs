@@ -102,6 +102,7 @@ pub struct App {
     status_error: Option<String>,
     signed_out: bool,
     save_counter: u32,
+    saved_queue_state: Option<playback::QueueState>,
     config_save_task: Option<iced::task::Handle>,
     devices: DeviceSyncState,
     discord_app_id_input: String,
@@ -257,6 +258,7 @@ impl App {
             status_error: None,
             signed_out: false,
             save_counter: 0,
+            saved_queue_state: None,
             config_save_task: None,
             devices: DeviceSyncState {
                 id: device_id,

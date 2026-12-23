@@ -1,11 +1,132 @@
-use crate::app::format::{pop_back, pop_forward};
+use crate::app::chrome::brand_logo;
+use crate::app::format::{pop_back, pop_forward, push_history};
 use crate::app::{
-    App, FULL_MIN_SIZE, MINI_DEFAULT_SIZE, MINI_MIN_SIZE, Message, Screen, playlists,
+    App, FULL_MIN_SIZE, MINI_DEFAULT_SIZE, MINI_MIN_SIZE, Message, Screen, UpdateCheckState,
+    playlists,
 };
+use crate::theme::DEFAULT_ACCENT;
 use iced::{Task, window};
+use soundscape_core::keyring;
+use soundscape_core::native::Track;
+use soundscape_core::updates::NativeUpdateCheck;
 use std::sync::Arc;
 
 impl App {
+    pub(super) fn on_scale_factor_changed(&mut self, scale: f32) -> Task<Message> {
+        if (scale - self.window.scale_factor).abs() > f32::EPSILON {
+            self.window.scale_factor = scale;
+            self.brand_logo = brand_logo(
+                (self.accent.logo_hex != DEFAULT_ACCENT).then_some(self.accent.logo_hex),
+                scale,
+            );
+        }
+        Task::none()
+    }
+
+    pub(super) fn on_window_resized(&mut self, width: f32, height: f32) -> Task<Message> {
+        self.window.width = width;
+        self.window.height = height;
+        self.lyrics.viewport_height = None;
+        self.lyrics.content_height = None;
+        if !self.window.fullscreen && !self.window.hidden_to_tray && !self.window.mini {
+            self.window.size_dirty = true;
+        }
+        Task::none()
+    }
+
+    pub(super) fn on_close_requested(&mut self, id: window::Id) -> Task<Message> {
+        self.persist_queue();
+        self.flush_window_size();
+        if self.config.keep_running {
+            self.window.hidden_to_tray = true;
+            self.window.id = None;
+            window::close(id)
+        } else {
+            self.quit_app()
+        }
+    }
+
+    pub(super) fn on_flush_config_save(&mut self) -> Task<Message> {
+        self.config_save_task = None;
+        let cfg = self.config.clone();
+        let dir = self.dir.clone();
+        let in_keyring = self.in_keyring;
+        std::thread::spawn(move || {
+            keyring::save(&cfg, &dir, in_keyring);
+        });
+        Task::none()
+    }
+
+    pub(super) fn on_open_artist(&mut self, name: String, cover: Option<String>) -> Task<Message> {
+        let target = Screen::Artist { name: name.clone() };
+        push_history(
+            &mut self.nav.back,
+            &mut self.nav.forward,
+            &mut self.nav.screen,
+            target,
+        );
+        self.reset_finder();
+        self.load_artist_detail(name, cover)
+    }
+
+    pub(super) fn on_open_album(
+        &mut self,
+        artist: String,
+        title: String,
+        cover: Option<String>,
+    ) -> Task<Message> {
+        let target = Screen::Album {
+            artist: artist.clone(),
+            title: title.clone(),
+        };
+        push_history(
+            &mut self.nav.back,
+            &mut self.nav.forward,
+            &mut self.nav.screen,
+            target,
+        );
+        self.reset_finder();
+        self.load_album_detail(artist, title, cover)
+    }
+
+    pub(super) fn on_open_any_song(&mut self, track: Track) -> Task<Message> {
+        if track.is_local() {
+            if let Some(album) = track.album.clone().filter(|a| !a.is_empty()) {
+                self.local.selected_album = Some((track.artist.clone(), album));
+                self.local.selected_folder = None;
+            } else {
+                self.local.selected_album = None;
+                self.local.selected_folder = None;
+                self.local.filter = track.title.clone();
+            }
+            self.navigate_to(Screen::LocalFiles, true)
+        } else {
+            self.on_open_song(track)
+        }
+    }
+
+    pub(super) fn on_toggle_fullscreen(&mut self) -> Task<Message> {
+        self.window.fullscreen = !self.window.fullscreen;
+        let mode = if self.window.fullscreen {
+            window::Mode::Fullscreen
+        } else {
+            window::Mode::Windowed
+        };
+        window::latest()
+            .then(move |id| id.map_or_else(Task::none, move |wid| window::set_mode(wid, mode)))
+    }
+
+    pub(super) fn on_update_checked(&mut self, result: NativeUpdateCheck) -> Task<Message> {
+        self.update_check = match result {
+            NativeUpdateCheck::UpToDate => UpdateCheckState::UpToDate,
+            NativeUpdateCheck::Available { version, url } => {
+                UpdateCheckState::Available { version, url }
+            }
+            NativeUpdateCheck::Error(err) => UpdateCheckState::Error(err),
+        };
+        Task::none()
+    }
+
     pub(super) fn on_nav_step(&mut self, forward: bool) -> Task<Message> {
         let was_theater = matches!(self.nav.screen, Screen::Theater);
         let target = if forward {

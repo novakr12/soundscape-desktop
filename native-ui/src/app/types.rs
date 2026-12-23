@@ -175,6 +175,7 @@ pub enum Message {
     FinderAlbumActionLoaded {
         action: FinderAction,
         tracks: Result<Arc<[Track]>, ApiError>,
+        request: u64,
     },
     OpenArtist {
         name: String,
@@ -236,7 +237,7 @@ pub enum Message {
     EnqueueTracks(Arc<[Track]>, bool),
     ClearQueue,
     PlayFolderNode(String),
-    FolderPlayLoaded(String, Result<LibraryPage, ApiError>),
+    FolderPlayLoaded(String, Result<LibraryPage, ApiError>, u64),
     TogglePlayPause,
     NextTrack,
     PreviousTrack,
@@ -268,6 +269,10 @@ pub enum Message {
     TransferToDevice(String),
     PullFromDevice(String),
     RemoteCommandDone(Result<(), ApiError>),
+    TransferDone {
+        was_playing: bool,
+        result: Result<(), ApiError>,
+    },
     DeviceReportDone(Result<(), ApiError>),
     QueueJump(usize),
     QueueMove(usize, usize),

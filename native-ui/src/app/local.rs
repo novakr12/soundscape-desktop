@@ -191,7 +191,10 @@ impl App {
         self.local.rebuild_folder_cache(&self.config.local_dirs);
         keyring::save(&self.config, &self.dir, self.in_keyring);
         if self.config.local_dirs.is_empty() {
+            let scanning = self.local.scanning;
             self.local.clear_tracks();
+            self.local.scanning = scanning;
+            self.local.rescan_again = scanning;
             if self.finder.open {
                 self.rebuild_finder_items();
             }
@@ -202,6 +205,7 @@ impl App {
 
     pub(super) fn rescan_local_files(&mut self) -> Task<Message> {
         if self.local.scanning {
+            self.local.rescan_again = true;
             return Task::none();
         }
         let dirs = self.config.local_dirs.clone();
@@ -226,6 +230,9 @@ impl App {
         result: native::LocalScanResult,
     ) -> Task<Message> {
         self.local.apply_scan(result, &self.config.local_dirs);
+        if std::mem::take(&mut self.local.rescan_again) {
+            return self.rescan_local_files();
+        }
         if self.finder.open {
             self.rebuild_finder_items();
         }

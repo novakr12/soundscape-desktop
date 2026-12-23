@@ -84,9 +84,11 @@ impl App {
             Message::FinderLibraryLoaded(query, result) => {
                 self.on_finder_library_loaded(query, result)
             }
-            Message::FinderAlbumActionLoaded { action, tracks } => {
-                self.on_finder_album_action_loaded(action, tracks)
-            }
+            Message::FinderAlbumActionLoaded {
+                action,
+                tracks,
+                request,
+            } => self.on_finder_album_action_loaded(action, tracks, request),
             Message::OpenArtist { name, cover } => self.on_open_artist(name, cover),
             Message::ArtistDetailLoaded(name, boxed) => self.on_artist_detail_loaded(name, *boxed),
             Message::OpenAlbum {
@@ -176,7 +178,9 @@ impl App {
                 native::shuffle_tracks(&mut shuffled, now_seed());
                 self.update(Message::PlayTracks(Arc::from(shuffled), 0))
             }
-            Message::FolderPlayLoaded(node, result) => self.on_folder_play_loaded(node, result),
+            Message::FolderPlayLoaded(node, result, request) => {
+                self.on_folder_play_loaded(node, result, request)
+            }
             Message::TogglePlayPause => {
                 self.send_command(Command::Toggle);
                 self.sync_player_state();
@@ -283,6 +287,10 @@ impl App {
                 self.update(Message::SendRemoteCommand(from, command))
             }
             Message::RemoteCommandDone(result) => self.on_remote_command_done(result),
+            Message::TransferDone {
+                was_playing,
+                result,
+            } => self.on_transfer_done(was_playing, result),
             Message::QueueJump(index) => {
                 self.send_command(Command::JumpAt(index));
                 self.sync_player_state();

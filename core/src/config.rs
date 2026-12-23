@@ -225,6 +225,11 @@ impl Config {
         self.server.is_some() && self.token.is_some()
     }
 
+    pub fn account(&self) -> Option<String> {
+        let (user, server) = (self.user.as_deref()?, self.server.as_deref()?);
+        Some(format!("{user}@{}", server.trim_end_matches('/')))
+    }
+
     pub fn file(dir: &Path) -> PathBuf {
         dir.join("config.json")
     }

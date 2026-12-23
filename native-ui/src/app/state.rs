@@ -136,6 +136,7 @@ pub(super) struct PlaybackPrefs {
     pub visualizer: Visualizer,
     pub equalizer: Equalizer,
     pub eq_preset_input: String,
+    pub play_request: u64,
 }
 
 pub(super) struct DeviceSyncState {
@@ -178,6 +179,7 @@ pub(super) struct TrackExtras {
     pub waveform_cache_order: VecDeque<String>,
     pub waveform_task: Option<iced::task::Handle>,
     pub loved_track_id: Option<String>,
+    pub love_tapped: Option<String>,
     pub loved: bool,
     pub love_taps: u64,
 }
@@ -260,6 +262,7 @@ pub(super) struct LocalLibraryState {
     pub dir_counts: Vec<(String, usize)>,
     pub warnings: Vec<String>,
     pub scanning: bool,
+    pub rescan_again: bool,
     pub scanned: bool,
     pub tab: LocalTab,
     pub filter: String,

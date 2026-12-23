@@ -191,6 +191,9 @@ impl App {
             self.config
                 .eq_presets
                 .push(soundscape_core::config::SavedEqPreset { name, bands });
+        } else {
+            self.status_error = Some("You can save up to 20 presets. Remove one first.".into());
+            return Task::none();
         }
         self.playback.eq_preset_input.clear();
         keyring::save(&self.config, &self.dir, self.in_keyring);

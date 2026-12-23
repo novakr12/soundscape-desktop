@@ -21,12 +21,13 @@ pub async fn connect(app: &AppHandle, address: &str) -> Result<Url, String> {
         && previous.connected()
         && !state.signed_out();
     if !same {
-        state.update(|config| {
+        let config = state.update(|config| {
             config.server = Some(server.to_string());
             config.user = None;
             config.token = None;
             config.last_notification = None;
         });
+        crate::queue::change_account(&state.dir, &previous, &config);
     }
     Ok(if same {
         server.clone()

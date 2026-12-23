@@ -242,6 +242,7 @@ impl App {
                 visualizer: saved_visualizer(&config),
                 equalizer,
                 eq_preset_input: String::new(),
+                play_request: 0,
             },
             window: WindowState {
                 width: window_width,

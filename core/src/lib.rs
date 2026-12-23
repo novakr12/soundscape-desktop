@@ -185,11 +185,12 @@ pub fn sign_out(app: &AppHandle) {
     let previous = state.config();
     state.native.locked().take();
     native_link::clear_saved(app);
-    state.update(|config| {
+    let config = state.update(|config| {
         config.token = None;
         config.user = None;
         config.last_notification = None;
     });
+    queue::change_account(&state.dir, &previous, &config);
     state.set_signed_out(false);
     let _ = open_setup(app);
     async_runtime::spawn(async move {
@@ -246,11 +247,13 @@ pub fn connected_through(app: &AppHandle, target: &Url) -> bool {
     else {
         return false;
     };
+    let previous = state.config();
     let config = state.update(|config| {
         config.token = Some(token);
         config.user = Some(user);
         config.last_notification = None;
     });
+    queue::change_account(&state.dir, &previous, &config);
     state.set_signed_out(false);
     let app = app.clone();
     async_runtime::spawn(async move {

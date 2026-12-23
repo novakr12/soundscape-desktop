@@ -3,6 +3,7 @@ use crate::app::{App, Message, Screen};
 use crate::desktop::ExternalScrobbleStatus;
 use iced::Task;
 use soundscape_core::host::async_runtime;
+use soundscape_core::queue::change_account;
 use soundscape_core::{keyring, native_link, server};
 use std::sync::Arc;
 use url::Url;
@@ -42,9 +43,11 @@ impl App {
         self.setup.connecting = false;
         match result {
             Ok((server_url, token, user)) => {
+                let previous = self.config.clone();
                 self.config.server = Some(server_url.as_str().trim_end_matches('/').into());
                 self.config.user = Some(user);
                 self.config.token = Some(token.clone());
+                change_account(&self.dir, &previous, &self.config);
                 let keyring_task = if self.in_keyring {
                     let tok = token.clone();
                     Task::perform(
@@ -200,8 +203,10 @@ impl App {
         self.covers.pin(None);
         self.server = None;
         self.token = None;
+        let previous = self.config.clone();
         self.config.token = None;
         self.config.user = None;
+        change_account(&self.dir, &previous, &self.config);
         if self.in_keyring {
             async_runtime::spawn(async move {
                 let _ = keyring::write(None).await;

@@ -85,10 +85,12 @@ impl App {
         let (Some(server_url), Some(tok)) = (self.server.clone(), self.token.clone()) else {
             return Task::none();
         };
+        self.playback.play_request = self.playback.play_request.wrapping_add(1);
+        let request = self.playback.play_request;
         let target = node.clone();
         Task::perform(
             async move { (node, api::fetch_library(&server_url, &tok, &target).await) },
-            |(node, res)| Message::FolderPlayLoaded(node, res),
+            move |(node, res)| Message::FolderPlayLoaded(node, res, request),
         )
     }
 
@@ -96,7 +98,11 @@ impl App {
         &mut self,
         node: String,
         result: Result<LibraryPage, ApiError>,
+        request: u64,
     ) -> Task<Message> {
+        if request != self.playback.play_request {
+            return Task::none();
+        }
         match result {
             Ok(mut page) => {
                 let node_album_id = node.strip_prefix("album:").map(str::to_string);
@@ -174,6 +180,9 @@ impl App {
         track_id: String,
         loved: Option<bool>,
     ) -> Task<Message> {
+        if self.extras.love_tapped.as_deref() == Some(track_id.as_str()) {
+            return Task::none();
+        }
         if self.extras.loved_track_id.as_deref() == Some(track_id.as_str())
             && self
                 .snapshot
@@ -213,6 +222,7 @@ impl App {
         if tracks.is_empty() {
             return Task::none();
         }
+        self.playback.play_request = self.playback.play_request.wrapping_add(1);
         if !keep_radio {
             self.stop_radio();
         }
@@ -285,6 +295,7 @@ impl App {
             self.extras.love_taps += 1;
         }
         let id = snapshot.track.track_id.clone();
+        self.extras.love_tapped = Some(id.clone());
         let artist = snapshot.track.artist;
         let title = snapshot.track.title;
         Task::perform(
@@ -299,7 +310,9 @@ impl App {
         wanted: bool,
         result: Result<bool, ApiError>,
     ) -> Task<Message> {
-        if self.extras.loved_track_id.as_deref() == Some(track_id.as_str()) {
+        if self.extras.loved_track_id.as_deref() == Some(track_id.as_str())
+            && self.extras.loved == wanted
+        {
             match result {
                 Ok(loved) => self.extras.loved = loved,
                 Err(err) => {
@@ -852,6 +865,7 @@ impl App {
         let track = snapshot.track;
         let is_local = track.is_local();
         self.extras.loved_track_id = Some(track.track_id.clone());
+        self.extras.love_tapped = None;
         self.extras.loved = false;
         self.lyrics
             .reset_track(Some(track.track_id.clone()), LyricsState::Loading);

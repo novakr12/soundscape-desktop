@@ -56,7 +56,11 @@ impl App {
         &mut self,
         action: FinderAction,
         tracks: Result<Arc<[Track]>, ApiError>,
+        request: u64,
     ) -> Task<Message> {
+        if action == FinderAction::Play && request != self.playback.play_request {
+            return Task::none();
+        }
         match tracks {
             Ok(tracks) => {
                 self.signed_out = false;
@@ -275,6 +279,10 @@ impl App {
                     else {
                         return Task::none();
                     };
+                    if action == FinderAction::Play {
+                        self.playback.play_request = self.playback.play_request.wrapping_add(1);
+                    }
+                    let request = self.playback.play_request;
                     Task::perform(
                         async move {
                             let mut tracks: Vec<Track> = Vec::new();
@@ -408,7 +416,11 @@ impl App {
                             }
                             (action, Ok(Arc::from(tracks)))
                         },
-                        |(action, tracks)| Message::FinderAlbumActionLoaded { action, tracks },
+                        move |(action, tracks)| Message::FinderAlbumActionLoaded {
+                            action,
+                            tracks,
+                            request,
+                        },
                     )
                 }
             }

@@ -292,7 +292,9 @@ pub async fn send_now(app: AppHandle) -> Result<SettingsView, String> {
             "The server doesn't accept this app's token any more. Sign out and connect again."
                 .into(),
         ),
-        Err(Failure::Refused(_)) => Ok(view(&app)),
+        Err(Failure::Refused(status)) => Err(format!(
+            "The server answered with an error ({status}). The plays are kept and sent later."
+        )),
     }
 }
 

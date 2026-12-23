@@ -171,11 +171,10 @@ pub(super) fn spawn_scrobbler_worker(
             {
                 match scrobbler::flush_queue(&cfg.dir, server, token).await {
                     Ok(_) => retry_after = None,
-                    Err(Failure::Offline) => {
+                    Err(Failure::Offline | Failure::Refused(_)) => {
                         retry_after = Some(Instant::now() + Duration::from_secs(60))
                     }
                     Err(Failure::SignedOut) => was_signed_out = true,
-                    Err(Failure::Refused(_)) => retry_after = None,
                 }
             }
 

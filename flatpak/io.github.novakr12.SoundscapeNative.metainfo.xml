@@ -34,6 +34,17 @@
   <content_rating type="oars-1.1" />
 
   <releases>
+    <release version="0.1.23" date="2026-12-23">
+      <description>
+        <ul>
+          <li>The visualizer next to the cover is taller.</li>
+          <li>Plays that couldn't be sent stay with the account they belong to.</li>
+          <li>An album that loads slowly no longer starts over something you picked later.</li>
+          <li>Music keeps playing when moving it to another device fails.</li>
+          <li>Removed downloads stay removed, and folders added during a scan are scanned too.</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.1.22" date="2026-12-23">
       <description>
         <ul>

@@ -332,13 +332,29 @@ impl App {
         });
         self.send_command(Command::Pause);
         self.sync_player_state();
+        let was_playing = snapshot.playing;
         Task::batch([
             Task::perform(
                 async move { api::send_device_command(&server_url, &tok, &to, command).await },
-                Message::RemoteCommandDone,
+                move |result| Message::TransferDone {
+                    was_playing,
+                    result,
+                },
             ),
             self.schedule_device_report(),
         ])
+    }
+
+    pub(super) fn on_transfer_done(
+        &mut self,
+        was_playing: bool,
+        result: Result<(), ApiError>,
+    ) -> Task<Message> {
+        if result.is_err() && was_playing {
+            self.send_command(Command::Play);
+            self.sync_player_state();
+        }
+        self.on_remote_command_done(result)
     }
 
     pub(super) fn on_remote_command_done(&mut self, result: Result<(), ApiError>) -> Task<Message> {

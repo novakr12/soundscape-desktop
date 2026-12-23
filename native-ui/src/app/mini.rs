@@ -17,14 +17,16 @@ pub(super) struct MiniLayout {
     pub show_visualizer: bool,
 }
 
-pub(super) fn mini_layout(width: f32, height: f32) -> MiniLayout {
+pub(super) fn mini_layout(width: f32, height: f32, visualizer: bool) -> MiniLayout {
     let tall = height >= 280.0;
+    let show_visualizer = visualizer && height >= 350.0;
+    let reserved = if show_visualizer { 230.0 } else { 196.0 };
     if tall {
         MiniLayout {
             tall: true,
-            cover_size: (width - 48.0).min(height - 196.0).clamp(96.0, 220.0),
+            cover_size: (width - 48.0).min(height - reserved).clamp(96.0, 220.0),
             show_volume: width >= 320.0,
-            show_visualizer: height >= 350.0,
+            show_visualizer,
         }
     } else {
         MiniLayout {
@@ -43,7 +45,11 @@ impl App {
         let accent = self.accent_color();
         let fg = theme.palette().text;
         let bg = theme.palette().background;
-        let layout = mini_layout(self.window.width, self.window.height);
+        let layout = mini_layout(
+            self.window.width,
+            self.window.height,
+            self.playback.visualizer.on,
+        );
 
         let Some(snapshot) = &self.snapshot else {
             let empty = container(
@@ -264,7 +270,7 @@ impl App {
             .width(Fill)
             .height(Fill);
 
-            if self.playback.visualizer.on && layout.show_visualizer {
+            if layout.show_visualizer {
                 let (viz_w, viz_h) = visualizer_size(
                     self.playback.visualizer.bars,
                     self.playback.visualizer.style,
@@ -337,23 +343,27 @@ mod tests {
 
     #[test]
     fn mini_layout_switches_between_compact_and_tall_cards() {
-        let compact = mini_layout(360.0, 178.0);
+        let compact = mini_layout(360.0, 178.0, true);
         assert!(!compact.tall);
         assert_eq!(compact.cover_size, 58.0);
         assert!(compact.show_volume);
         assert!(!compact.show_visualizer);
 
-        let narrow_compact = mini_layout(300.0, 150.0);
+        let narrow_compact = mini_layout(300.0, 150.0, true);
         assert!(!narrow_compact.tall);
         assert!(!narrow_compact.show_volume);
 
-        let tall = mini_layout(340.0, 380.0);
+        let tall = mini_layout(340.0, 380.0, true);
         assert!(tall.tall);
         assert!(tall.cover_size >= 96.0 && tall.cover_size <= 220.0);
         assert!(tall.show_volume);
         assert!(tall.show_visualizer);
+        assert_eq!(tall.cover_size, 150.0);
+        let without = mini_layout(340.0, 380.0, false);
+        assert!(!without.show_visualizer);
+        assert_eq!(without.cover_size, 184.0);
 
-        let short_tall = mini_layout(310.0, 300.0);
+        let short_tall = mini_layout(310.0, 300.0, true);
         assert!(short_tall.tall);
         assert!(!short_tall.show_volume);
         assert!(!short_tall.show_visualizer);

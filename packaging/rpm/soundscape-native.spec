@@ -2,7 +2,7 @@
 %global _lto_cflags %{nil}
 
 Name:           soundscape-native
-Version:        0.1.22
+Version:        0.1.23
 Release:        1%{?dist}
 Summary:        Low-RAM native desktop player for Soundscape
 
@@ -88,6 +88,9 @@ desktop-file-validate \
 %{_datadir}/icons/hicolor/512x512/apps/io.github.novakr12.SoundscapeNative.png
 
 %changelog
+* Wed Dec 23 2026 novakr12 <novakr12@users.noreply.github.com> - 0.1.23-1
+- Make the visualizer taller, keep unsent plays with their account, and fix playback, download and folder scan bugs (0.1.23)
+
 * Wed Dec 23 2026 novakr12 <novakr12@users.noreply.github.com> - 0.1.22-1
 - Make the finder faster with many local songs, and save the queue only when it changed (0.1.22)
 

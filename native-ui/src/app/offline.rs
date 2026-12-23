@@ -210,6 +210,14 @@ impl App {
     }
 
     pub(super) fn on_remove_offline_group(&mut self, key: String) -> Task<Message> {
+        if self
+            .offline
+            .job
+            .as_ref()
+            .is_some_and(|job| job.group_key == key)
+        {
+            self.offline.job = None;
+        }
         match self.offline.store.remove_group(&key) {
             Ok(()) => {
                 let msg = "Removed offline copy.".to_string();

@@ -93,7 +93,8 @@ pub async fn flush_queue(
         }
         match submit::listens(server, token, &batch).await {
             Ok(()) => sent += batch.len(),
-            Err(Failure::Refused(_)) => {}
+            Err(Failure::Refused(400)) => {}
+            Err(Failure::Refused(status)) => return Err(Failure::Refused(status)),
             Err(Failure::SignedOut) => return Err(Failure::SignedOut),
             Err(Failure::Offline) => return Err(Failure::Offline),
         }
@@ -264,7 +265,9 @@ pub async fn run(app: AppHandle) {
         let due = scrobbled || retry_after.is_none_or(|at| Instant::now() >= at);
         if due && !state.signed_out() && !queue.is_empty() {
             match send_waiting(&app).await {
-                Err(Failure::Offline) => retry_after = Some(Instant::now() + RETRY),
+                Err(Failure::Offline | Failure::Refused(_)) => {
+                    retry_after = Some(Instant::now() + RETRY);
+                }
                 Ok(sent) if sent > 0 => {
                     retry_after = None;
                     let app = app.clone();
@@ -323,7 +326,9 @@ pub async fn run(app: AppHandle) {
         let due = retry_after.is_none_or(|at| Instant::now() >= at);
         if due && !state.signed_out() && !queue.is_empty() {
             match send_waiting(&app).await {
-                Err(Failure::Offline) => retry_after = Some(Instant::now() + RETRY),
+                Err(Failure::Offline | Failure::Refused(_)) => {
+                    retry_after = Some(Instant::now() + RETRY);
+                }
                 Ok(sent) if sent > 0 => {
                     retry_after = None;
                     let app = app.clone();

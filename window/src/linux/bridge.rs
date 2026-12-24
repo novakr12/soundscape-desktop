@@ -1,10 +1,12 @@
 use soundscape_protocol::server::{Navigation, classify};
 use soundscape_protocol::setup;
+use std::time::Duration;
 use url::Url;
 
 pub const HANDLER_NAME: &str = "soundscape";
 pub const WINDOW_KEY_PREFIX: &str = "soundscape-window-key ";
 pub const COPY_PREFIX: &str = "soundscape-copy ";
+const CRASH_AGAIN: Duration = Duration::from_secs(10);
 pub const SMOOTH_SCROLL: &str = include_str!("smooth_scroll.js");
 
 pub const LINUX_BRIDGE: &str = r#"(() => {
@@ -34,6 +36,13 @@ pub const LINUX_BRIDGE: &str = r#"(() => {
     window.navigation.addEventListener("currententrychange", pushHistory);
   }
 })();"#;
+
+pub fn crashes_in_a_row(before: Option<(u32, Duration)>) -> u32 {
+    match before {
+        Some((count, since)) if since < CRASH_AGAIN => count + 1,
+        _ => 1,
+    }
+}
 
 pub fn smooth_scroll_script(on: bool) -> String {
     format!(

@@ -43,7 +43,6 @@ impl App {
                 }
                 let tracks = page_songs(&page);
                 self.nav.page_songs = Arc::clone(&tracks);
-                self.nav.library_scroll.reset();
                 self.nav.page = Some(page);
                 if play_shuffle && !tracks.is_empty() {
                     return Task::batch([
@@ -527,6 +526,7 @@ impl App {
             header,
             smooth_scroll(
                 scrollable(body)
+                    .id(Self::library_scroll_id())
                     .on_scroll(|vp| Message::LibraryScrolled(
                         vp.absolute_offset().y,
                         vp.bounds().height
@@ -761,10 +761,13 @@ impl App {
                 button(icons::icon(Icon::Close, 14.0, muted))
                     .style(theme::icon_button)
                     .padding([6, 7])
-                    .on_press(Message::RemoveTrackFromPlaylist {
-                        playlist_id: pid.to_string(),
-                        song_index,
-                    }),
+                    .on_press_maybe((!self.playlists.removing).then(|| {
+                        Message::RemoveTrackFromPlaylist {
+                            playlist_id: pid.to_string(),
+                            song_index,
+                            song_id: track.song_id.clone(),
+                        }
+                    })),
             );
         }
 

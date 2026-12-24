@@ -21,10 +21,12 @@ use soundscape_core::native::Player;
 
 const SIDEBAR_WIDTH: f32 = 209.0;
 
+const CONTROLS_WIDTH: f32 = 341.0;
+const SLEEP_BADGE_WIDTH: f32 = 125.0;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct BarLayout {
     stacked_right: bool,
-    right_fill: bool,
     show_visualizer: bool,
     slider_width: u32,
     section_spacing: u32,
@@ -36,24 +38,11 @@ struct BarLayout {
 impl BarLayout {
     fn for_window(window_width: f32, has_sleep: bool) -> Self {
         let bar_width = (window_width - SIDEBAR_WIDTH).max(0.0);
-        let wide_threshold = if has_sleep { 1420.0 } else { 1100.0 };
-        let single_row_threshold = if has_sleep { 1010.0 } else { 910.0 };
+        let right_width = CONTROLS_WIDTH + if has_sleep { SLEEP_BADGE_WIDTH } else { 0.0 };
 
-        if bar_width >= wide_threshold {
+        if (bar_width - 64.0) * 0.3 >= right_width {
             Self {
                 stacked_right: false,
-                right_fill: true,
-                show_visualizer: true,
-                slider_width: 92,
-                section_spacing: 16,
-                transport_spacing: 10,
-                left_portion: 3,
-                center_portion: 4,
-            }
-        } else if bar_width >= single_row_threshold {
-            Self {
-                stacked_right: false,
-                right_fill: false,
                 show_visualizer: true,
                 slider_width: 92,
                 section_spacing: 16,
@@ -64,7 +53,6 @@ impl BarLayout {
         } else if bar_width < 640.0 {
             Self {
                 stacked_right: true,
-                right_fill: false,
                 show_visualizer: false,
                 slider_width: 80,
                 section_spacing: 10,
@@ -75,7 +63,6 @@ impl BarLayout {
         } else {
             Self {
                 stacked_right: true,
-                right_fill: false,
                 show_visualizer: true,
                 slider_width: 92,
                 section_spacing: 14,
@@ -336,6 +323,7 @@ impl App {
         let seek_row = row![
             text(format_time(time)).size(11).color(muted),
             canvas(WaveformCanvas {
+                song: self.snapshot.as_ref().map(|s| s.track.track_id.clone()),
                 peaks: self.extras.waveform_peaks.clone(),
                 progress,
                 duration,
@@ -499,14 +487,11 @@ impl App {
             row_items.push(space::horizontal().width(Fill).into());
             row_items.extend(action_buttons);
             row_items.extend(volume_items);
-            let single = Row::with_children(row_items)
+            Row::with_children(row_items)
                 .spacing(4)
-                .align_y(Alignment::Center);
-            if layout.right_fill {
-                single.width(FillPortion(3)).into()
-            } else {
-                single.into()
-            }
+                .width(FillPortion(3))
+                .align_y(Alignment::Center)
+                .into()
         };
 
         container(
@@ -886,41 +871,18 @@ mod tests {
     fn bar_layout_adapts_across_window_widths() {
         let min_win = BarLayout::for_window(760.0, false);
         assert!(min_win.stacked_right);
-        assert!(!min_win.right_fill);
         assert!(!min_win.show_visualizer);
         assert_eq!(min_win.slider_width, 80);
 
         let half = BarLayout::for_window(960.0, false);
         assert!(half.stacked_right);
-        assert!(!half.right_fill);
         assert!(half.show_visualizer);
         assert_eq!(half.slider_width, 92);
 
-        let default_win = BarLayout::for_window(1100.0, false);
-        assert!(default_win.stacked_right);
-        assert!(!default_win.right_fill);
-        assert!(default_win.show_visualizer);
-
-        let medium = BarLayout::for_window(1200.0, false);
-        assert!(!medium.stacked_right);
-        assert!(!medium.right_fill);
-        assert_eq!(medium.slider_width, 92);
-
-        let wide = BarLayout::for_window(1440.0, false);
-        assert!(!wide.stacked_right);
-        assert!(wide.right_fill);
-        assert!(wide.show_visualizer);
-
-        let medium_sleep = BarLayout::for_window(1200.0, true);
-        assert!(medium_sleep.stacked_right);
-        assert!(!medium_sleep.right_fill);
-
-        let wide_sleep = BarLayout::for_window(1440.0, true);
-        assert!(!wide_sleep.stacked_right);
-        assert!(!wide_sleep.right_fill);
-
-        let ultrawide_sleep = BarLayout::for_window(1920.0, true);
-        assert!(!ultrawide_sleep.stacked_right);
-        assert!(ultrawide_sleep.right_fill);
+        assert!(BarLayout::for_window(1270.0, false).stacked_right);
+        assert!(BarLayout::for_window(1400.0, false).stacked_right);
+        assert!(!BarLayout::for_window(1440.0, false).stacked_right);
+        assert!(BarLayout::for_window(1440.0, true).stacked_right);
+        assert!(!BarLayout::for_window(1920.0, true).stacked_right);
     }
 }

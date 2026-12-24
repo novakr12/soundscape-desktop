@@ -22,6 +22,8 @@ use crate::native::{
     self, Bounce, Command, Equalizer, Handover, Player, SavedQueue, SleepRequest, SleepSnapshot,
     Snapshot, Style, Track, Visualizer,
 };
+use crate::queue::Queue;
+use crate::submit::{Failure, Listen};
 use crate::{AppState, MAIN};
 use serde::Deserialize;
 use serde_json::{Value, json};

@@ -8,6 +8,7 @@ use iced::{Alignment, Element, Fill, Task};
 use soundscape_core::native::{
     OfflineGroup, OfflineGroupKind, Track, download_track_to_dir, format_bytes,
 };
+use std::collections::HashSet;
 use std::sync::Arc;
 
 pub(super) struct OfflineGroupSpec {
@@ -25,6 +26,13 @@ pub(super) fn offline_album_key(artist: &str, title: &str) -> String {
         artist.trim().to_lowercase(),
         title.trim().to_lowercase()
     )
+}
+
+fn lacks_songs(group: &OfflineGroup, tracks: &[Track]) -> bool {
+    let stored: HashSet<&str> = group.track_ids.iter().map(String::as_str).collect();
+    tracks
+        .iter()
+        .any(|track| !track.is_local() && !stored.contains(track.track_id.as_str()))
 }
 
 impl App {
@@ -65,6 +73,7 @@ impl App {
             failed: 0,
             total,
             next_index: 0,
+            task: None,
         });
         self.advance_offline_download()
     }
@@ -90,7 +99,7 @@ impl App {
             let dir = self.offline.store.dir().to_path_buf();
             let download_track = track.clone();
             let quality = self.config.download_quality;
-            return Task::perform(
+            let (task, handle) = Task::perform(
                 async move {
                     download_track_to_dir(&server, &token, &dir, &download_track, quality).await
                 },
@@ -99,7 +108,10 @@ impl App {
                     track: Box::new(track),
                     result,
                 },
-            );
+            )
+            .abortable();
+            job.task = Some(handle.abort_on_drop());
+            return task;
         }
 
         if let Some(job) = self.offline.job.take() {
@@ -146,6 +158,13 @@ impl App {
         track: Box<Track>,
         result: Result<(String, u64), String>,
     ) -> Task<Message> {
+        let is_active = self.offline.job.as_ref().is_some_and(|job| {
+            job.group_key == group_key
+                && job
+                    .next_index
+                    .checked_sub(1)
+                    .is_some_and(|at| job.tracks[at].track_id == track.track_id)
+        });
         let recorded = match result {
             Ok((file_name, bytes)) => {
                 if let Err(err) = self.offline.store.record_track(*track, file_name, bytes) {
@@ -156,23 +175,13 @@ impl App {
                 }
             }
             Err(err) => {
-                if self
-                    .offline
-                    .job
-                    .as_ref()
-                    .is_some_and(|job| job.group_key == group_key)
-                {
+                if is_active {
                     self.offline.status = Some(err);
                 }
                 false
             }
         };
 
-        let is_active = self
-            .offline
-            .job
-            .as_ref()
-            .is_some_and(|job| job.group_key == group_key);
         if !is_active {
             return Task::none();
         }
@@ -263,25 +272,42 @@ impl App {
             .on_press(Message::CancelOfflineDownload)
             .into();
         }
-        if self.offline.store.has_group(&spec.group_key) {
-            return button(text("Remove offline").size(13))
-                .style(theme::subtle_button)
-                .padding([8, 14])
-                .on_press(Message::RemoveOfflineGroup(spec.group_key))
-                .into();
+        let stored = self
+            .offline
+            .store
+            .groups()
+            .iter()
+            .find(|group| group.key == spec.group_key);
+        let mut buttons = row![].spacing(8);
+        if stored.is_none_or(|group| lacks_songs(group, &spec.tracks)) {
+            let label = if stored.is_some() {
+                "Finish download"
+            } else {
+                "Download"
+            };
+            buttons = buttons.push(
+                button(text(label).size(13))
+                    .style(theme::subtle_button)
+                    .padding([8, 14])
+                    .on_press(Message::StartOfflineDownload {
+                        group_key: spec.group_key.clone(),
+                        kind: spec.kind,
+                        title: spec.title,
+                        subtitle: spec.subtitle,
+                        cover: spec.cover,
+                        tracks: spec.tracks,
+                    }),
+            );
         }
-        button(text("Download").size(13))
-            .style(theme::subtle_button)
-            .padding([8, 14])
-            .on_press(Message::StartOfflineDownload {
-                group_key: spec.group_key,
-                kind: spec.kind,
-                title: spec.title,
-                subtitle: spec.subtitle,
-                cover: spec.cover,
-                tracks: spec.tracks,
-            })
-            .into()
+        if stored.is_some() {
+            buttons = buttons.push(
+                button(text("Remove offline").size(13))
+                    .style(theme::subtle_button)
+                    .padding([8, 14])
+                    .on_press(Message::RemoveOfflineGroup(spec.group_key)),
+            );
+        }
+        buttons.into()
     }
 
     pub(super) fn view_offline(&self) -> Element<'_, Message> {
@@ -447,5 +473,35 @@ impl App {
         }
 
         container(content).width(Fill).height(Fill).into()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::lacks_songs;
+    use crate::app::playback::tests::paused_snapshot;
+    use soundscape_core::native::{OfflineGroup, OfflineGroupKind, Track};
+
+    #[test]
+    fn a_partly_stored_group_can_be_finished() {
+        let group = OfflineGroup {
+            key: "playlist:1".into(),
+            kind: OfflineGroupKind::Playlist,
+            title: "Mix".into(),
+            subtitle: None,
+            cover: None,
+            track_ids: vec!["a".into(), "b".into()],
+        };
+        let songs = |ids: &[&str]| -> Vec<Track> {
+            ids.iter()
+                .map(|id| Track {
+                    track_id: (*id).into(),
+                    ..paused_snapshot().track
+                })
+                .collect()
+        };
+        assert!(!lacks_songs(&group, &songs(&["a", "b"])));
+        assert!(!lacks_songs(&group, &songs(&["a", "local:/music/x.mp3"])));
+        assert!(lacks_songs(&group, &songs(&["a", "b", "c"])));
     }
 }

@@ -265,13 +265,25 @@ impl App {
         &mut self,
         playlist_id: String,
         song_index: usize,
+        song_id: Option<String>,
     ) -> Task<Message> {
+        if self.playlists.removing || self.nav.page_loading {
+            return Task::none();
+        }
         let (Some(server_url), Some(tok)) = (self.server.clone(), self.token.clone()) else {
             return Task::none();
         };
+        self.playlists.removing = true;
         Task::perform(
             async move {
-                api::remove_song_from_playlist(&server_url, &tok, &playlist_id, song_index).await
+                api::remove_song_from_playlist(
+                    &server_url,
+                    &tok,
+                    &playlist_id,
+                    song_index,
+                    song_id.as_deref(),
+                )
+                .await
             },
             Message::PlaylistTrackRemoved,
         )
@@ -281,20 +293,22 @@ impl App {
         &mut self,
         result: Result<(), ApiError>,
     ) -> Task<Message> {
+        self.playlists.removing = false;
+        let changed = matches!(result, Ok(()) | Err(ApiError::Conflict(_)));
         match result {
-            Ok(()) => {
-                self.set_playlist_notice("Removed from playlist");
-                let active_id = playlist_id_from_node(&self.nav.current_node).map(str::to_string);
-                self.refresh_after_playlist_mutation(active_id.as_deref())
-            }
+            Ok(()) => self.set_playlist_notice("Removed from playlist"),
             Err(err) => {
                 if err.is_signed_out() {
                     self.signed_out = true;
                 }
                 self.set_playlist_notice(err.message());
-                Task::none()
             }
         }
+        if !changed {
+            return Task::none();
+        }
+        let active_id = playlist_id_from_node(&self.nav.current_node).map(str::to_string);
+        self.refresh_after_playlist_mutation(active_id.as_deref())
     }
 
     pub(super) fn on_playlist_add_query_changed(&mut self, query: String) -> Task<Message> {

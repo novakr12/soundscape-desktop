@@ -26,37 +26,6 @@ pub fn named(attributes: WindowAttributes, _instance: &str) -> WindowAttributes 
     attributes
 }
 
-#[cfg(target_os = "windows")]
-fn setup_gstreamer() {
-    if std::env::var_os("GST_PLUGIN_PATH_1_0").is_some() {
-        return;
-    }
-    let Ok(exe) = std::env::current_exe() else {
-        return;
-    };
-    let Some(dir) = exe.parent() else {
-        return;
-    };
-    let plugins = dir.join("gstreamer-plugins");
-    if !plugins.is_dir() {
-        return;
-    }
-    unsafe {
-        std::env::set_var("GST_PLUGIN_PATH_1_0", &plugins);
-        std::env::set_var("GST_PLUGIN_SYSTEM_PATH_1_0", plugins);
-        std::env::set_var("GST_REGISTRY_FORK", "no");
-    }
-    if std::env::var_os("GST_REGISTRY_1_0").is_none()
-        && let Some(local) = std::env::var_os("LOCALAPPDATA")
-    {
-        let registry_dir = std::path::PathBuf::from(local).join(soundscape_core::IDENTIFIER);
-        let _ = std::fs::create_dir_all(&registry_dir);
-        unsafe {
-            std::env::set_var("GST_REGISTRY_1_0", registry_dir.join("gst-registry.bin"));
-        }
-    }
-}
-
 pub fn window_icon(accent: Option<u32>) -> Option<Icon> {
     soundscape_core::tray::window_picture(accent)
         .and_then(|shown| Icon::from_rgba(shown.rgba, shown.width, shown.height).ok())
@@ -64,7 +33,7 @@ pub fn window_icon(accent: Option<u32>) -> Option<Icon> {
 
 fn main() {
     #[cfg(target_os = "windows")]
-    setup_gstreamer();
+    soundscape_core::native::setup_gstreamer();
     soundscape_core::notify::set_process_aumid();
     let args: Vec<String> = std::env::args().collect();
     let background = args
@@ -91,7 +60,6 @@ fn main() {
     let saved = soundscape_core::config::Config::load(&dir);
     let running = soundscape_core::host::Running {
         cpu_rendering: saved.cpu_rendering,
-        faster_scripts: saved.faster_scripts,
     };
     let (stop, stopped) = std::sync::mpsc::channel();
     #[cfg(target_os = "linux")]

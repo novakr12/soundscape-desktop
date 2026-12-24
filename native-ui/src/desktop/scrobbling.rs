@@ -114,7 +114,10 @@ pub(super) fn spawn_scrobbler_worker(
                 .map(|player| player.snapshot.clone())
                 .collect();
 
-            let events = engine.update(epoch_ms(), if cfg.enabled { &active } else { &[] });
+            let mut events = engine.update(epoch_ms(), if cfg.enabled { &active } else { &[] });
+            if scrobbler::desktop_counts(&cfg.dir) {
+                events.clear();
+            }
             let queue = Queue::new(&cfg.dir);
             let mut scrobbled = false;
 

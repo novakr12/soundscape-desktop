@@ -27,7 +27,6 @@ pub type Reply = Box<dyn FnOnce(Option<String>) + Send>;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Running {
     pub cpu_rendering: bool,
-    pub faster_scripts: bool,
 }
 
 pub trait Host: Send + Sync {
@@ -44,7 +43,6 @@ pub trait Host: Send + Sync {
     fn open_window(&self, label: &str, page: &str, options: &WindowOptions) -> Result<()>;
     fn run_on_main(&self, work: Box<dyn FnOnce() + Send>);
     fn smooth_scrolling(&self, on: bool);
-    fn memory_limit(&self, mb: u32);
     fn keep_window(&self, _seconds: i64) {}
     fn running(&self) -> Running;
     fn restart(&self);

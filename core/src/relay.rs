@@ -1,7 +1,9 @@
+use crate::submit::Failure;
+use soundscape_protocol::Locked;
 #[cfg(not(target_os = "windows"))]
 use std::io::Read;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, TcpStream};
@@ -10,6 +12,16 @@ use tokio::time::timeout;
 use url::Url;
 
 const LONGEST_HEAD: usize = 16 * 1024;
+const SONG_LIMIT: Duration = Duration::from_secs(50);
+const HEALTH_LIMIT: Duration = Duration::from_secs(3);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Trouble {
+    Song,
+    Server,
+}
+
+type LastTrouble = Arc<Mutex<Option<Trouble>>>;
 
 #[derive(Clone, Debug)]
 pub struct Relay {
@@ -22,6 +34,7 @@ struct RelayInner {
     secret: String,
     stop: watch::Sender<bool>,
     quality: AtomicU8,
+    trouble: LastTrouble,
 }
 
 impl Drop for RelayInner {
@@ -305,7 +318,24 @@ async fn fail(stream: &mut TcpStream, status: u16) {
         .await;
 }
 
-async fn serve(mut stream: TcpStream, server: Url, token: String, secret: String) {
+async fn find_trouble(server: &Url, token: &str) -> Trouble {
+    let Ok(address) = crate::server::address(server, "/health") else {
+        return Trouble::Server;
+    };
+    let request = crate::server::client().get(address);
+    match crate::server::answer_with_timeout(request, token, HEALTH_LIMIT).await {
+        Err(Failure::Offline) => Trouble::Server,
+        _ => Trouble::Song,
+    }
+}
+
+async fn serve(
+    mut stream: TcpStream,
+    server: Url,
+    token: String,
+    secret: String,
+    trouble: LastTrouble,
+) {
     let Some(asked) = read_head(&mut stream)
         .await
         .as_deref()
@@ -320,23 +350,28 @@ async fn serve(mut stream: TcpStream, server: Url, token: String, secret: String
     };
     let is_cover = matches!(asked.kind.as_str(), "navidrome-cover" | "cover");
     let whole = asked.range.is_none();
-    let upstream = if is_cover {
-        crate::server::client()
-            .get(target)
-            .header("authorization", format!("Token {token}"))
-            .timeout(Duration::from_secs(15))
-            .send()
-            .await
+    let request = crate::server::client()
+        .get(target)
+        .header("authorization", format!("Token {token}"));
+    let request = if is_cover {
+        request.timeout(Duration::from_secs(15))
     } else {
-        let range = asked.range.unwrap_or_else(|| "bytes=0-".to_string());
-        crate::server::client()
-            .get(target)
-            .header("authorization", format!("Token {token}"))
-            .header("range", range)
-            .send()
-            .await
+        request.header("range", asked.range.as_deref().unwrap_or("bytes=0-"))
     };
-    let Ok(mut upstream) = upstream else {
+    let answer = timeout(SONG_LIMIT, request.send()).await;
+    let too_slow = answer.is_err();
+    let upstream = answer
+        .ok()
+        .and_then(Result::ok)
+        .filter(|answer| !answer.status().is_server_error());
+    if !is_cover {
+        let found = match upstream {
+            Some(_) => None,
+            None => Some(find_trouble(&server, &token).await),
+        };
+        *trouble.locked() = found.filter(|found| !too_slow || *found == Trouble::Server);
+    }
+    let Some(mut upstream) = upstream else {
         fail(&mut stream, 502).await;
         return;
     };
@@ -373,9 +408,21 @@ async fn serve(mut stream: TcpStream, server: Url, token: String, secret: String
     if stream.write_all(head.as_bytes()).await.is_err() {
         return;
     }
-    while let Ok(Some(chunk)) = upstream.chunk().await {
-        if stream.write_all(&chunk).await.is_err() {
-            return;
+    loop {
+        match upstream.chunk().await {
+            Ok(Some(chunk)) => {
+                if stream.write_all(&chunk).await.is_err() {
+                    return;
+                }
+            }
+            Ok(None) => return,
+            Err(_) => {
+                if !is_cover {
+                    let found = find_trouble(&server, &token).await;
+                    *trouble.locked() = Some(found);
+                }
+                return;
+            }
         }
     }
 }
@@ -396,6 +443,8 @@ impl Relay {
         let secret = new_secret()?;
         let expected = secret.clone();
         let (stop, mut stopped) = watch::channel(false);
+        let trouble = LastTrouble::default();
+        let last_trouble = trouble.clone();
         let _guard = crate::host::async_runtime::runtime().enter();
         let listener = TcpListener::from_std(listener).map_err(|error| error.to_string())?;
         crate::host::async_runtime::spawn(async move {
@@ -418,8 +467,9 @@ impl Relay {
                         let server = server.clone();
                         let token = token.clone();
                         let secret = expected.clone();
+                        let trouble = last_trouble.clone();
                         tokio::spawn(async move {
-                            serve(stream, server, token, secret).await;
+                            serve(stream, server, token, secret, trouble).await;
                         });
                     }
                 }
@@ -431,6 +481,7 @@ impl Relay {
                 secret,
                 stop,
                 quality: AtomicU8::new(0),
+                trouble,
             }),
         })
     }
@@ -445,6 +496,10 @@ impl Relay {
             .push(kind)
             .push(id);
         Some(url)
+    }
+
+    pub fn trouble(&self) -> Option<Trouble> {
+        *self.inner.trouble.locked()
     }
 
     pub fn set_quality(&self, quality: u8) {

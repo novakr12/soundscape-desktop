@@ -54,6 +54,19 @@ fn queue_state(snapshot: Option<&Snapshot>, version: u64, position: usize) -> Op
     })
 }
 
+fn playback_problem(now: &Snapshot) -> Option<&'static str> {
+    if now.server_unreachable {
+        Some(if now.playing {
+            "Can't reach the server. Trying again…"
+        } else {
+            "Can't reach the server. Press Play to try again."
+        })
+    } else {
+        now.songs_failed
+            .then_some("Playback stopped because the songs couldn't be played.")
+    }
+}
+
 impl App {
     pub(super) fn on_enqueue_track(&mut self, mut track: Track, next: bool) -> Task<Message> {
         self.offline.store.hydrate_track(&mut track);
@@ -227,27 +240,7 @@ impl App {
             self.stop_radio();
         }
         let pos = position.min(tracks.len() - 1);
-        let handover = Handover {
-            tracks: tracks.to_vec(),
-            position: pos,
-            time: 0.0,
-            playing: true,
-            volume: self.playback.volume,
-            muted: self.playback.muted,
-            levelling: self.playback.levelling,
-            repeat: self
-                .snapshot
-                .as_ref()
-                .map_or_else(|| "off".into(), |s| s.repeat.clone()),
-            crossfade: self.playback.crossfade,
-            stream_quality: self.config.stream_quality,
-            shuffle: false,
-            restored: false,
-            unshuffled: None,
-            visualizer: self.playback.visualizer,
-            equalizer: self.playback.equalizer,
-        };
-        match self.start_player(handover) {
+        match self.start_player(self.handover(tracks.to_vec(), pos)) {
             Ok(()) => {
                 self.status_error = None;
                 self.persist_queue();
@@ -413,6 +406,58 @@ impl App {
         Task::batch(tasks)
     }
 
+    fn handover(&self, tracks: Vec<Track>, position: usize) -> Handover {
+        Handover {
+            tracks,
+            position,
+            time: 0.0,
+            playing: true,
+            volume: self.playback.volume,
+            muted: self.playback.muted,
+            levelling: self.playback.levelling,
+            repeat: self
+                .snapshot
+                .as_ref()
+                .map_or_else(|| "off".into(), |s| s.repeat.clone()),
+            crossfade: self.playback.crossfade,
+            stream_quality: self.config.stream_quality,
+            shuffle: false,
+            restored: false,
+            unshuffled: None,
+            visualizer: self.playback.visualizer,
+            equalizer: self.playback.equalizer,
+        }
+    }
+
+    pub(super) fn restore_queue(&mut self) -> Vec<Task<Message>> {
+        let Some(saved) = self
+            .server
+            .as_ref()
+            .and_then(|server| native_link::load_saved_queue(&self.dir, server))
+            .filter(|saved| !saved.tracks.is_empty())
+        else {
+            return Vec::new();
+        };
+        let handover = Handover {
+            time: saved.time,
+            playing: false,
+            repeat: saved.repeat,
+            shuffle: saved.shuffle,
+            restored: true,
+            unshuffled: saved.unshuffled,
+            ..self.handover(saved.tracks, saved.position)
+        };
+        if let Err(err) = self.start_player(handover) {
+            self.status_error = Some(err);
+            return Vec::new();
+        }
+        self.refresh_current_track_meta()
+    }
+
+    pub(super) fn playback_problem(&self) -> Option<&'static str> {
+        self.snapshot.as_ref().and_then(playback_problem)
+    }
+
     pub(super) fn start_player(&mut self, mut handover: Handover) -> Result<(), String> {
         let (Some(server_url), Some(tok)) = (self.server.clone(), self.token.clone()) else {
             return Err("Connect to Soundscape first.".into());
@@ -451,7 +496,7 @@ impl App {
         });
 
         let player = native::start(server_url, tok, handover, report)?;
-        self.snapshot = player.snapshot();
+        (self.snapshot, self.snapshot_at) = player.snapshot_with_time();
         self.queue_tracks = player.queue_tracks();
         self.queue_version = player.queue_version();
         self.queue_position = player.queue_position();
@@ -467,7 +512,7 @@ impl App {
 
     pub(super) fn sync_queue_from_player(&mut self) {
         if let Some(player) = &self.player {
-            self.snapshot = player.snapshot();
+            (self.snapshot, self.snapshot_at) = player.snapshot_with_time();
             self.queue_position = player.queue_position();
             let ver = player.queue_version();
             if ver != self.queue_version {
@@ -728,24 +773,9 @@ impl App {
                 self.stop_radio();
                 let pos = position.min(native_tracks.len() - 1);
                 let handover = Handover {
-                    tracks: native_tracks,
-                    position: pos,
                     time: time.max(0.0),
                     playing,
-                    volume: self.playback.volume,
-                    muted: self.playback.muted,
-                    levelling: self.playback.levelling,
-                    repeat: self
-                        .snapshot
-                        .as_ref()
-                        .map_or_else(|| "off".into(), |s| s.repeat.clone()),
-                    crossfade: self.playback.crossfade,
-                    stream_quality: self.config.stream_quality,
-                    shuffle: false,
-                    restored: false,
-                    unshuffled: None,
-                    visualizer: self.playback.visualizer,
-                    equalizer: self.playback.equalizer,
+                    ..self.handover(native_tracks, pos)
                 };
                 match self.start_player(handover) {
                     Ok(()) => {
@@ -818,37 +848,20 @@ impl App {
             return Task::none();
         }
 
-        if let Some(local_path) = track.local_path.clone() {
-            self.extras.waveform_loading = true;
-            self.extras.waveform_peaks = None;
-            let wf_id = track.track_id.clone();
-            let (task, handle) = Task::perform(
-                async move {
-                    let peaks = api::decode_local_waveform(&local_path).await;
-                    (wf_gen, wf_id, cache_key, peaks)
-                },
-                |(generation, id, key, peaks)| Message::WaveformLoaded(generation, id, key, peaks),
-            )
-            .abortable();
-            self.extras.waveform_task = Some(handle.abort_on_drop());
-            return task;
-        }
-
-        let (Some(server_url), Some(tok)) = (self.server.clone(), self.token.clone()) else {
+        let server = self.server.clone().zip(self.token.clone());
+        if server.is_none() && track.local_path.is_none() {
             self.extras.waveform_loading = false;
             self.extras.waveform_peaks = None;
             return Task::none();
-        };
+        }
 
         self.extras.waveform_loading = true;
         self.extras.waveform_peaks = None;
-        let wf_id = track.track_id.clone();
-        let wf_song = track.song_id.clone();
+        let track = track.clone();
         let (task, handle) = Task::perform(
             async move {
-                let peaks =
-                    api::fetch_waveform(&server_url, &tok, &wf_id, wf_song.as_deref()).await;
-                (wf_gen, wf_id, cache_key, peaks)
+                let peaks = api::track_waveform(server, &track).await;
+                (wf_gen, track.track_id, cache_key, peaks)
             },
             |(generation, id, key, peaks)| Message::WaveformLoaded(generation, id, key, peaks),
         )
@@ -940,13 +953,12 @@ impl App {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::{queue_state, should_apply_lyrics, track_meta_stale};
+pub(super) mod tests {
+    use super::{playback_problem, queue_state, should_apply_lyrics, track_meta_stale};
     use soundscape_core::native::{Snapshot, Track};
 
-    #[test]
-    fn queue_state_only_changes_when_there_is_something_to_save() {
-        let paused = Snapshot {
+    pub(in crate::app) fn paused_snapshot() -> Snapshot {
+        Snapshot {
             track: Track {
                 track_id: "1".into(),
                 song_id: None,
@@ -968,7 +980,14 @@ mod tests {
             shuffle: false,
             sleep: None,
             up_next: Vec::new(),
-        };
+            server_unreachable: false,
+            songs_failed: false,
+        }
+    }
+
+    #[test]
+    fn snapshots_decide_when_to_save_and_which_problem_to_show() {
+        let paused = paused_snapshot();
         let saved = queue_state(Some(&paused), 3, 1);
         assert_eq!(saved, queue_state(Some(&paused.clone()), 3, 1));
 
@@ -984,6 +1003,25 @@ mod tests {
         assert_ne!(saved, queue_state(Some(&shuffled), 3, 1));
         assert_ne!(saved, queue_state(Some(&paused), 4, 1));
         assert_ne!(saved, queue_state(Some(&paused), 3, 2));
+
+        assert_eq!(playback_problem(&paused), None);
+        let failed = Snapshot {
+            songs_failed: true,
+            ..paused.clone()
+        };
+        let given_up = Snapshot {
+            server_unreachable: true,
+            ..paused
+        };
+        let waiting = Snapshot {
+            playing: true,
+            loading: true,
+            ..given_up.clone()
+        };
+        let shown = [failed, given_up, waiting].map(|now| playback_problem(&now).unwrap());
+        assert!(shown[0].contains("couldn't be played"));
+        assert!(shown[1].contains("Press Play"));
+        assert!(shown[2].contains("Trying again"));
     }
 
     #[test]

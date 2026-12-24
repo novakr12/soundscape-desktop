@@ -387,10 +387,10 @@ struct AlbumCandidate {
 }
 
 impl AlbumCandidate {
-    fn from_track(track: &Track, title: &str, is_local: bool, score: f32) -> Self {
+    fn from_track(track: &Track, artist: &str, title: &str, is_local: bool, score: f32) -> Self {
         Self {
             title: title.to_string(),
-            artist: track.artist.clone(),
+            artist: artist.to_string(),
             cover: track.cover.clone(),
             plays: 0,
             node: track
@@ -496,20 +496,32 @@ fn matching_albums<'a>(
         });
     }
 
-    let mut scores: HashMap<(&str, &str), f32> = HashMap::new();
-    let tracks = library
-        .map(|track| (track, false))
-        .chain(local_tracks.iter().map(|entry| (&entry.track, true)));
-    for (track, is_local) in tracks {
+    let mut scores: HashMap<(&str, &str, Option<&String>), f32> = HashMap::new();
+    let tracks = library.map(|track| (track, None, false)).chain(
+        local_tracks
+            .iter()
+            .map(|entry| (&entry.track, entry.album_artist.as_ref(), true)),
+    );
+    for (track, album_artist, is_local) in tracks {
         let title = track.album.as_deref().unwrap_or_default().trim();
         if title.is_empty() {
             continue;
         }
         let score = *scores
-            .entry((title, &track.artist))
-            .or_insert_with(|| query.score_album(title, &track.artist));
+            .entry((title, &track.artist, album_artist))
+            .or_insert_with(|| {
+                let by_album_artist = album_artist.map_or(0.0, |artist| {
+                    query
+                        .score_album(title, artist)
+                        .max(query.score_artist(artist).min(MIN_ALBUM_SCORE))
+                });
+                query.score_album(title, &track.artist).max(by_album_artist)
+            });
         if score >= MIN_ALBUM_SCORE {
-            list.add(AlbumCandidate::from_track(track, title, is_local, score));
+            let artist = album_artist.unwrap_or(&track.artist);
+            list.add(AlbumCandidate::from_track(
+                track, artist, title, is_local, score,
+            ));
         }
     }
 
@@ -827,6 +839,8 @@ mod tests {
         }];
 
         let local = vec![soundscape_core::native::LocalTrack {
+            album_tagged: true,
+            album_artist: None,
             folder: "/music".into(),
             file_name: "alpha.flac".into(),
             track_number: None,
@@ -895,6 +909,8 @@ mod tests {
             local_path: None,
         }];
         let local = vec![soundscape_core::native::LocalTrack {
+            album_tagged: true,
+            album_artist: None,
             folder: "/music".into(),
             file_name: "self.flac".into(),
             track_number: None,
@@ -1038,6 +1054,8 @@ mod tests {
             },
         ];
         let local = vec![soundscape_core::native::LocalTrack {
+            album_tagged: true,
+            album_artist: Some("Bjork Band".into()),
             folder: "/music".into(),
             file_name: "01.flac".into(),
             track_number: None,
@@ -1083,9 +1101,16 @@ mod tests {
         assert_eq!(vespertine[0].kind_label, "Album");
         assert_eq!(vespertine[0].title, "Vespertine");
         assert!(matches!(
-            vespertine[0].kind,
-            super::FinderEntryKind::Album { is_local: true, .. }
+            &vespertine[0].kind,
+            super::FinderEntryKind::Album { artist, is_local: true, .. } if artist == "Bjork Band"
         ));
+
+        let by_album_artist = build_finder_items("bjork band", &resp, &lib, &[], &local);
+        assert!(
+            by_album_artist
+                .iter()
+                .any(|entry| entry.kind_label == "Album" && entry.title == "Vespertine")
+        );
 
         // Searching by artist name alone promotes the Artist first and keeps albums below songs.
         let artist_only = build_finder_items("pendulum", &resp, &lib, &[], &local);

@@ -15,11 +15,33 @@ use std::sync::Arc;
 
 const WAVEFORM_CACHE_MAX: usize = 100;
 
+#[derive(Default)]
 pub(super) struct SetupState {
     pub server: String,
     pub token: String,
     pub error: Option<String>,
     pub connecting: bool,
+    pub keyring_note: Option<String>,
+    pub keyring_task: Option<iced::task::Handle>,
+    pub late_token: Option<String>,
+}
+
+impl SetupState {
+    pub fn keyring_opened(&mut self, token: Option<String>) -> Option<String> {
+        self.keyring_note = None;
+        self.late_token = token;
+        if self.connecting {
+            None
+        } else {
+            self.late_token.take()
+        }
+    }
+
+    pub fn typed_token_failed(&mut self, error: String) -> Option<String> {
+        self.connecting = false;
+        self.error = Some(error);
+        self.late_token.take()
+    }
 }
 
 pub(super) struct NavState {
@@ -55,6 +77,7 @@ pub(super) struct PlaylistUiState {
     pub add_results: Vec<Track>,
     pub add_loading: bool,
     pub add_gen: u64,
+    pub removing: bool,
     pub notice: Option<String>,
     pub notice_ticks: u8,
     pub queue_save_open: bool,
@@ -287,6 +310,22 @@ fn build_cached_albums(tracks: &[&LocalTrack]) -> Vec<CachedLocalAlbum> {
 }
 
 impl LocalLibraryState {
+    pub fn find_album(&self, artist: &str, title: &str) -> Option<&CachedLocalAlbum> {
+        let titled = |album: &&CachedLocalAlbum| album.title.eq_ignore_ascii_case(title.trim());
+        self.cached_albums
+            .iter()
+            .filter(titled)
+            .find(|album| album.artist.eq_ignore_ascii_case(artist))
+            .or_else(|| {
+                self.cached_albums.iter().filter(titled).find(|album| {
+                    album
+                        .pool
+                        .iter()
+                        .any(|track| track.artist.eq_ignore_ascii_case(artist))
+                })
+            })
+    }
+
     pub fn rebuild_folder_cache(&mut self, dirs: &[String]) {
         let mut by_dir: std::collections::HashMap<&str, Vec<Track>> =
             std::collections::HashMap::new();
@@ -329,6 +368,7 @@ impl LocalLibraryState {
     pub fn apply_scan(&mut self, result: LocalScanResult, dirs: &[String]) {
         self.songs_pool = result.tracks.iter().map(|t| t.track.clone()).collect();
         self.tracks = result.tracks;
+        super::local::fill_album_artists(&mut self.tracks);
         self.dir_counts = result.dir_counts;
         self.warnings = result.warnings;
         self.scanning = false;
@@ -338,7 +378,6 @@ impl LocalLibraryState {
         self.album_count = self.cached_albums.len();
         self.rebuild_folder_cache(dirs);
         self.rebuild_filter_cache();
-        self.local_scroll.reset();
     }
 
     pub fn clear_tracks(&mut self) {
@@ -459,6 +498,7 @@ pub(super) struct OfflineDownloadJob {
     pub failed: usize,
     pub total: usize,
     pub next_index: usize,
+    pub task: Option<iced::task::Handle>,
 }
 
 pub(super) struct OfflineState {
@@ -469,9 +509,26 @@ pub(super) struct OfflineState {
 
 #[cfg(test)]
 mod tests {
-    use super::AccentTransition;
+    use super::{AccentTransition, SetupState};
     use iced::Color;
     use std::time::{Duration, Instant};
+
+    #[test]
+    fn a_keyring_login_during_a_typed_token_check_is_used_when_that_fails() {
+        let mut setup = SetupState {
+            connecting: true,
+            keyring_note: Some("locked".into()),
+            ..SetupState::default()
+        };
+        assert_eq!(setup.keyring_opened(Some("saved".into())), None);
+        assert_eq!(setup.keyring_note, None);
+        let token = setup.typed_token_failed("refused".into());
+        assert_eq!(token.as_deref(), Some("saved"));
+        assert!(!setup.connecting);
+        assert_eq!(setup.typed_token_failed("refused".into()), None);
+        let token = setup.keyring_opened(Some("saved".into()));
+        assert_eq!(token.as_deref(), Some("saved"));
+    }
 
     #[test]
     fn eases_monotonically_settles_and_retargets_smoothly() {

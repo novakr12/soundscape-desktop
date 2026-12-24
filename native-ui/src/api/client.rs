@@ -32,10 +32,9 @@ impl Drop for CancelOnDrop {
 }
 
 pub async fn validate_connection(server: &Url, token: &str) -> Result<String, String> {
-    let mut target = server
+    let target = server
         .join("/1/validate-token")
         .map_err(|_| "Invalid server URL.".to_string())?;
-    target.query_pairs_mut().append_pair("token", token.trim());
     let response = server::answer(server::client().get(target), token.trim())
         .await
         .map_err(|err| failure_message(&err).to_string())?;
@@ -111,7 +110,18 @@ pub async fn fetch_finder(
         .map_err(ApiError::from)
 }
 
-pub async fn fetch_waveform(
+pub async fn track_waveform(server: Option<(Url, String)>, track: &Track) -> Option<Vec<u8>> {
+    if !track.is_local()
+        && let Some((server, token)) = server
+        && let Some(peaks) =
+            fetch_waveform(&server, &token, &track.track_id, track.song_id.as_deref()).await
+    {
+        return Some(peaks);
+    }
+    decode_local_waveform(track.local_path.as_deref()?).await
+}
+
+async fn fetch_waveform(
     server: &Url,
     token: &str,
     track_id: &str,
@@ -203,7 +213,7 @@ pub async fn fetch_waveform(
     Some(peaks)
 }
 
-pub async fn decode_local_waveform(path: &str) -> Option<Vec<u8>> {
+async fn decode_local_waveform(path: &str) -> Option<Vec<u8>> {
     tokio::time::sleep(Duration::from_millis(WAVEFORM_DECODE_DELAY_MS)).await;
     let path = path.to_string();
     let cancel = Arc::new(AtomicBool::new(false));
@@ -605,9 +615,12 @@ async fn send_playlist_action(
         })
     })?;
     if !status.is_success() {
-        return Err(ApiError::Message(
-            parsed.error.unwrap_or_else(|| fallback.into()),
-        ));
+        let message = parsed.error.unwrap_or_else(|| fallback.into());
+        return Err(if status.as_u16() == 409 {
+            ApiError::Conflict(message)
+        } else {
+            ApiError::Message(message)
+        });
     }
     Ok(parsed.playlist.and_then(|pl| pl.id))
 }
@@ -772,12 +785,16 @@ pub async fn remove_song_from_playlist(
     token: &str,
     playlist_id: &str,
     song_index: usize,
+    song_id: Option<&str>,
 ) -> Result<(), ApiError> {
     let target = server::address(server, "/api/music/playlist-songs").map_err(ApiError::from)?;
-    let payload = serde_json::json!({
+    let mut payload = serde_json::json!({
         "playlistId": playlist_id,
         "songIndex": song_index,
     });
+    if let Some(id) = song_id {
+        payload["songId"] = id.into();
+    }
     send_playlist_action(
         server::client().delete(target).json(&payload),
         token,

@@ -3,11 +3,9 @@ use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 use url::Url;
 
 pub const MAX_OFFLINE_TRACK_BYTES: u64 = 250 * 1024 * 1024;
-const OFFLINE_DOWNLOAD_TIMEOUT_SECS: u64 = 120;
 const INDEX_FILE: &str = "index.json";
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -238,10 +236,6 @@ impl OfflineStore {
         &self.index.groups
     }
 
-    pub fn has_group(&self, key: &str) -> bool {
-        self.index.groups.iter().any(|group| group.key == key)
-    }
-
     pub fn group_bytes(&self, group: &OfflineGroup) -> u64 {
         let mut seen = HashSet::new();
         group
@@ -387,6 +381,14 @@ impl OfflineStore {
     }
 }
 
+struct PartFile(PathBuf);
+
+impl Drop for PartFile {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
 pub async fn download_track_to_dir(
     server: &Url,
     token: &str,
@@ -401,7 +403,6 @@ pub async fn download_track_to_dir(
 
     let mut response = crate::server::client()
         .get(url)
-        .timeout(Duration::from_secs(OFFLINE_DOWNLOAD_TIMEOUT_SECS))
         .header("authorization", format!("Token {token}"))
         .send()
         .await
@@ -441,9 +442,9 @@ pub async fn download_track_to_dir(
     let ext = ext_for_content_type(content_type.as_deref());
     let file_name = format!("{}.{}", safe_track_stem(&track.track_id), ext);
     let final_path = offline_dir.join(&file_name);
-    let part_path = offline_dir.join(format!("{file_name}.part"));
+    let part = PartFile(offline_dir.join(format!("{file_name}.part")));
 
-    let mut file = std::fs::File::create(&part_path)
+    let mut file = std::fs::File::create(&part.0)
         .map_err(|err| format!("Couldn't create file for \"{}\": {err}", track.title))?;
 
     let mut total_bytes: u64 = 0;
@@ -452,23 +453,17 @@ pub async fn download_track_to_dir(
             Ok(Some(chunk)) => {
                 total_bytes = total_bytes.saturating_add(chunk.len() as u64);
                 if total_bytes > MAX_OFFLINE_TRACK_BYTES {
-                    drop(file);
-                    let _ = std::fs::remove_file(&part_path);
                     return Err(format!(
                         "Track \"{}\" exceeds offline size limit.",
                         track.title
                     ));
                 }
                 if let Err(err) = file.write_all(&chunk) {
-                    drop(file);
-                    let _ = std::fs::remove_file(&part_path);
                     return Err(format!("Couldn't write \"{}\": {err}", track.title));
                 }
             }
             Ok(None) => break,
             Err(err) => {
-                drop(file);
-                let _ = std::fs::remove_file(&part_path);
                 return Err(format!(
                     "Download interrupted for \"{}\": {err}",
                     track.title
@@ -478,8 +473,6 @@ pub async fn download_track_to_dir(
     }
 
     if total_bytes == 0 {
-        drop(file);
-        let _ = std::fs::remove_file(&part_path);
         return Err(format!(
             "Downloaded file for \"{}\" was empty.",
             track.title
@@ -487,16 +480,12 @@ pub async fn download_track_to_dir(
     }
 
     if let Err(err) = file.flush() {
-        drop(file);
-        let _ = std::fs::remove_file(&part_path);
         return Err(format!("Couldn't flush \"{}\": {err}", track.title));
     }
     drop(file);
 
-    replace_file(&part_path, &final_path).map_err(|err| {
-        let _ = std::fs::remove_file(&part_path);
-        format!("Couldn't finalize \"{}\": {err}", track.title)
-    })?;
+    replace_file(&part.0, &final_path)
+        .map_err(|err| format!("Couldn't finalize \"{}\": {err}", track.title))?;
 
     Ok((file_name, total_bytes))
 }
@@ -505,6 +494,7 @@ pub async fn download_track_to_dir(
 mod tests {
     use super::*;
     use std::sync::atomic::{AtomicU64, Ordering};
+    use std::time::Duration;
 
     static TEST_COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -676,6 +666,38 @@ mod tests {
         assert!(!for_clear.dir().join(&f2).exists());
         assert_eq!(for_clear.total_tracks(), 0);
 
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_cancelled_download_leaves_no_partial_file() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let server = Url::parse(&format!("http://{}", listener.local_addr().unwrap())).unwrap();
+        let (sent, started) = std::sync::mpsc::channel();
+        let (finish, finished) = std::sync::mpsc::channel::<()>();
+        std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let _ = std::io::Read::read(&mut stream, &mut [0; 4096]);
+            let head = "HTTP/1.1 200 OK\r\nContent-Type: audio/flac\r\nContent-Length: 1000";
+            stream
+                .write_all(format!("{head}\r\n\r\nabc").as_bytes())
+                .unwrap();
+            sent.send(()).unwrap();
+            let _ = finished.recv();
+        });
+        let dir = temp_config_dir("cancel");
+        let song = sample_track("song", Some("s-1"));
+        let parts = || std::fs::read_dir(&dir).unwrap().count();
+        crate::host::async_runtime::block_on(async {
+            let mut download = Box::pin(download_track_to_dir(&server, "t", &dir, &song, 0));
+            while parts() == 0 {
+                let early = tokio::time::timeout(Duration::from_millis(20), &mut download).await;
+                assert!(early.is_err(), "{early:?}");
+            }
+            started.recv().unwrap();
+        });
+        assert_eq!(parts(), 0);
+        drop(finish);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

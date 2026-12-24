@@ -1,5 +1,36 @@
 use super::*;
 
+#[cfg(target_os = "windows")]
+pub fn setup_gstreamer() {
+    if std::env::var_os("GST_PLUGIN_PATH_1_0").is_some() {
+        return;
+    }
+    let Ok(exe) = std::env::current_exe() else {
+        return;
+    };
+    let Some(dir) = exe.parent() else {
+        return;
+    };
+    let plugins = dir.join("gstreamer-plugins");
+    if !plugins.is_dir() {
+        return;
+    }
+    unsafe {
+        std::env::set_var("GST_PLUGIN_PATH_1_0", &plugins);
+        std::env::set_var("GST_PLUGIN_SYSTEM_PATH_1_0", plugins);
+        std::env::set_var("GST_REGISTRY_FORK", "no");
+    }
+    if std::env::var_os("GST_REGISTRY_1_0").is_none()
+        && let Some(local) = std::env::var_os("LOCALAPPDATA")
+    {
+        let registry_dir = std::path::PathBuf::from(local).join(crate::IDENTIFIER);
+        let _ = std::fs::create_dir_all(&registry_dir);
+        unsafe {
+            std::env::set_var("GST_REGISTRY_1_0", registry_dir.join("gst-registry.bin"));
+        }
+    }
+}
+
 static EQUALIZER_SETUP: Mutex<()> = Mutex::new(());
 
 pub(super) fn apply_equalizer(element: &gst::Element, equalizer: Equalizer) {

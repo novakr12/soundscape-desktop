@@ -2,7 +2,7 @@
 %global _lto_cflags %{nil}
 
 Name:           soundscape-native
-Version:        0.1.26
+Version:        0.1.27
 Release:        1%{?dist}
 Summary:        Low-RAM native desktop player for Soundscape
 
@@ -88,6 +88,16 @@ desktop-file-validate \
 %{_datadir}/icons/hicolor/512x512/apps/io.github.novakr12.SoundscapeNative.png
 
 %changelog
+* Thu Dec 24 2026 novakr12 <novakr12@users.noreply.github.com> - 0.1.27-1
+- The volume control stays visible at every window size (0.1.27)
+- The player waits when the server is away and goes on at the same place (0.1.27)
+- Removing songs from a playlist can no longer remove the wrong one (0.1.27)
+- Local albums with guest artists stay together (0.1.27)
+- Unfinished offline downloads can be finished with one click (0.1.27)
+- Lists start at the top when you open another page (0.1.27)
+- Dragging the waveform jumps once, when you let go (0.1.27)
+- A locked keyring no longer signs you out (0.1.27)
+
 * Thu Dec 24 2026 novakr12 <novakr12@users.noreply.github.com> - 0.1.26-1
 - Scroll smoothly with a mouse wheel on 60 Hz screens (0.1.26)
 

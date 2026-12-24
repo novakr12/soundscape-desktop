@@ -1,6 +1,9 @@
 use super::*;
 
 #[cfg(target_os = "linux")]
+pub(super) const PLAYER_WAIT: std::time::Duration = std::time::Duration::from_secs(1);
+
+#[cfg(target_os = "linux")]
 pub(super) async fn session() -> zbus::Result<Connection> {
     crate::bus::session().await
 }
@@ -180,7 +183,8 @@ pub(super) async fn list(
         if skip_this_app && from_this_app(&bus, name.as_str()).await {
             continue;
         }
-        if let Ok(player) = read(connection, name.as_str(), id).await {
+        let answer = tokio::time::timeout(PLAYER_WAIT, read(connection, name.as_str(), id)).await;
+        if let Ok(Ok(player)) = answer {
             merge_player(&mut found, player);
         }
     }

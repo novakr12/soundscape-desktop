@@ -32,33 +32,13 @@ impl DesktopBridge {
         players: BTreeMap<String, bool>,
         fixes: Vec<Fix>,
     ) -> Self {
-        let (tx, rx) = mpsc::channel();
-        *wake_slot().locked() = Some(tx.clone());
-        let discord = Arc::new(Mutex::new(DiscordState {
-            enabled: discord_enabled,
-            app_id: discord_app_id,
-            ..DiscordState::default()
-        }));
-        spawn_discord_worker(discord.clone());
-        let scrobbler = Arc::new(Mutex::new(ScrobblerSettings {
-            dir: dir.clone(),
-            enabled: scrobbling,
+        let (tx, workers) = start_workers(
+            dir,
+            discord_enabled,
+            discord_app_id,
+            scrobbling,
             players,
             fixes,
-            server: None,
-            token: None,
-        }));
-        let scrobble_status = Arc::new(Mutex::new(ExternalScrobbleStatus {
-            waiting: Queue::new(&dir).len(),
-            ..ExternalScrobbleStatus::default()
-        }));
-        let pending_listens = Arc::new(Mutex::new(Vec::new()));
-        let flush_nudge = Arc::new(Notify::new());
-        spawn_scrobbler_worker(
-            scrobbler.clone(),
-            scrobble_status.clone(),
-            pending_listens.clone(),
-            flush_nudge.clone(),
         );
         let shared = Arc::new(MprisShared::default());
         let tray_handle = Arc::new(OnceLock::new());
@@ -118,12 +98,12 @@ impl DesktopBridge {
         });
 
         Self {
-            rx,
-            discord,
-            scrobbler,
-            scrobble_status,
-            pending_listens,
-            flush_nudge,
+            rx: workers.rx,
+            discord: workers.discord,
+            scrobbler: workers.scrobbler,
+            scrobble_status: workers.scrobble_status,
+            pending_listens: workers.pending_listens,
+            flush_nudge: workers.flush_nudge,
             shared,
             relay: None,
             tray_handle,
@@ -143,42 +123,22 @@ impl DesktopBridge {
         players: BTreeMap<String, bool>,
         fixes: Vec<Fix>,
     ) -> Self {
-        let (tx, rx) = mpsc::channel();
-        *wake_slot().locked() = Some(tx.clone());
-        let discord = Arc::new(Mutex::new(DiscordState {
-            enabled: discord_enabled,
-            app_id: discord_app_id,
-            ..DiscordState::default()
-        }));
-        spawn_discord_worker(discord.clone());
-        let scrobbler = Arc::new(Mutex::new(ScrobblerSettings {
-            dir: dir.clone(),
-            enabled: scrobbling,
+        let (tx, workers) = start_workers(
+            dir,
+            discord_enabled,
+            discord_app_id,
+            scrobbling,
             players,
             fixes,
-            server: None,
-            token: None,
-        }));
-        let scrobble_status = Arc::new(Mutex::new(ExternalScrobbleStatus {
-            waiting: Queue::new(&dir).len(),
-            ..ExternalScrobbleStatus::default()
-        }));
-        let pending_listens = Arc::new(Mutex::new(Vec::new()));
-        let flush_nudge = Arc::new(Notify::new());
-        spawn_scrobbler_worker(
-            scrobbler.clone(),
-            scrobble_status.clone(),
-            pending_listens.clone(),
-            flush_nudge.clone(),
         );
         windows_desktop::start(accent, tx.clone());
         Self {
-            rx,
-            discord,
-            scrobbler,
-            scrobble_status,
-            pending_listens,
-            flush_nudge,
+            rx: workers.rx,
+            discord: workers.discord,
+            scrobbler: workers.scrobbler,
+            scrobble_status: workers.scrobble_status,
+            pending_listens: workers.pending_listens,
+            flush_nudge: workers.flush_nudge,
             last_tray: TraySummary::default(),
             last_mpris: None,
         }
@@ -194,41 +154,21 @@ impl DesktopBridge {
         players: BTreeMap<String, bool>,
         fixes: Vec<Fix>,
     ) -> Self {
-        let (tx, rx) = mpsc::channel();
-        *wake_slot().locked() = Some(tx.clone());
-        let discord = Arc::new(Mutex::new(DiscordState {
-            enabled: discord_enabled,
-            app_id: discord_app_id,
-            ..DiscordState::default()
-        }));
-        spawn_discord_worker(discord.clone());
-        let scrobbler = Arc::new(Mutex::new(ScrobblerSettings {
-            dir: dir.clone(),
-            enabled: scrobbling,
+        let (_tx, workers) = start_workers(
+            dir,
+            discord_enabled,
+            discord_app_id,
+            scrobbling,
             players,
             fixes,
-            server: None,
-            token: None,
-        }));
-        let scrobble_status = Arc::new(Mutex::new(ExternalScrobbleStatus {
-            waiting: Queue::new(&dir).len(),
-            ..ExternalScrobbleStatus::default()
-        }));
-        let pending_listens = Arc::new(Mutex::new(Vec::new()));
-        let flush_nudge = Arc::new(Notify::new());
-        spawn_scrobbler_worker(
-            scrobbler.clone(),
-            scrobble_status.clone(),
-            pending_listens.clone(),
-            flush_nudge.clone(),
         );
         Self {
-            rx,
-            discord,
-            scrobbler,
-            scrobble_status,
-            pending_listens,
-            flush_nudge,
+            rx: workers.rx,
+            discord: workers.discord,
+            scrobbler: workers.scrobbler,
+            scrobble_status: workers.scrobble_status,
+            pending_listens: workers.pending_listens,
+            flush_nudge: workers.flush_nudge,
         }
     }
 
@@ -314,6 +254,20 @@ impl DesktopBridge {
         windows_desktop::shutdown();
     }
 
+    fn share_state(&self, preview: Option<&Preview>, server: Option<&Url>, token: Option<&str>) {
+        {
+            let mut guard = self.discord.locked();
+            guard.server = server.cloned();
+            guard.token = token.map(str::to_string);
+            guard.playing = to_discord_playing(preview);
+        }
+        {
+            let mut guard = self.scrobbler.locked();
+            guard.server = server.cloned();
+            guard.token = token.map(str::to_string);
+        }
+    }
+
     #[cfg(target_os = "linux")]
     pub fn sync(
         &mut self,
@@ -322,17 +276,7 @@ impl DesktopBridge {
         server: Option<&Url>,
         token: Option<&str>,
     ) {
-        {
-            let mut guard = self.discord.locked();
-            guard.server = server.cloned();
-            guard.token = token.map(str::to_string);
-            guard.playing = to_discord_playing(preview.as_ref());
-        }
-        {
-            let mut guard = self.scrobbler.locked();
-            guard.server = server.cloned();
-            guard.token = token.map(str::to_string);
-        }
+        self.share_state(preview.as_ref(), server, token);
 
         let next_tray = TraySummary::from_preview(preview.as_ref(), loved);
         if next_tray != self.last_tray {
@@ -350,6 +294,13 @@ impl DesktopBridge {
 
         let next_mpris = preview.map(|p| proxy_cover_preview(p, server, token, &mut self.relay));
         *self.shared.preview.locked() = next_mpris.clone();
+        if let Some(seconds) = self.shared.jumped_to(next_mpris.as_ref())
+            && let Some(conn) = self.dbus_conn.get().cloned()
+        {
+            soundscape_core::host::async_runtime::spawn(async move {
+                announce_seek(&conn, seconds).await;
+            });
+        }
 
         let prev_mpris = self.last_mpris.clone();
         let should_announce = match (prev_mpris.as_ref(), next_mpris.as_ref()) {
@@ -384,17 +335,7 @@ impl DesktopBridge {
         server: Option<&Url>,
         token: Option<&str>,
     ) {
-        {
-            let mut guard = self.discord.locked();
-            guard.server = server.cloned();
-            guard.token = token.map(str::to_string);
-            guard.playing = to_discord_playing(preview.as_ref());
-        }
-        {
-            let mut guard = self.scrobbler.locked();
-            guard.server = server.cloned();
-            guard.token = token.map(str::to_string);
-        }
+        self.share_state(preview.as_ref(), server, token);
         let next_tray = TraySummary::from_preview(preview.as_ref(), loved);
         if next_tray != self.last_tray {
             self.last_tray = next_tray.clone();
@@ -427,15 +368,7 @@ impl DesktopBridge {
         server: Option<&Url>,
         token: Option<&str>,
     ) {
-        {
-            let mut guard = self.discord.locked();
-            guard.server = server.cloned();
-            guard.token = token.map(str::to_string);
-            guard.playing = to_discord_playing(preview.as_ref());
-        }
-        let mut guard = self.scrobbler.locked();
-        guard.server = server.cloned();
-        guard.token = token.map(str::to_string);
+        self.share_state(preview.as_ref(), server, token);
     }
 
     pub fn drain(&self) -> Vec<DesktopAction> {
@@ -445,4 +378,62 @@ impl DesktopBridge {
         }
         actions
     }
+}
+
+struct Workers {
+    rx: Receiver<DesktopAction>,
+    discord: Arc<Mutex<DiscordState>>,
+    scrobbler: Arc<Mutex<ScrobblerSettings>>,
+    scrobble_status: Arc<Mutex<ExternalScrobbleStatus>>,
+    pending_listens: Arc<Mutex<Vec<Listen>>>,
+    flush_nudge: Arc<Notify>,
+}
+
+fn start_workers(
+    dir: PathBuf,
+    discord_enabled: bool,
+    discord_app_id: Option<String>,
+    scrobbling: bool,
+    players: BTreeMap<String, bool>,
+    fixes: Vec<Fix>,
+) -> (Sender<DesktopAction>, Workers) {
+    let (tx, rx) = mpsc::channel();
+    *wake_slot().locked() = Some(tx.clone());
+    let discord = Arc::new(Mutex::new(DiscordState {
+        enabled: discord_enabled,
+        app_id: discord_app_id,
+        ..DiscordState::default()
+    }));
+    spawn_discord_worker(discord.clone());
+    let scrobbler = Arc::new(Mutex::new(ScrobblerSettings {
+        dir: dir.clone(),
+        enabled: scrobbling,
+        players,
+        fixes,
+        server: None,
+        token: None,
+    }));
+    let scrobble_status = Arc::new(Mutex::new(ExternalScrobbleStatus {
+        waiting: Queue::new(&dir).len(),
+        ..ExternalScrobbleStatus::default()
+    }));
+    let pending_listens = Arc::new(Mutex::new(Vec::new()));
+    let flush_nudge = Arc::new(Notify::new());
+    spawn_scrobbler_worker(
+        scrobbler.clone(),
+        scrobble_status.clone(),
+        pending_listens.clone(),
+        flush_nudge.clone(),
+    );
+    (
+        tx,
+        Workers {
+            rx,
+            discord,
+            scrobbler,
+            scrobble_status,
+            pending_listens,
+            flush_nudge,
+        },
+    )
 }

@@ -357,3 +357,41 @@ fn computes_windows_smtc_duration_and_position() {
         Some(20_000)
     );
 }
+
+#[cfg(target_os = "linux")]
+struct HungPlayer;
+
+#[cfg(target_os = "linux")]
+#[interface(name = "org.mpris.MediaPlayer2.Player")]
+impl HungPlayer {
+    #[zbus(property)]
+    async fn playback_status(&self) -> String {
+        std::future::pending().await
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_player_that_never_answers_is_skipped() {
+    if std::env::var_os("DBUS_SESSION_BUS_ADDRESS").is_none() {
+        eprintln!("No session bus, skipping");
+        return;
+    }
+    crate::host::async_runtime::block_on(async {
+        let _served = zbus::connection::Builder::session()
+            .unwrap()
+            .name("org.mpris.MediaPlayer2.soundscapehung")
+            .unwrap()
+            .serve_at(PATH, HungPlayer)
+            .unwrap()
+            .build()
+            .await
+            .unwrap();
+        let reader = Connection::session().await.unwrap();
+        let found = tokio::time::timeout(PLAYER_WAIT * 10, list(&reader, false))
+            .await
+            .expect("the hung player blocked the list")
+            .unwrap();
+        assert!(found.iter().all(|player| player.id != "soundscapehung"));
+    });
+}

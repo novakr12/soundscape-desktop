@@ -95,8 +95,11 @@ impl App {
             _ => 0.0,
         };
 
-        let subtitle = match &snapshot.track.album {
-            Some(album) if !album.is_empty() => format!("{} · {album}", snapshot.track.artist),
+        let subtitle = match (self.playback_problem(), &snapshot.track.album) {
+            (Some(problem), _) => problem.into(),
+            (None, Some(album)) if !album.is_empty() => {
+                format!("{} · {album}", snapshot.track.artist)
+            }
             _ => snapshot.track.artist.clone(),
         };
 
@@ -136,6 +139,7 @@ impl App {
         let seek_row = row![
             text(format_time(time)).size(11).color(muted),
             canvas(WaveformCanvas {
+                song: Some(snapshot.track.track_id.clone()),
                 peaks: self.extras.waveform_peaks.clone(),
                 progress,
                 duration,

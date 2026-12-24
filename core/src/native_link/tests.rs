@@ -28,6 +28,8 @@ fn asks_for_more_songs_only_near_the_end_with_autoplay_on() {
         shuffle: false,
         sleep: None,
         up_next: (0..left).map(|at| track(&format!("next{at}"))).collect(),
+        server_unreachable: false,
+        songs_failed: false,
     };
     assert!(needs_more(&snapshot(0, "off"), true));
     assert!(needs_more(&snapshot(2, "off"), true));
@@ -111,6 +113,8 @@ fn reports_like_the_phone_does() {
         shuffle: true,
         sleep: Some(SleepSnapshot::Remaining(120.0)),
         up_next: vec![track("b")],
+        server_unreachable: false,
+        songs_failed: false,
     };
     let report: Value =
         serde_json::from_str(&report_json("abcdefgh12", "Desktop app", Some(&now), 0.8)).unwrap();
@@ -285,6 +289,8 @@ fn tells_the_server_when_something_changes() {
         shuffle: false,
         sleep: None,
         up_next: Vec::new(),
+        server_unreachable: false,
+        songs_failed: false,
     };
     let later = Snapshot {
         time: 15.0,
@@ -480,4 +486,33 @@ fn keeps_a_long_queue_around_the_song() {
     assert_eq!(part[at].track_id, "700");
     assert_eq!(queue_window(Vec::new(), 0), None);
     assert_eq!(queue_window(vec![track("a")], 1), None);
+}
+
+#[test]
+fn a_play_made_offline_waits_in_the_queue() {
+    let dir = std::env::temp_dir().join(format!("soundscape-offline-play-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    let closed = Url::parse("http://127.0.0.1:9/").unwrap();
+    let report = scrobbles(closed, "t".into(), dir.clone());
+    report("now-playing", track("a"));
+    report("play", track("b"));
+    let queue = Queue::new(&dir);
+    let kept = (0..100).any(|_| {
+        std::thread::sleep(Duration::from_millis(50));
+        !queue.is_empty()
+    });
+    assert!(kept, "the play was lost");
+    std::thread::sleep(Duration::from_millis(200));
+    let waiting = queue.all();
+    assert_eq!(waiting.len(), 1);
+    assert_eq!(waiting[0].track.title, "Song b");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn unknown_fields_on_handed_tracks_are_ignored() {
+    let take = asked(
+        r#"soundscape-native {"do":"take","tracks":[{"trackId":"a","title":"A","artist":"B","level":0.5,"later":{"x":1}}],"position":0,"time":3,"playing":true,"level":2}"#,
+    );
+    assert!(matches!(take, Some(Asked::Take { tracks, .. }) if tracks[0].title == "A"));
 }

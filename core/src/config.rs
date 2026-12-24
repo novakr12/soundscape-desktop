@@ -1,10 +1,13 @@
 use serde::{Deserialize, Serialize};
+use soundscape_protocol::Locked;
 use std::collections::BTreeMap;
+use std::collections::HashMap;
 use std::fs;
 use std::io::Write;
 #[cfg(unix)]
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
+use std::sync::{LazyLock, Mutex};
 
 fn yes() -> bool {
     true
@@ -88,6 +91,8 @@ pub struct Config {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub device_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub native_device_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub window_size: Option<(u32, u32)>,
     #[serde(default, skip_serializing_if = "is_false")]
     pub maximized: bool,
@@ -96,15 +101,11 @@ pub struct Config {
     #[serde(default = "yes", skip_serializing_if = "is_true")]
     pub smooth_scrolling: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub memory_limit: Option<u32>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub keep_window: Option<i64>,
     #[serde(default, skip_serializing_if = "is_false")]
     pub autoplay: bool,
     #[serde(default = "yes", skip_serializing_if = "is_true")]
     pub waveform: bool,
-    #[serde(default, skip_serializing_if = "is_false")]
-    pub faster_scripts: bool,
     #[serde(default = "yes", skip_serializing_if = "is_true")]
     pub visualizer: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -139,6 +140,37 @@ pub struct Config {
     pub theme: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub local_dirs: Vec<String>,
+}
+
+type Fields = BTreeMap<String, serde_json::Value>;
+
+static KNOWN: LazyLock<Mutex<HashMap<PathBuf, Fields>>> = LazyLock::new(Mutex::default);
+
+fn lock_file(path: &Path) -> Option<fs::File> {
+    let mut name = path.file_name()?.to_os_string();
+    name.push(".lock");
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create(true).truncate(false);
+    #[cfg(unix)]
+    options.mode(0o600);
+    options.open(path.with_file_name(name)).ok()
+}
+
+pub(crate) fn lock_beside(path: &Path) -> Option<fs::File> {
+    let file = lock_file(path)?;
+    file.lock().ok()?;
+    Some(file)
+}
+
+pub(crate) fn try_lock_beside(path: &Path) -> Result<Option<fs::File>, ()> {
+    let Some(file) = lock_file(path) else {
+        return Ok(None);
+    };
+    match file.try_lock() {
+        Ok(()) => Ok(Some(file)),
+        Err(fs::TryLockError::WouldBlock) => Err(()),
+        Err(fs::TryLockError::Error(_)) => Ok(None),
+    }
 }
 
 pub const PAUSE_SECONDS: i64 = 60 * 60;
@@ -190,15 +222,14 @@ impl Default for Config {
             discord_app_id: None,
             native_player: true,
             device_id: None,
+            native_device_id: None,
             window_size: None,
             maximized: false,
             cpu_rendering: false,
             smooth_scrolling: true,
-            memory_limit: None,
             keep_window: None,
             autoplay: false,
             waveform: true,
-            faster_scripts: false,
             visualizer: true,
             visualizer_style: None,
             visualizer_bounce: None,
@@ -235,16 +266,49 @@ impl Config {
     }
 
     pub fn load(dir: &Path) -> Config {
-        fs::read_to_string(Self::file(dir))
+        let config: Config = fs::read_to_string(Self::file(dir))
             .ok()
             .and_then(|text| serde_json::from_str(&text).ok())
-            .unwrap_or_default()
+            .unwrap_or_default();
+        if let Ok(fields) = config.fields() {
+            KNOWN.locked().insert(Self::file(dir), fields);
+        }
+        config
+    }
+
+    fn fields(&self) -> serde_json::Result<Fields> {
+        serde_json::from_value(serde_json::to_value(self)?)
+    }
+
+    fn with_changes_since(mine: &Fields, known: &Fields, path: &Path) -> Option<Fields> {
+        let text = fs::read_to_string(path).ok()?;
+        serde_json::from_str::<Config>(&text).ok()?;
+        let mut fields: Fields = serde_json::from_str(&text).ok()?;
+        for name in mine.keys().chain(known.keys()) {
+            match mine.get(name) {
+                now if now == known.get(name) => {}
+                Some(value) => {
+                    fields.insert(name.clone(), value.clone());
+                }
+                None => {
+                    fields.remove(name);
+                }
+            }
+        }
+        Some(fields)
     }
 
     pub fn save(&self, dir: &Path) -> std::io::Result<()> {
         fs::create_dir_all(dir)?;
         let path = Self::file(dir);
-        let temporary = dir.join("config.json.new");
+        let mine = self.fields()?;
+        let mut known = KNOWN.locked();
+        let _guard = lock_beside(&path);
+        let fields = known
+            .get(&path)
+            .and_then(|known| Self::with_changes_since(&mine, known, &path))
+            .unwrap_or_else(|| mine.clone());
+        let temporary = dir.join(format!("config.json.new.{}", std::process::id()));
         let mut options = fs::OpenOptions::new();
         options.write(true).create(true).truncate(true);
         #[cfg(unix)]
@@ -252,10 +316,12 @@ impl Config {
         let mut file = options.open(&temporary)?;
         #[cfg(unix)]
         file.set_permissions(fs::Permissions::from_mode(0o600))?;
-        file.write_all(serde_json::to_string_pretty(self)?.as_bytes())?;
+        file.write_all(serde_json::to_string_pretty(&fields)?.as_bytes())?;
         file.sync_all()?;
         drop(file);
-        fs::rename(temporary, path)
+        fs::rename(temporary, &path)?;
+        known.insert(path, mine);
+        Ok(())
     }
 }
 
@@ -311,10 +377,11 @@ mod tests {
         fs::create_dir_all(&dir).unwrap();
         fs::write(
             Config::file(&dir),
-            r#"{"server":"https://a.example","user":"u","token":"t"}"#,
+            r#"{"server":"https://a.example","user":"u","token":"t","faster_scripts":true,"memory_limit":700}"#,
         )
         .unwrap();
         let config = Config::load(&dir);
+        assert!(config.connected());
         assert!(config.scrobbling && config.keep_running && !config.told_about_background);
         assert!(config.notifications && !config.autostart && config.last_notification.is_none());
         assert!(config.players.is_empty());
@@ -328,6 +395,32 @@ mod tests {
         assert!(!config.accent_theme);
         assert!(config.equalizer.is_none());
         assert!(config.eq_presets.is_empty());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn saving_changes_only_what_this_app_changed() {
+        let dir = scratch("both-apps");
+        fs::create_dir_all(&dir).unwrap();
+        let path = Config::file(&dir);
+        fs::write(&path, r#"{"server":"https://a.example","muted":true}"#).unwrap();
+        let mut config = Config::load(&dir);
+        fs::write(
+            &path,
+            r#"{"server":"https://a.example","muted":true,"local_dirs":["/music"],"volume":20,"from_later":1}"#,
+        )
+        .unwrap();
+        config.muted = false;
+        config.crossfade = 6;
+        config.save(&dir).unwrap();
+        let saved = Config::load(&dir);
+        assert_eq!(saved.local_dirs, ["/music"]);
+        assert_eq!(saved.volume, Some(20));
+        assert_eq!((saved.muted, saved.crossfade), (false, 6));
+        assert!(fs::read_to_string(&path).unwrap().contains("from_later"));
+        fs::write(&path, r#"{"muted":"broken"}"#).unwrap();
+        saved.save(&dir).unwrap();
+        assert_eq!(Config::load(&dir), saved);
         let _ = fs::remove_dir_all(&dir);
     }
 

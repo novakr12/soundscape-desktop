@@ -34,6 +34,20 @@
   <content_rating type="oars-1.1" />
 
   <releases>
+    <release version="0.1.27" date="2026-12-24">
+      <description>
+        <ul>
+          <li>The volume control stays visible at every window size.</li>
+          <li>The player waits when the server is away and goes on at the same place.</li>
+          <li>Removing songs from a playlist can no longer remove the wrong one.</li>
+          <li>Local albums with guest artists stay together.</li>
+          <li>Unfinished offline downloads can be finished with one click.</li>
+          <li>Lists start at the top when you open another page.</li>
+          <li>Dragging the waveform jumps once, when you let go.</li>
+          <li>A locked keyring no longer signs you out.</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.1.26" date="2026-12-24">
       <description>
         <p>Scrolling with a mouse wheel is smoother on 60 Hz screens.</p>

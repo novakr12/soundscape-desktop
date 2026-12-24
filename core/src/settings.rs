@@ -41,9 +41,6 @@ pub struct SettingsView {
     pub native_player: bool,
     pub cpu_rendering: bool,
     pub cpu_rendering_now: Option<bool>,
-    pub faster_scripts: bool,
-    pub faster_scripts_now: Option<bool>,
-    pub memory_limit: Option<u32>,
     pub keep_window: i64,
     pub smooth_scrolling: bool,
     pub visualizer: bool,
@@ -99,16 +96,9 @@ pub fn view(app: &AppHandle) -> SettingsView {
     let config = state.config();
     let status = state.status();
     #[cfg(target_os = "linux")]
-    let (cpu_rendering_now, faster_scripts_now, memory_limit) = {
-        let running = app.host().running();
-        (
-            Some(running.cpu_rendering),
-            Some(running.faster_scripts),
-            Some(config.memory_limit.unwrap_or(crate::MEMORY_LIMIT_MB)),
-        )
-    };
+    let cpu_rendering_now = Some(app.host().running().cpu_rendering);
     #[cfg(not(target_os = "linux"))]
-    let (cpu_rendering_now, faster_scripts_now, memory_limit) = (None, None, None);
+    let cpu_rendering_now = None;
     SettingsView {
         server: config
             .server
@@ -127,9 +117,6 @@ pub fn view(app: &AppHandle) -> SettingsView {
         native_player: config.native_player,
         cpu_rendering: config.cpu_rendering,
         cpu_rendering_now,
-        faster_scripts: config.faster_scripts,
-        faster_scripts_now,
-        memory_limit,
         keep_window: crate::allowed_keep_window(
             config.keep_window.unwrap_or(crate::KEEP_WINDOW_SECONDS),
         ),
@@ -198,9 +185,6 @@ pub async fn set_option(app: AppHandle, name: String, value: bool) -> Result<Set
         }
         "cpu_rendering" => {
             state.update(|config| config.cpu_rendering = value);
-        }
-        "faster_scripts" => {
-            state.update(|config| config.faster_scripts = value);
         }
         "smooth_scrolling" => {
             state.update(|config| config.smooth_scrolling = value);

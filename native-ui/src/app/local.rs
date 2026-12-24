@@ -1,6 +1,7 @@
+use crate::app::finder::primary_artist_key;
 use crate::app::format::format_time;
 use crate::app::state::LocalTab;
-use crate::app::{App, Message, Screen};
+use crate::app::{App, Message, Screen, scroll_to_top};
 use crate::icons::{self, Icon};
 use crate::one_line::one_line;
 use crate::smooth_scroll::smooth_scroll;
@@ -12,8 +13,8 @@ use iced::widget::{
 use iced::{Alignment, Element, Fill, Task};
 use soundscape_core::keyring;
 use soundscape_core::native::{self, LocalTrack, Track};
-use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::collections::{BTreeMap, HashSet};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 pub(super) fn normalize_local_dir(raw: &str) -> Option<String> {
@@ -65,6 +66,12 @@ pub(super) fn filter_local_tracks<'a>(
                     .unwrap_or("")
                     .to_lowercase()
                     .contains(&q)
+                || entry
+                    .album_artist
+                    .as_deref()
+                    .unwrap_or("")
+                    .to_lowercase()
+                    .contains(&q)
                 || entry.file_name.to_lowercase().contains(&q)
         })
         .collect()
@@ -75,6 +82,81 @@ pub(super) struct LocalAlbumGroup<'a> {
     pub title: String,
     pub cover: Option<String>,
     pub tracks: Vec<&'a LocalTrack>,
+}
+
+fn shared_album_artists(songs: &[&LocalTrack]) -> Vec<String> {
+    let tagged = || {
+        songs.iter().filter_map(|song| {
+            let tag = song.album_artist.as_ref()?;
+            Some((song.track.artist.as_str(), tag))
+        })
+    };
+    let tags: HashSet<String> = tagged().map(|(_, tag)| primary_artist_key(tag)).collect();
+    let tag_by_artist: BTreeMap<String, &String> = tagged()
+        .chain(tagged().map(|(_, tag)| (tag.as_str(), tag)))
+        .map(|(artist, tag)| (primary_artist_key(artist), tag))
+        .collect();
+    let mut names: BTreeMap<String, (&str, usize)> = BTreeMap::new();
+    for song in songs {
+        let artist = song.track.artist.as_str();
+        let (name, count) = names
+            .entry(primary_artist_key(artist))
+            .or_insert((artist, 0));
+        if artist.len() < name.len() {
+            *name = artist;
+        }
+        *count += 1;
+    }
+    let mut numbers = HashSet::new();
+    let one_release = tags.len() <= 1
+        && songs.iter().all(|song| {
+            song.track_number
+                .is_some_and(|number| numbers.insert((song.disc_number.unwrap_or(1), number)))
+        });
+    let release_artist = names
+        .values()
+        .find(|(_, count)| count * 2 > songs.len())
+        .map_or("Various Artists", |(name, _)| name);
+    songs
+        .iter()
+        .map(|song| {
+            let key = primary_artist_key(&song.track.artist);
+            let tag = if !song.album_tagged {
+                None
+            } else if one_release {
+                tagged().next().map(|(_, tag)| tag)
+            } else {
+                tag_by_artist.get(&key).copied()
+            };
+            match tag {
+                Some(tag) => tag.clone(),
+                None if one_release => release_artist.to_string(),
+                None => names[&key].0.to_string(),
+            }
+        })
+        .collect()
+}
+
+pub(super) fn fill_album_artists(tracks: &mut [LocalTrack]) {
+    let mut albums: BTreeMap<(PathBuf, String), Vec<usize>> = BTreeMap::new();
+    for (at, entry) in tracks.iter().enumerate() {
+        let title = entry.track.album.as_deref().unwrap_or_default().trim();
+        let path = entry.track.local_path.as_deref().map(Path::new);
+        if let Some(folder) = path.and_then(Path::parent)
+            && !title.is_empty()
+        {
+            albums
+                .entry((folder.to_path_buf(), title.to_lowercase()))
+                .or_default()
+                .push(at);
+        }
+    }
+    for songs in albums.into_values() {
+        let found = shared_album_artists(&songs.iter().map(|&at| &tracks[at]).collect::<Vec<_>>());
+        for (at, artist) in songs.into_iter().zip(found) {
+            tracks[at].album_artist.get_or_insert(artist);
+        }
+    }
 }
 
 pub(super) fn group_local_albums<'a>(tracks: &[&'a LocalTrack]) -> Vec<LocalAlbumGroup<'a>> {
@@ -89,12 +171,10 @@ pub(super) fn group_local_albums<'a>(tracks: &[&'a LocalTrack]) -> Vec<LocalAlbu
         else {
             continue;
         };
-        let key = (
-            entry.track.artist.to_lowercase(),
-            album_title.to_lowercase(),
-        );
+        let artist = entry.album_artist.as_ref().unwrap_or(&entry.track.artist);
+        let key = (artist.to_lowercase(), album_title.to_lowercase());
         let group = map.entry(key).or_insert_with(|| LocalAlbumGroup {
-            artist: entry.track.artist.clone(),
+            artist: artist.clone(),
             title: album_title.to_string(),
             cover: entry.track.cover.clone(),
             tracks: Vec::new(),
@@ -132,12 +212,17 @@ impl App {
         self.local.rebuild_filter_cache();
         self.local.selected_album = None;
         self.local.selected_folder = None;
+        self.show_local_list_from_top()
+    }
+
+    pub(super) fn show_local_list_from_top(&mut self) -> Task<Message> {
         self.local.local_scroll.reset();
-        if self.nav.screen == Screen::LocalFiles {
+        let show = if self.nav.screen == Screen::LocalFiles {
             self.fetch_missing_local_covers()
         } else {
             self.navigate_to(Screen::LocalFiles, true)
-        }
+        };
+        Task::batch([scroll_to_top(Self::local_scroll_id()), show])
     }
 
     pub(super) fn add_local_dir_path(&mut self, raw: &str) -> Task<Message> {
@@ -318,41 +403,37 @@ impl App {
             )
         };
 
-        let header = row![
-            column![
-                text("Local Files").size(22),
-                text(summary).size(12).color(muted),
-            ]
-            .spacing(2)
-            .width(Fill),
-            button(text("Play all").size(13))
-                .style(theme::play_pill)
-                .padding([7, 14])
-                .on_press_maybe(
-                    (!pool.is_empty()).then(|| Message::PlayTracks(Arc::clone(pool), 0))
-                ),
-            button(text("Shuffle").size(13))
-                .style(theme::subtle_button)
-                .padding([7, 14])
-                .on_press_maybe(
-                    (!pool.is_empty()).then(|| Message::PlayShuffled(Arc::clone(pool)))
-                ),
+        let header = push_play_buttons(
+            row![
+                column![
+                    text("Local Files").size(22),
+                    text(summary).size(12).color(muted),
+                ]
+                .spacing(2)
+                .width(Fill)
+            ],
+            "Play all",
+            pool,
+        )
+        .push(
             button(
                 text(if self.local.scanning {
                     "Scanning…"
                 } else {
                     "Rescan"
                 })
-                .size(13)
+                .size(13),
             )
             .style(theme::subtle_button)
             .padding([7, 14])
             .on_press_maybe((!self.local.scanning).then_some(Message::RescanLocalFiles)),
+        )
+        .push(
             button(text("Folders").size(13))
                 .style(theme::subtle_button)
                 .padding([7, 14])
                 .on_press(Message::SwitchScreen(Screen::Settings)),
-        ]
+        )
         .spacing(8)
         .align_y(Alignment::Center);
 
@@ -399,33 +480,8 @@ impl App {
                         .size(14)
                         .color(muted),
                     );
-                } else if pool.len() > VIRTUALIZE_THRESHOLD {
-                    let win = visible_window(
-                        pool.len(),
-                        68.0,
-                        0.0,
-                        self.local.local_scroll,
-                        self.window.height,
-                        OVERSCAN_ROWS,
-                    );
-                    let mut visible = Column::new().spacing(8).width(Fill);
-                    for (offset, track) in pool[win.start..win.end].iter().enumerate() {
-                        let idx = win.start + offset;
-                        visible = visible.push(self.view_local_track_row(track, None, idx, pool));
-                    }
-                    let mut wrapped = Column::new().spacing(0).width(Fill);
-                    if win.top_spacer > 0.0 {
-                        wrapped = wrapped.push(space().height(win.top_spacer));
-                    }
-                    wrapped = wrapped.push(visible);
-                    if win.bottom_spacer > 0.0 {
-                        wrapped = wrapped.push(space().height(win.bottom_spacer));
-                    }
-                    body = body.push(wrapped);
                 } else {
-                    for (idx, track) in pool.iter().enumerate() {
-                        body = body.push(self.view_local_track_row(track, None, idx, pool));
-                    }
+                    body = body.push(self.view_local_track_list(pool));
                 }
             }
             LocalTab::Albums => {
@@ -553,32 +609,17 @@ impl App {
         }
 
         let _ = accent;
-        column![
-            header,
-            tabs,
-            smooth_scroll(
-                scrollable(body)
-                    .on_scroll(|vp| Message::LocalScrolled(
-                        vp.absolute_offset().y,
-                        vp.bounds().height
-                    ))
-                    .height(Fill)
-            ),
-        ]
-        .spacing(12)
-        .width(Fill)
-        .height(Fill)
-        .into()
+        column![header, tabs, local_scroller(body)]
+            .spacing(12)
+            .width(Fill)
+            .height(Fill)
+            .into()
     }
 
     fn view_local_album_detail(&self, artist: &str, album_title: &str) -> Element<'_, Message> {
         let theme = self.theme();
         let muted = theme::muted_color(&theme);
-        let group = self.local.cached_albums.iter().find(|g| {
-            g.artist.eq_ignore_ascii_case(artist) && g.title.eq_ignore_ascii_case(album_title)
-        });
-
-        let Some(group) = group else {
+        let Some(group) = self.local.find_album(artist, album_title) else {
             return column![
                 button(text("← Back").size(13))
                     .style(theme::subtle_button)
@@ -593,33 +634,25 @@ impl App {
         };
 
         let pool = &group.pool;
-        let header = row![
-            button(text("← Back").size(13))
-                .style(theme::subtle_button)
-                .padding([6, 12])
-                .on_press(Message::LocalBackToList),
-            self.cover_thumb(group.cover.as_deref(), 56.0),
-            column![
-                text(group.title.clone()).size(20),
-                text(format!("{} · {} tracks", group.artist, pool.len()))
-                    .size(12)
-                    .color(muted),
-            ]
-            .spacing(2)
-            .width(Fill),
-            button(text("Play").size(13))
-                .style(theme::play_pill)
-                .padding([7, 14])
-                .on_press_maybe(
-                    (!pool.is_empty()).then(|| Message::PlayTracks(Arc::clone(pool), 0))
-                ),
-            button(text("Shuffle").size(13))
-                .style(theme::subtle_button)
-                .padding([7, 14])
-                .on_press_maybe(
-                    (!pool.is_empty()).then(|| Message::PlayShuffled(Arc::clone(pool)))
-                ),
-        ]
+        let header = push_play_buttons(
+            row![
+                button(text("← Back").size(13))
+                    .style(theme::subtle_button)
+                    .padding([6, 12])
+                    .on_press(Message::LocalBackToList),
+                self.cover_thumb(group.cover.as_deref(), 56.0),
+                column![
+                    text(group.title.clone()).size(20),
+                    text(format!("{} · {} tracks", group.artist, pool.len()))
+                        .size(12)
+                        .color(muted),
+                ]
+                .spacing(2)
+                .width(Fill),
+            ],
+            "Play",
+            pool,
+        )
         .spacing(10)
         .align_y(Alignment::Center);
 
@@ -628,7 +661,7 @@ impl App {
             list = list.push(self.view_local_track_row(track, Some(idx + 1), idx, pool));
         }
 
-        column![header, smooth_scroll(scrollable(list).height(Fill))]
+        column![header, local_scroller(list)]
             .spacing(12)
             .width(Fill)
             .height(Fill)
@@ -646,37 +679,44 @@ impl App {
             .find(|f| f.dir == folder)
             .map_or(&empty, |f| &f.pool);
 
-        let header = row![
-            button(text("← Back").size(13))
-                .style(theme::subtle_button)
-                .padding([6, 12])
-                .on_press(Message::LocalBackToList),
-            column![
-                one_line(folder.to_string()).size(18),
-                text(format!("{} songs", pool.len())).size(12).color(muted),
-            ]
-            .spacing(2)
-            .width(Fill),
-            button(text("Play").size(13))
-                .style(theme::play_pill)
-                .padding([7, 14])
-                .on_press_maybe(
-                    (!pool.is_empty()).then(|| Message::PlayTracks(Arc::clone(pool), 0))
-                ),
-            button(text("Shuffle").size(13))
-                .style(theme::subtle_button)
-                .padding([7, 14])
-                .on_press_maybe(
-                    (!pool.is_empty()).then(|| Message::PlayShuffled(Arc::clone(pool)))
-                ),
-        ]
+        let header = push_play_buttons(
+            row![
+                button(text("← Back").size(13))
+                    .style(theme::subtle_button)
+                    .padding([6, 12])
+                    .on_press(Message::LocalBackToList),
+                column![
+                    one_line(folder.to_string()).size(18),
+                    text(format!("{} songs", pool.len())).size(12).color(muted),
+                ]
+                .spacing(2)
+                .width(Fill),
+            ],
+            "Play",
+            pool,
+        )
         .spacing(10)
         .align_y(Alignment::Center);
 
+        let list = if pool.is_empty() {
+            Column::new()
+                .spacing(8)
+                .width(Fill)
+                .push(text("No audio files in this folder.").size(14).color(muted))
+        } else {
+            self.view_local_track_list(pool)
+        };
+
+        column![header, local_scroller(list)]
+            .spacing(12)
+            .width(Fill)
+            .height(Fill)
+            .into()
+    }
+
+    fn view_local_track_list<'a>(&'a self, pool: &Arc<[Track]>) -> Column<'a, Message> {
         let mut list = Column::new().spacing(8).width(Fill);
-        if pool.is_empty() {
-            list = list.push(text("No audio files in this folder.").size(14).color(muted));
-        } else if pool.len() > VIRTUALIZE_THRESHOLD {
+        if pool.len() > VIRTUALIZE_THRESHOLD {
             let win = visible_window(
                 pool.len(),
                 68.0,
@@ -704,22 +744,7 @@ impl App {
                 list = list.push(self.view_local_track_row(track, None, idx, pool));
             }
         }
-
-        column![
-            header,
-            smooth_scroll(
-                scrollable(list)
-                    .on_scroll(|vp| Message::LocalScrolled(
-                        vp.absolute_offset().y,
-                        vp.bounds().height
-                    ))
-                    .height(Fill)
-            )
-        ]
-        .spacing(12)
-        .width(Fill)
-        .height(Fill)
-        .into()
+        list
     }
 
     fn view_local_track_row(
@@ -834,10 +859,44 @@ fn local_tab_btn<'a>(label: &'a str, tab: LocalTab, active: bool) -> Element<'a,
         .into()
 }
 
+fn push_play_buttons<'a>(
+    header: Row<'a, Message>,
+    play_label: &'a str,
+    pool: &Arc<[Track]>,
+) -> Row<'a, Message> {
+    header
+        .push(
+            button(text(play_label).size(13))
+                .style(theme::play_pill)
+                .padding([7, 14])
+                .on_press_maybe(
+                    (!pool.is_empty()).then(|| Message::PlayTracks(Arc::clone(pool), 0)),
+                ),
+        )
+        .push(
+            button(text("Shuffle").size(13))
+                .style(theme::subtle_button)
+                .padding([7, 14])
+                .on_press_maybe(
+                    (!pool.is_empty()).then(|| Message::PlayShuffled(Arc::clone(pool))),
+                ),
+        )
+}
+
+fn local_scroller<'a>(list: Column<'a, Message>) -> Element<'a, Message> {
+    smooth_scroll(
+        scrollable(list)
+            .id(App::local_scroll_id())
+            .on_scroll(|vp| Message::LocalScrolled(vp.absolute_offset().y, vp.bounds().height))
+            .height(Fill),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::{filter_local_tracks, group_local_albums, normalize_local_dir};
-    use soundscape_core::native::{LocalTrack, Track};
+    use crate::app::state::LocalLibraryState;
+    use soundscape_core::native::{LocalScanResult, LocalTrack, Track};
 
     fn local_entry(
         folder: &str,
@@ -860,6 +919,8 @@ mod tests {
                 duration: Some(120.0),
                 local_path: Some(path),
             },
+            album_tagged: album.is_some(),
+            album_artist: None,
             folder: folder.into(),
             file_name: format!("{title}.flac"),
             disc_number: Some(1),
@@ -891,10 +952,10 @@ mod tests {
         assert_eq!(albums[0].tracks[0].track.title, "One");
         assert_eq!(albums[0].tracks[1].track.title, "Two");
 
-        let mut state = crate::app::state::LocalLibraryState::default();
+        let mut state = LocalLibraryState::default();
         let dirs = vec!["/music".to_string()];
         state.apply_scan(
-            soundscape_core::native::LocalScanResult {
+            LocalScanResult {
                 tracks,
                 dir_counts: vec![("/music".into(), 3)],
                 warnings: Vec::new(),
@@ -908,5 +969,128 @@ mod tests {
         state.rebuild_filter_cache();
         assert_eq!(state.filtered_pool.len(), 2);
         assert_eq!(state.filtered_albums.len(), 1);
+    }
+
+    fn scanned(tracks: Vec<LocalTrack>) -> LocalLibraryState {
+        let mut state = LocalLibraryState::default();
+        state.apply_scan(
+            LocalScanResult {
+                tracks,
+                dir_counts: Vec::new(),
+                warnings: Vec::new(),
+            },
+            &[],
+        );
+        state
+    }
+
+    fn album_tiles(state: &LocalLibraryState) -> Vec<(&str, usize)> {
+        state
+            .cached_albums
+            .iter()
+            .map(|album| (album.artist.as_str(), album.pool.len()))
+            .collect()
+    }
+
+    #[test]
+    fn albums_with_guests_stay_whole_and_open_from_any_song() {
+        let mut state = scanned(vec![
+            local_entry("/m/x", "Xenia feat. Yan", Some("Hits"), "One", Some(1)),
+            local_entry("/m/x", "Xenia", Some("Hits"), "Two", Some(2)),
+            local_entry("/m/z", "Zed", Some("Hits"), "Three", Some(1)),
+            local_entry("/m/v", "Ann", Some("Mix"), "Four", Some(1)),
+            local_entry("/m/v", "Bob", Some("Mix"), "Five", Some(2)),
+        ]);
+        assert_eq!(
+            album_tiles(&state),
+            [("Various Artists", 2), ("Xenia", 2), ("Zed", 1)]
+        );
+        let found = |artist, title| state.find_album(artist, title).map(|a| a.artist.as_str());
+        assert_eq!(found("Xenia feat. Yan", "Hits"), Some("Xenia"));
+        assert_eq!(found("Bob", "Mix"), Some("Various Artists"));
+        assert_eq!(found("Bob", "Hits"), None);
+
+        state.filter = "Four".into();
+        state.rebuild_filter_cache();
+        assert_eq!(state.filtered_albums[0].artist, "Various Artists");
+    }
+
+    #[test]
+    fn album_artist_tags_win_and_same_titles_in_one_folder_stay_apart() {
+        let mut first = local_entry("/m/a/CD1", "Guest", Some("Live"), "One", Some(1));
+        first.album_artist = Some("Band".into());
+        let mut second = local_entry("/m/a/CD2", "Other", Some("Live"), "Two", Some(1));
+        second.album_artist = Some("Band".into());
+        let state = scanned(vec![
+            first,
+            second,
+            local_entry("/m/flat", "Ann", Some("Hits"), "Three", Some(1)),
+            local_entry("/m/flat", "Bob", Some("Hits"), "Four", Some(1)),
+        ]);
+        assert_eq!(album_tiles(&state), [("Ann", 1), ("Band", 2), ("Bob", 1)]);
+    }
+
+    fn tagged(mut entry: LocalTrack, album_artist: &str) -> LocalTrack {
+        entry.album_artist = Some(album_artist.into());
+        entry
+    }
+
+    #[test]
+    fn an_album_artist_tag_names_only_its_own_release() {
+        let hits = |artist, title, number| {
+            local_entry("/m", artist, Some("Greatest Hits"), title, Some(number))
+        };
+        let state = scanned(vec![
+            tagged(hits("Queen", "Bohemian Rhapsody", 1), "Queen"),
+            hits("ABBA", "SOS", 1),
+            hits("Queen feat. Bowie", "Under Pressure", 2),
+            hits("ABBA", "Waterloo", 2),
+        ]);
+        assert_eq!(album_tiles(&state), [("ABBA", 2), ("Queen", 2)]);
+
+        let mix = |artist, title, number| {
+            local_entry("/m", artist, Some("Fabric 1"), title, Some(number))
+        };
+        let mut state = scanned(vec![
+            tagged(mix("Bob", "One", 1), "DJ Koze"),
+            mix("Ann", "Two", 2),
+        ]);
+        assert_eq!(album_tiles(&state), [("DJ Koze", 2)]);
+        state.filter = "dj koze".into();
+        state.rebuild_filter_cache();
+        assert_eq!(state.filtered_pool.len(), 2);
+        assert_eq!(state.filtered_albums.len(), 1);
+    }
+
+    #[test]
+    fn loose_songs_are_not_named_by_a_tagged_neighbour() {
+        let loose = |artist, title, number| {
+            let mut entry = local_entry("/m/new", artist, Some("new"), title, Some(number));
+            entry.album_tagged = false;
+            entry
+        };
+        let state = scanned(vec![
+            tagged(loose("Bob", "One", 1), "DJ Koze"),
+            loose("Ann", "Two", 2),
+            loose("Bob", "Three", 2),
+        ]);
+        assert_eq!(
+            album_tiles(&state),
+            [("Ann", 1), ("Bob", 1), ("DJ Koze", 1)]
+        );
+    }
+
+    #[test]
+    fn the_majority_artist_names_an_untagged_album() {
+        let song =
+            |artist, title, number| local_entry("/m/gnx", artist, Some("GNX"), title, Some(number));
+        let state = scanned(vec![
+            song("Kendrick Lamar", "One", 1),
+            song("SZA", "Two", 2),
+            song("Kendrick Lamar", "Three", 3),
+        ]);
+        assert_eq!(album_tiles(&state), [("Kendrick Lamar", 3)]);
+        let found = state.find_album("SZA", "GNX").map(|a| a.artist.as_str());
+        assert_eq!(found, Some("Kendrick Lamar"));
     }
 }

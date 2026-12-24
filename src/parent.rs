@@ -156,18 +156,12 @@ impl WindowHost {
             size: config.window_size,
             maximized: config.maximized,
             smooth: config.smooth_scrolling,
-            memory_limit: soundscape_core::allowed_memory_limit(
-                config
-                    .memory_limit
-                    .unwrap_or(soundscape_core::MEMORY_LIMIT_MB),
-            ),
             keep_window: soundscape_core::allowed_keep_window(
                 config
                     .keep_window
                     .unwrap_or(soundscape_core::KEEP_WINDOW_SECONDS),
             ),
             cpu_rendering: config.cpu_rendering,
-            faster_scripts: config.faster_scripts,
             dark,
             font,
             icon: config.icon_accent,
@@ -213,7 +207,6 @@ impl WindowHost {
         }
         *self.running.locked() = Running {
             cpu_rendering: config.cpu_rendering,
-            faster_scripts: config.faster_scripts,
         };
         let generation = {
             let mut inner = self.inner.locked();
@@ -524,10 +517,6 @@ impl Host for WindowHost {
 
     fn smooth_scrolling(&self, on: bool) {
         self.tell(&ToWindow::Smooth { on });
-    }
-
-    fn memory_limit(&self, mb: u32) {
-        self.tell(&ToWindow::Memory { mb });
     }
 
     fn keep_window(&self, seconds: i64) {

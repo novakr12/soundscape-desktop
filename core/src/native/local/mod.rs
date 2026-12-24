@@ -29,6 +29,8 @@ const FOLDER_COVER_EXTS: [&str; 4] = ["jpg", "jpeg", "png", "webp"];
 #[derive(Clone, Debug, PartialEq)]
 pub struct LocalTrack {
     pub track: Track,
+    pub album_tagged: bool,
+    pub album_artist: Option<String>,
     pub folder: String,
     pub file_name: String,
     pub disc_number: Option<u32>,
@@ -321,11 +323,14 @@ fn build_local_track(path: &Path, folder: &str, folder_cover: Option<String>) ->
         })
         .map(str::to_string);
 
-    let album = meta.album.filter(|s| !s.is_empty()).or(parent_name.clone());
+    let album = meta.album.filter(|s| !s.is_empty());
+    let album_tagged = album.is_some();
+    let album = album.or(parent_name.clone());
+    let album_artist = meta.album_artist.filter(|s| !s.trim().is_empty());
     let artist = meta
         .artist
         .filter(|s| !s.is_empty())
-        .or_else(|| meta.album_artist.filter(|s| !s.is_empty()))
+        .or_else(|| album_artist.clone())
         .or(fallback_artist)
         .or_else(|| parent_name.and(grandparent_name))
         .unwrap_or_else(|| "Unknown Artist".to_string());
@@ -350,6 +355,8 @@ fn build_local_track(path: &Path, folder: &str, folder_cover: Option<String>) ->
             duration: meta.duration.filter(|d| d.is_finite() && *d > 0.0),
             local_path: Some(path_str),
         },
+        album_tagged,
+        album_artist,
         folder: folder.to_string(),
         file_name,
         disc_number: meta.disc_number,
@@ -424,6 +431,7 @@ mod local_tests {
             "ALBUM=Flac Album",
             "TRACKNUMBER=2/10",
             "DISCNUMBER=1",
+            "ALBUMARTIST=Flac Band",
         ];
         let mut vc = Vec::new();
         vc.extend_from_slice(&0_u32.to_le_bytes()); // empty vendor
@@ -555,6 +563,7 @@ mod local_tests {
         assert_eq!(wav_t.track.title, "Bare Wav");
         assert_eq!(wav_t.track.artist, "Artist Folder");
         assert_eq!(wav_t.track.album.as_deref(), Some("Album Folder"));
+        assert!(!wav_t.album_tagged);
         assert!((wav_t.track.duration.unwrap() - 2.0).abs() < 0.01);
         let folder_cover_key = wav_t.track.cover.as_deref().unwrap();
         assert!(folder_cover_key.starts_with(LOCAL_COVER_FILE_PREFIX));
@@ -574,7 +583,9 @@ mod local_tests {
             .unwrap();
         assert_eq!(flac_t.track.title, "Flac Track");
         assert_eq!(flac_t.track.artist, "Flac Artist");
+        assert_eq!(flac_t.album_artist.as_deref(), Some("Flac Band"));
         assert_eq!(flac_t.track.album.as_deref(), Some("Flac Album"));
+        assert!(flac_t.album_tagged);
         assert_eq!(flac_t.track_number, Some(2));
         assert_eq!(flac_t.disc_number, Some(1));
         assert!((flac_t.track.duration.unwrap() - 10.0).abs() < 0.01);
@@ -604,6 +615,77 @@ mod local_tests {
         assert_eq!(file_uri.scheme(), "file");
         assert_eq!(file_uri.to_file_path().unwrap(), flac_path);
 
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    fn push_ogg_packet(ogg: &mut Vec<u8>, granule: u64, packet: &[u8]) {
+        let mut sizes: Vec<u8> = vec![255; packet.len() / 255];
+        sizes.push((packet.len() % 255) as u8);
+        let mut body = packet;
+        for segs in sizes.chunks(255) {
+            let length = segs.iter().map(|&seg| usize::from(seg)).sum();
+            ogg.extend_from_slice(b"OggS\0\0");
+            ogg.extend_from_slice(&granule.to_le_bytes());
+            ogg.extend_from_slice(&[0; 12]);
+            ogg.push(segs.len() as u8);
+            ogg.extend_from_slice(segs);
+            ogg.extend_from_slice(&body[..length]);
+            body = &body[length..];
+        }
+    }
+
+    #[test]
+    fn reads_ogg_tags_and_covers_that_span_many_pages() {
+        let root = temp_dir("ogg");
+        fs::create_dir_all(&root).unwrap();
+        let cover: Vec<u8> = (0..1_200_000_u32).map(|n| (n * 7) as u8).collect();
+        let mut block = 3_u32.to_be_bytes().to_vec();
+        block.extend_from_slice(&[0; 24]);
+        block.extend_from_slice(&(cover.len() as u32).to_be_bytes());
+        block.extend_from_slice(&cover);
+        let picture = gstreamer::glib::base64_encode(&block);
+        let mut tags = b"OpusTags".to_vec();
+        tags.extend_from_slice(&0_u32.to_le_bytes());
+        let comments = [
+            format!("METADATA_BLOCK_PICTURE={picture}"),
+            "TITLE=Opus Track".into(),
+            "ARTIST=Opus Artist".into(),
+        ];
+        tags.extend_from_slice(&(comments.len() as u32).to_le_bytes());
+        for comment in comments {
+            tags.extend_from_slice(&(comment.len() as u32).to_le_bytes());
+            tags.extend_from_slice(comment.as_bytes());
+        }
+        let mut ogg = Vec::new();
+        push_ogg_packet(&mut ogg, 0, b"OpusHead\x01\x02\0\0\x80\xBB\0\0\0\0\0");
+        push_ogg_packet(&mut ogg, 0, &tags);
+        push_ogg_packet(&mut ogg, 48_000 * 3, &[1; 300]);
+        let path = root.join("track.opus");
+        fs::write(&path, ogg).unwrap();
+
+        let meta = read_audio_meta(&path);
+        assert_eq!(meta.title.as_deref(), Some("Opus Track"));
+        assert_eq!(meta.artist.as_deref(), Some("Opus Artist"));
+        assert_eq!(meta.duration, Some(3.0));
+        assert!(meta.has_picture);
+        assert!(read_embedded_cover(&path) == Some(cover));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn old_id3_pictures_do_not_hide_the_folder_cover() {
+        let root = temp_dir("id3v22");
+        fs::create_dir_all(&root).unwrap();
+        let mut frames = b"TT2\0\0\x04\0Old".to_vec();
+        frames.extend_from_slice(b"PIC\0\0\x08\0JPG\x03\0\xFF\xD8");
+        let mut mp3 = b"ID3\x02\0\0\0\0\0".to_vec();
+        mp3.push(frames.len() as u8);
+        mp3.extend_from_slice(&frames);
+        let path = root.join("old.mp3");
+        fs::write(&path, mp3).unwrap();
+        let meta = read_audio_meta(&path);
+        assert_eq!(meta.title.as_deref(), Some("Old"));
+        assert!(!meta.has_picture);
         let _ = fs::remove_dir_all(&root);
     }
 

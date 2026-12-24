@@ -1,24 +1,16 @@
 #[cfg(target_os = "linux")]
+use crate::bus::PortalAnswer;
+#[cfg(target_os = "linux")]
 use std::collections::HashMap;
 #[cfg(target_os = "linux")]
 use std::fs;
 #[cfg(target_os = "linux")]
-use std::future::poll_fn;
-#[cfg(target_os = "linux")]
 use std::path::{Path, PathBuf};
 #[cfg(target_os = "linux")]
-use std::pin::Pin;
-#[cfg(target_os = "linux")]
-use std::time::Duration;
-#[cfg(target_os = "linux")]
-use zbus::export::futures_core::Stream;
-#[cfg(target_os = "linux")]
-use zbus::zvariant::{OwnedObjectPath, OwnedValue, Value};
+use zbus::zvariant::Value;
 
 pub const APP_ID: &str = "io.github.novakr12.SoundscapeDesktop";
 pub const BACKGROUND_FLAG: &str = "--background";
-#[cfg(target_os = "linux")]
-const PORTAL_WAIT: Duration = Duration::from_secs(120);
 
 pub fn in_flatpak() -> bool {
     #[cfg(target_os = "linux")]
@@ -110,92 +102,40 @@ pub fn request_path(unique_name: &str, token: &str) -> String {
 }
 
 #[cfg(target_os = "linux")]
-async fn next<S: Stream + Unpin>(stream: &mut S) -> Option<S::Item> {
-    poll_fn(|context| Pin::new(&mut *stream).poll_next(context)).await
-}
-
-#[cfg(target_os = "linux")]
 async fn ask_portal_for(command_name: &str, on: bool) -> Result<bool, String> {
-    static REQUEST_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let connection = crate::bus::session()
-        .await
-        .map_err(|error| error.to_string())?;
-    let seq = REQUEST_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let token = format!("soundscape_{}_{seq}", std::process::id());
-    let unique = connection
-        .unique_name()
-        .ok_or_else(|| "Couldn't read the D-Bus connection name.".to_string())?;
-    let expected = OwnedObjectPath::try_from(request_path(unique.as_str(), &token))
-        .map_err(|error| error.to_string())?;
-    let proxy = zbus::Proxy::new(
-        &connection,
-        "org.freedesktop.portal.Desktop",
-        expected.clone(),
-        "org.freedesktop.portal.Request",
+    let answer = crate::bus::ask_portal(
+        "soundscape",
+        ("org.freedesktop.portal.Background", "RequestBackground"),
+        "This desktop doesn't offer a way to start apps at login.",
+        |token| {
+            let options: HashMap<&str, Value> = HashMap::from([
+                ("handle_token", token),
+                (
+                    "reason",
+                    Value::from("Keep sending what you play to Soundscape after you log in."),
+                ),
+                ("autostart", Value::from(on)),
+                (
+                    "commandline",
+                    Value::from(vec![command_name, BACKGROUND_FLAG]),
+                ),
+            ]);
+            ("", options)
+        },
     )
-    .await
-    .map_err(|error| error.to_string())?;
-    let mut fallback_proxy = None;
-    let mut responses = proxy
-        .receive_signal("Response")
-        .await
-        .map_err(|error| error.to_string())?;
-
-    let mut options: HashMap<&str, Value> = HashMap::new();
-    options.insert("handle_token", Value::from(token.as_str()));
-    options.insert(
-        "reason",
-        Value::from("Keep sending what you play to Soundscape after you log in."),
-    );
-    options.insert("autostart", Value::from(on));
-    options.insert(
-        "commandline",
-        Value::from(vec![command_name, BACKGROUND_FLAG]),
-    );
-    let reply = connection
-        .call_method(
-            Some("org.freedesktop.portal.Desktop"),
-            "/org/freedesktop/portal/desktop",
-            Some("org.freedesktop.portal.Background"),
-            "RequestBackground",
-            &("", options),
-        )
-        .await
-        .map_err(|_| "This desktop doesn't offer a way to start apps at login.".to_string())?;
-    let actual: OwnedObjectPath = reply
-        .body()
-        .deserialize()
-        .map_err(|error| error.to_string())?;
-    if actual != expected {
-        let fallback = fallback_proxy.insert(
-            zbus::Proxy::new(
-                &connection,
-                "org.freedesktop.portal.Desktop",
-                actual,
-                "org.freedesktop.portal.Request",
-            )
-            .await
-            .map_err(|error| error.to_string())?,
-        );
-        responses = fallback
-            .receive_signal("Response")
-            .await
-            .map_err(|error| error.to_string())?;
-    }
-    match tokio::time::timeout(PORTAL_WAIT, next(&mut responses)).await {
-        Ok(Some(message)) => {
-            let (code, results): (u32, HashMap<String, OwnedValue>) = message
-                .body()
-                .deserialize()
-                .map_err(|error| error.to_string())?;
+    .await?;
+    match answer {
+        PortalAnswer::Given(code, results) => {
             let granted = results
                 .get("autostart")
                 .and_then(|value| bool::try_from(value.clone()).ok())
                 .unwrap_or(false);
             Ok(code == 0 && (granted || !on))
         }
-        Ok(None) => Err("Your desktop closed the login permission request.".into()),
-        Err(_) => Err("Your desktop didn't answer the login permission request in time.".into()),
+        PortalAnswer::Closed => Err("Your desktop closed the login permission request.".into()),
+        PortalAnswer::TimedOut => {
+            Err("Your desktop didn't answer the login permission request in time.".into())
+        }
     }
 }
 

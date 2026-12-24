@@ -122,7 +122,7 @@ impl Engine {
             return false;
         }
 
-        let (old_gain, old_by_album) = {
+        let old_level = {
             let mut queue = self.queue.locked();
             let current = queue.tracks.get(queue.at);
             let old_gain = current.and_then(|track| track.gain.clone());
@@ -153,24 +153,7 @@ impl Engine {
         self.released = false;
 
         if let Some(seconds) = crossfade_seconds {
-            let length = Duration::from_secs_f64(seconds.max(0.2));
-            let began = Instant::now();
-            self.outgoing = Some(Outgoing {
-                playbin: old,
-                equalizer_element: old_eq,
-                gain: old_gain,
-                by_album: old_by_album,
-                began,
-                length,
-            });
-            self.fade_gain = 0.0;
-            self.fade = Some(Fade {
-                kind: FadeKind::CrossfadeIn,
-                from: 0.0,
-                to: 1.0,
-                began,
-                length,
-            });
+            self.fade_from(old, old_eq, old_level, seconds.max(0.2));
         } else {
             let _ = old.set_state(gst::State::Null);
             self.fade = None;
@@ -186,6 +169,33 @@ impl Engine {
         let _ = self.playbin.set_state(state);
         self.started();
         true
+    }
+
+    fn fade_from(
+        &mut self,
+        playbin: gst::Element,
+        equalizer_element: Option<gst::Element>,
+        (gain, by_album): (Option<Gain>, bool),
+        seconds: f64,
+    ) {
+        let length = Duration::from_secs_f64(seconds);
+        let began = Instant::now();
+        self.outgoing = Some(Outgoing {
+            playbin,
+            equalizer_element,
+            gain,
+            by_album,
+            began,
+            length,
+        });
+        self.fade_gain = 0.0;
+        self.fade = Some(Fade {
+            kind: FadeKind::CrossfadeIn,
+            from: 0.0,
+            to: 1.0,
+            began,
+            length,
+        });
     }
 
     pub(super) fn crossfade_soon(&mut self) {
@@ -214,7 +224,7 @@ impl Engine {
         else {
             return;
         };
-        let (old_gain, old_by_album) = {
+        let old_level = {
             let queue = self.queue.locked();
             (
                 queue.tracks.get(queue.at).and_then(|t| t.gain.clone()),
@@ -228,24 +238,7 @@ impl Engine {
         self.heard_ahead.clear();
         self.smooth_bins.clear();
         self.active = built.active;
-        let length = Duration::from_secs_f64(fade_secs);
-        let began = Instant::now();
-        self.outgoing = Some(Outgoing {
-            playbin: old,
-            equalizer_element: old_eq,
-            gain: old_gain,
-            by_album: old_by_album,
-            began,
-            length,
-        });
-        self.fade_gain = 0.0;
-        self.fade = Some(Fade {
-            kind: FadeKind::CrossfadeIn,
-            from: 0.0,
-            to: 1.0,
-            began,
-            length,
-        });
+        self.fade_from(old, old_eq, old_level, fade_secs);
         self.load(next, 0.0);
     }
 
@@ -317,6 +310,8 @@ impl Engine {
                 length: SLEEP_FADE,
             });
             self.sleep_fading = true;
+        } else if self.outage.is_some() {
+            self.set_playing(false);
         }
     }
 

@@ -489,7 +489,7 @@ fn clean_title_key(title: &str) -> String {
     strip_finder_punct(effective)
 }
 
-pub(super) fn primary_artist_key(artist: &str) -> String {
+pub(in crate::app) fn primary_artist_key(artist: &str) -> String {
     let clean = strip_credit_markers(artist);
     let bytes = clean.as_bytes();
     let mut split_at = clean.len();

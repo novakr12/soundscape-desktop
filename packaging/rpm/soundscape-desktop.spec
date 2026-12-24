@@ -2,7 +2,7 @@
 %global _lto_cflags %{nil}
 
 Name:           soundscape-desktop
-Version:        0.17.21
+Version:        0.17.22
 Release:        1%{?dist}
 Summary:        Desktop app and scrobbler for your Soundscape server
 
@@ -106,6 +106,14 @@ desktop-file-validate \
 %{_datadir}/icons/hicolor/512x512/apps/io.github.novakr12.SoundscapeDesktop.png
 
 %changelog
+* Thu Dec 24 2026 novakr12 <novakr12@users.noreply.github.com> - 0.17.22-1
+- The player waits when the server is away and goes on at the same place (0.17.22)
+- Music keeps playing when you close the window (0.17.22)
+- Plays that could not be sent yet are kept, also with both apps open (0.17.22)
+- A locked keyring no longer signs you out (0.17.22)
+- The page comes back by itself after a crash (0.17.22)
+- Downloaded songs that were deleted are streamed again (0.17.22)
+
 * Thu Dec 24 2026 novakr12 <novakr12@users.noreply.github.com> - 0.17.21-1
 - Scroll smoothly with a touchpad, and with a mouse wheel on 60 Hz screens (0.17.21)
 

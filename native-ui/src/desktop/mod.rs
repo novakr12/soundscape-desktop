@@ -26,7 +26,7 @@ use soundscape_core::media::Preview;
 use soundscape_core::media::{MediaCommand, MediaHandler};
 #[cfg(target_os = "linux")]
 use soundscape_core::media::{
-    MediaIdentity, MprisShared, announce_mpris, proxy_cover_preview, register_mpris,
+    MediaIdentity, MprisShared, announce_mpris, announce_seek, proxy_cover_preview, register_mpris,
 };
 use soundscape_core::mpris::{self, Player as ExternalPlayer};
 use soundscape_core::queue::Queue;

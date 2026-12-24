@@ -98,6 +98,18 @@
   </supports>
 
   <releases>
+    <release version="0.17.22" date="2026-12-24">
+      <description>
+        <ul>
+          <li>The player waits when the server is away and goes on at the same place.</li>
+          <li>Music keeps playing when you close the window.</li>
+          <li>Plays that could not be sent yet are kept, also with both apps open.</li>
+          <li>A locked keyring no longer signs you out.</li>
+          <li>The page comes back by itself after a crash.</li>
+          <li>Downloaded songs that were deleted are streamed again.</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.17.21" date="2026-12-24">
       <description>
         <p>Scrolling is smooth with a touchpad, and with a mouse wheel on 60 Hz screens</p>

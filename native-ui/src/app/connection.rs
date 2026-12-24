@@ -40,9 +40,9 @@ impl App {
         &mut self,
         result: Result<(Url, String, String), String>,
     ) -> Task<Message> {
-        self.setup.connecting = false;
         match result {
             Ok((server_url, token, user)) => {
+                self.setup.connecting = false;
                 let previous = self.config.clone();
                 self.config.server = Some(server_url.as_str().trim_end_matches('/').into());
                 self.config.user = Some(user);
@@ -59,31 +59,80 @@ impl App {
                 };
                 self.server = Some(server_url);
                 self.token = Some(token);
-                self.setup.token.clear();
-                self.setup.error = None;
-                self.signed_out = false;
-                self.nav.page_error = None;
-                self.finder.error = None;
-                self.status_error = None;
-                self.nav.back.clear();
-                self.nav.forward.clear();
-                self.nav.screen = Screen::Library("albums:added".into());
-                return Task::batch([
+                self.setup.keyring_note = None;
+                self.setup.keyring_task = None;
+                self.setup.late_token = None;
+                Task::batch([
                     keyring_task,
                     self.schedule_config_save(),
-                    self.update(Message::LoadNode("albums:added".into())),
-                    self.fetch_sidebar_libraries(),
-                    self.fetch_sidebar_playlists(),
-                    self.update(Message::RefreshDevices),
-                    self.send_device_report(),
-                    self.update(Message::SocialPollTick),
-                ]);
+                    self.load_after_sign_in(),
+                ])
             }
-            Err(err) => {
-                self.setup.error = Some(err);
-            }
+            Err(err) => match self.setup.typed_token_failed(err) {
+                Some(token) => self.sign_in_from_keyring(token),
+                None => Task::none(),
+            },
         }
-        Task::none()
+    }
+
+    fn load_after_sign_in(&mut self) -> Task<Message> {
+        self.setup.token.clear();
+        self.setup.error = None;
+        self.signed_out = false;
+        self.nav.page_error = None;
+        self.finder.error = None;
+        self.status_error = None;
+        self.nav.back.clear();
+        self.nav.forward.clear();
+        self.nav.screen = Screen::Library("albums:added".into());
+        Task::batch([
+            self.update(Message::LoadNode("albums:added".into())),
+            self.fetch_sidebar_libraries(),
+            self.fetch_sidebar_playlists(),
+            self.update(Message::RefreshDevices),
+            self.send_device_report(),
+            self.update(Message::SocialPollTick),
+        ])
+    }
+
+    pub(super) fn wait_for_keyring(
+        &mut self,
+        login: keyring::LateLogin,
+        note: &str,
+    ) -> Task<Message> {
+        let (task, handle) = Task::perform(login, Message::LateLogin).abortable();
+        self.setup.keyring_note = Some(note.into());
+        self.setup.keyring_task = Some(handle.abort_on_drop());
+        task
+    }
+
+    pub(super) fn on_late_login(
+        &mut self,
+        result: Result<Option<String>, String>,
+    ) -> Task<Message> {
+        if self.setup.keyring_task.take().is_none() {
+            return Task::none();
+        }
+        let token = match result {
+            Ok(token) => token,
+            Err(err) => {
+                self.setup.keyring_note = Some(err);
+                return Task::none();
+            }
+        };
+        self.in_keyring = true;
+        match self.setup.keyring_opened(token) {
+            Some(token) => self.sign_in_from_keyring(token),
+            None => Task::none(),
+        }
+    }
+
+    fn sign_in_from_keyring(&mut self, token: String) -> Task<Message> {
+        self.config.token = Some(token.clone());
+        self.token = Some(token);
+        let mut tasks = self.restore_queue();
+        tasks.push(self.load_after_sign_in());
+        Task::batch(tasks)
     }
 
     pub(super) fn on_sign_in_again(&mut self) -> Task<Message> {

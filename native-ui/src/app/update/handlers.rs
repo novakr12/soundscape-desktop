@@ -94,12 +94,10 @@ impl App {
             if let Some(album) = track.album.clone().filter(|a| !a.is_empty()) {
                 self.local.selected_album = Some((track.artist.clone(), album));
                 self.local.selected_folder = None;
+                self.show_local_list_from_top()
             } else {
-                self.local.selected_album = None;
-                self.local.selected_folder = None;
-                self.local.filter = track.title.clone();
+                self.on_local_filter_changed(track.title)
             }
-            self.navigate_to(Screen::LocalFiles, true)
         } else {
             self.on_open_song(track)
         }

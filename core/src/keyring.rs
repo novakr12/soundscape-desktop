@@ -1,10 +1,32 @@
 use crate::config::Config;
+use crate::host::async_runtime::{self, JoinHandle};
 use std::path::Path;
-#[cfg(target_os = "linux")]
+use std::pin::Pin;
 use std::time::Duration;
 
-#[cfg(target_os = "linux")]
 const WAIT: Duration = Duration::from_secs(10);
+const RETRY: Duration = Duration::from_secs(15);
+
+pub type LateLogin = Pin<Box<dyn Future<Output = Result<Option<String>, String>> + Send>>;
+
+#[derive(Debug)]
+enum Trouble {
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    Cancelled,
+    Other(String),
+}
+
+impl Trouble {
+    fn into_message(self) -> String {
+        match self {
+            Trouble::Cancelled => "The keyring wasn't unlocked.".into(),
+            Trouble::Other(error) => error,
+        }
+    }
+}
+
+type Answer = Result<Option<String>, Trouble>;
+
 #[cfg(target_os = "linux")]
 const LABEL: &str = "Soundscape server login";
 
@@ -14,38 +36,38 @@ fn attributes() -> [(&'static str, &'static str); 2] {
 }
 
 #[cfg(target_os = "linux")]
-async fn opened() -> Result<oo7::Keyring, String> {
-    let keyring = oo7::Keyring::new()
-        .await
-        .map_err(|error| error.to_string())?;
-    keyring.unlock().await.map_err(|error| error.to_string())?;
+fn trouble(error: oo7::Error) -> Trouble {
+    match error {
+        oo7::Error::DBus(oo7::dbus::Error::Dismissed) => Trouble::Cancelled,
+        error => Trouble::Other(error.to_string()),
+    }
+}
+
+#[cfg(target_os = "linux")]
+async fn opened() -> Result<oo7::Keyring, oo7::Error> {
+    let keyring = oo7::Keyring::new().await?;
+    keyring.unlock().await?;
     Ok(keyring)
 }
 
 #[cfg(target_os = "linux")]
-pub async fn read() -> Result<Option<String>, String> {
-    tokio::time::timeout(WAIT, async {
-        let keyring = opened().await?;
-        let items = keyring
-            .search_items(&attributes())
-            .await
-            .map_err(|error| error.to_string())?;
-        let Some(item) = items.first() else {
-            return Ok(None);
-        };
-        item.unlock().await.map_err(|error| error.to_string())?;
-        let secret = item.secret().await.map_err(|error| error.to_string())?;
-        let token = String::from_utf8(secret.to_vec()).map_err(|error| error.to_string())?;
-        Ok(Some(token).filter(|token| !token.is_empty()))
-    })
-    .await
-    .map_err(|_| "the keyring didn't answer".to_string())?
+async fn read() -> Answer {
+    let keyring = opened().await.map_err(trouble)?;
+    let items = keyring.search_items(&attributes()).await.map_err(trouble)?;
+    let Some(item) = items.first() else {
+        return Ok(None);
+    };
+    item.unlock().await.map_err(trouble)?;
+    let secret = item.secret().await.map_err(trouble)?;
+    let token =
+        String::from_utf8(secret.to_vec()).map_err(|error| Trouble::Other(error.to_string()))?;
+    Ok(Some(token).filter(|token| !token.is_empty()))
 }
 
 #[cfg(target_os = "linux")]
 pub async fn write(token: Option<String>) -> Result<(), String> {
     tokio::time::timeout(WAIT, async {
-        let keyring = opened().await?;
+        let keyring = opened().await.map_err(|error| error.to_string())?;
         match token {
             Some(token) => keyring
                 .create_item(LABEL, &attributes(), token.as_str(), true)
@@ -69,7 +91,7 @@ fn wide(text: &str) -> Vec<u16> {
 }
 
 #[cfg(target_os = "windows")]
-pub async fn read() -> Result<Option<String>, String> {
+async fn read() -> Answer {
     use windows_sys::Win32::Foundation::{ERROR_NOT_FOUND, GetLastError};
     use windows_sys::Win32::Security::Credentials::{
         CRED_TYPE_GENERIC, CREDENTIALW, CredFree, CredReadW,
@@ -83,7 +105,7 @@ pub async fn read() -> Result<Option<String>, String> {
         if error == ERROR_NOT_FOUND {
             return Ok(None);
         }
-        return Err(format!("CredReadW failed ({error})"));
+        return Err(Trouble::Other(format!("CredReadW failed ({error})")));
     }
     if cred_ptr.is_null() {
         return Ok(None);
@@ -99,7 +121,7 @@ pub async fn read() -> Result<Option<String>, String> {
         CredFree(cred_ptr.cast());
         copied
     };
-    let token = String::from_utf8(bytes).map_err(|error| error.to_string())?;
+    let token = String::from_utf8(bytes).map_err(|error| Trouble::Other(error.to_string()))?;
     Ok(Some(token).filter(|token| !token.is_empty()))
 }
 
@@ -148,8 +170,10 @@ pub async fn write(token: Option<String>) -> Result<(), String> {
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "windows")))]
-pub async fn read() -> Result<Option<String>, String> {
-    Err("Keyring storage isn't supported on this system.".into())
+async fn read() -> Answer {
+    Err(Trouble::Other(
+        "Keyring storage isn't supported on this system.".into(),
+    ))
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "windows")))]
@@ -171,32 +195,71 @@ pub fn save(config: &Config, dir: &Path, in_keyring: bool) {
     }
 }
 
-pub async fn settle(dir: &Path, mut config: Config) -> (Config, bool) {
-    match read().await {
-        Ok(Some(token)) => {
-            let had_file_token = config.token.is_some();
-            config.token = Some(token);
-            if had_file_token {
-                save(&config, dir, true);
-            }
-            (config, true)
+async fn keep_asking<F: Future<Output = Answer>>(
+    mut asked: Option<JoinHandle<Answer>>,
+    ask: impl Fn() -> F,
+    pause: Duration,
+) -> Result<Option<String>, String> {
+    loop {
+        let answer = match asked.take() {
+            Some(asked) => asked
+                .await
+                .unwrap_or_else(|error| Err(Trouble::Other(error.to_string()))),
+            None => ask().await,
+        };
+        match answer {
+            Ok(token) => return Ok(token),
+            Err(Trouble::Cancelled) => return Err(Trouble::Cancelled.into_message()),
+            Err(Trouble::Other(_)) => tokio::time::sleep(pause).await,
         }
-        Ok(None) => match config.token.clone() {
-            Some(token) => match write(Some(token)).await {
-                Ok(()) => {
-                    save(&config, dir, true);
-                    (config, true)
+    }
+}
+
+pub fn ask_again() -> LateLogin {
+    Box::pin(keep_asking(None, read, RETRY))
+}
+
+pub async fn settle(dir: &Path, mut config: Config) -> (Config, bool, Option<LateLogin>) {
+    if let Some(token) = config.token.clone() {
+        let in_keyring = match write(Some(token)).await {
+            Ok(()) => {
+                save(&config, dir, true);
+                true
+            }
+            Err(error) => {
+                eprintln!("Keeping the login in the settings file: {error}");
+                false
+            }
+        };
+        return (config, in_keyring, None);
+    }
+    let signed_in = config.account().is_some();
+    let mut asked = async_runtime::spawn(read());
+    let answer = match tokio::time::timeout(WAIT, &mut asked).await {
+        Ok(answer) => answer.unwrap_or_else(|error| Err(Trouble::Other(error.to_string()))),
+        Err(_) => {
+            eprintln!("The keyring didn't answer yet.");
+            let late: LateLogin = Box::pin(keep_asking(Some(asked), read, RETRY));
+            return (config, false, signed_in.then_some(late));
+        }
+    };
+    match answer {
+        Ok(token) => {
+            config.token = token;
+            (config, true, None)
+        }
+        Err(trouble) => {
+            let late: LateLogin = match &trouble {
+                Trouble::Cancelled => {
+                    Box::pin(std::future::ready(Err(Trouble::Cancelled.into_message())))
                 }
-                Err(error) => {
-                    eprintln!("Keeping the login in the settings file: {error}");
-                    (config, false)
-                }
-            },
-            None => (config, true),
-        },
-        Err(error) => {
-            eprintln!("No keyring, keeping the login in the settings file: {error}");
-            (config, false)
+                Trouble::Other(_) => ask_again(),
+            };
+            eprintln!(
+                "No keyring, keeping the login in the settings file: {}",
+                trouble.into_message()
+            );
+            (config, false, signed_in.then_some(late))
         }
     }
 }
@@ -204,6 +267,30 @@ pub async fn settle(dir: &Path, mut config: Config) -> (Config, bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::{AtomicU32, Ordering};
+
+    #[test]
+    fn a_locked_keyring_is_asked_until_it_opens_or_you_cancel() {
+        let asked = AtomicU32::new(0);
+        let run = |answers: fn(u32) -> Answer| {
+            asked.store(0, Ordering::Relaxed);
+            async_runtime::block_on(keep_asking(
+                None,
+                || std::future::ready(answers(asked.fetch_add(1, Ordering::Relaxed))),
+                Duration::from_millis(1),
+            ))
+        };
+        assert_eq!(
+            run(|n| match n {
+                0 | 1 => Err(Trouble::Other("locked".into())),
+                _ => Ok(Some("t".into())),
+            }),
+            Ok(Some("t".into()))
+        );
+        assert_eq!(asked.load(Ordering::Relaxed), 3);
+        assert!(run(|_| Err(Trouble::Cancelled)).is_err());
+        assert_eq!(asked.load(Ordering::Relaxed), 1);
+    }
 
     #[test]
     fn leaves_the_token_out_of_the_file_only_when_the_keyring_has_it() {

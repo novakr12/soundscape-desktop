@@ -88,7 +88,6 @@ flatpak-builder --user --install-deps-from=flathub --install --force-clean flatp
 ## Releasing
 
 - **Soundscape Desktop (`v<version>`)**: Bump `version` in `Cargo.toml`, `core/Cargo.toml`, `protocol/Cargo.toml`, `window/Cargo.toml`, `packaging/rpm/soundscape-desktop.spec`, and `packaging/aur/soundscape-desktop-bin/PKGBUILD` (`+ .SRCINFO`), run `cargo update -w`, prepend a `<release>` entry in `flatpak/io.github.novakr12.SoundscapeDesktop.metainfo.xml`, and push a matching `v<version>` tag (publishes the Linux Flatpak, `.deb`, Linux tarball, Windows installer/portable zip, and optional AUR/COPR updates).
-- **Windows preview (`windows-v<version>`)**: Update `AppVersion` in `windows/soundscape-desktop.iss`, the default in `.github/workflows/windows-release.yml`, and `windows/release-notes.md`, then push a matching `windows-v<version>` tag.
 - **Soundscape Native (`native-v<version>`)**: Bump `version` in `native-ui/Cargo.toml`, `packaging/rpm/soundscape-native.spec`, and `packaging/aur/soundscape-native/PKGBUILD` (`+ .SRCINFO`), update `AppVersion` in `windows/soundscape-native.iss` and the default in `.github/workflows/native-release.yml`, run `cargo update -w`, prepend a `<release>` entry in `flatpak/io.github.novakr12.SoundscapeNative.metainfo.xml`, and push a matching `native-v<version>` tag (publishes the Linux Flatpak, `.deb`, Windows installer/portable zip, and optional AUR/COPR updates).
 
 ## License

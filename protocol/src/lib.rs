@@ -280,13 +280,10 @@ pub struct Start {
     pub size: Option<(u32, u32)>,
     pub maximized: bool,
     pub smooth: bool,
-    pub memory_limit: u32,
     #[serde(default = "standard_keep_window")]
     pub keep_window: i64,
     #[serde(default)]
     pub cpu_rendering: bool,
-    #[serde(default)]
-    pub faster_scripts: bool,
     #[serde(default)]
     pub dark: bool,
     #[serde(default)]
@@ -325,9 +322,6 @@ pub enum ToWindow {
     Setup,
     Smooth {
         on: bool,
-    },
-    Memory {
-        mb: u32,
     },
     KeepWindow {
         seconds: i64,
@@ -517,10 +511,8 @@ mod tests {
             size: Some((900, 700)),
             maximized: false,
             smooth: true,
-            memory_limit: 500,
             keep_window: 300,
             cpu_rendering: false,
-            faster_scripts: false,
             dark: true,
             font: Some("Inter".into()),
             icon: Some(0x8b5cf6),

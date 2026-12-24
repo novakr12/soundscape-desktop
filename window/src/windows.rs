@@ -21,6 +21,7 @@ use wry::{
 const ICON_PNG: &[u8] = include_bytes!("../../icons/128x128.png");
 const POLL_EVERY: Duration = Duration::from_millis(400);
 const REVEAL_LIMIT: Duration = Duration::from_secs(1);
+const ANSWER_LIMIT: Duration = Duration::from_secs(5);
 const SHUTDOWN_LIMIT: Duration = Duration::from_secs(3);
 const WINDOW_KEY_PREFIX: &str = "soundscape-window-key ";
 const WINDOWS_BROWSER_ARGS: &str = "--disable-features=HardwareMediaKeyHandling,msWebOOUI,msPdfOOUI,msSmartScreenProtection --autoplay-policy=no-user-gesture-required";
@@ -109,6 +110,7 @@ enum Wake {
     Title(String),
     PageUrl(String),
     PageLoaded(String),
+    Playing(bool),
     Quit,
 }
 
@@ -259,6 +261,8 @@ struct Shell {
     hidden: bool,
     keep_window: i64,
     lingering: Option<Instant>,
+    asked_playing: Option<Instant>,
+    silent: bool,
     reveal_by: Option<Instant>,
     failed: bool,
 }
@@ -390,16 +394,45 @@ impl Shell {
         }
     }
 
-    fn finished(&self) -> bool {
-        self.hidden
+    fn finished(&mut self) -> bool {
+        let due = self.hidden
             && self.keep_window != soundscape_protocol::KEEP_WINDOW_ALWAYS
             && self.lingering.is_some_and(|since| {
-                since.elapsed() >= Duration::from_secs(self.keep_window.max(0) as u64)
-            })
+                Instant::now() >= since + Duration::from_secs(self.keep_window.max(0) as u64)
+            });
+        if !due || self.silent {
+            return due;
+        }
+        if let Some(asked) = self.asked_playing {
+            return asked.elapsed() >= ANSWER_LIMIT;
+        }
+        self.asked_playing = Some(Instant::now());
+        let proxy = self.proxy.clone();
+        let sent = self.webview.as_ref().is_some_and(|webview| {
+            webview
+                .evaluate_script_with_callback(host::PLAYING, move |raw| {
+                    let _ = proxy.send_event(Wake::Playing(raw.trim() == "true"));
+                })
+                .is_ok()
+        });
+        !sent
+    }
+
+    fn heard_playing(&mut self, playing: bool) {
+        if self.asked_playing.take().is_none() {
+            return;
+        }
+        if playing {
+            self.lingering = Some(Instant::now() + ANSWER_LIMIT);
+        } else {
+            self.silent = true;
+        }
     }
 
     fn show_window(&mut self) {
         self.lingering = None;
+        self.asked_playing = None;
+        self.silent = false;
         self.reveal_by = None;
         self.hidden = false;
         self.link.hidden(false);
@@ -426,6 +459,8 @@ impl Shell {
         self.hidden = true;
         self.link.hidden(true);
         self.lingering = Some(Instant::now());
+        self.asked_playing = None;
+        self.silent = false;
         self.window.set_visible(false);
         if let Some(webview) = &self.webview {
             let _ = webview.set_visible(false);
@@ -538,7 +573,7 @@ impl Shell {
                     self.show_window();
                 }
             }
-            host::Call::Smooth(_) | host::Call::Memory(_) => {}
+            host::Call::Smooth(_) => {}
             host::Call::KeepWindow(seconds) => self.keep_window = seconds,
             host::Call::Theme(dark) => {
                 if soundscape_protocol::theme::chosen_dark(
@@ -643,6 +678,8 @@ impl App {
             hidden: false,
             keep_window: start.keep_window,
             lingering: None,
+            asked_playing: None,
+            silent: false,
             reveal_by: None,
             failed: false,
         });
@@ -719,6 +756,7 @@ impl ApplicationHandler<Wake> for Runner {
                         shell.show_window();
                     }
                 }
+                Wake::Playing(playing) => shell.heard_playing(playing),
                 Wake::Quit => shell.quit(event_loop),
             }
         }
@@ -771,7 +809,10 @@ impl ApplicationHandler<Wake> for Runner {
             } else if shell.keep_window != soundscape_protocol::KEEP_WINDOW_ALWAYS
                 && let Some(since) = shell.lingering
             {
-                earliest = Some(since + Duration::from_secs(shell.keep_window.max(0) as u64));
+                earliest = Some(match shell.asked_playing {
+                    Some(asked) => asked + ANSWER_LIMIT,
+                    None => since + Duration::from_secs(shell.keep_window.max(0) as u64),
+                });
             }
         }
         event_loop.set_control_flow(match earliest {

@@ -19,9 +19,15 @@ impl App {
             SleepChoice::from_snapshot(self.snapshot.as_ref().and_then(|s| s.sleep.as_ref()));
         let sleep_options: Vec<SleepChoice> = SLEEP_CHOICES.to_vec();
 
-        let mut top_bar = row![space().width(Fill)]
-            .spacing(8)
-            .align_y(Alignment::Center);
+        let problem = self.playback_problem().unwrap_or_default();
+        let mut top_bar = row![
+            text(problem)
+                .size(13)
+                .color(theme.palette().danger)
+                .width(Fill)
+        ]
+        .spacing(8)
+        .align_y(Alignment::Center);
 
         if let Some(sleep) = self.snapshot.as_ref().and_then(|s| s.sleep.as_ref()) {
             top_bar = top_bar.push(
@@ -336,6 +342,7 @@ impl App {
         let seek_row = row![
             text(format_time(time)).size(12).color(muted),
             canvas(WaveformCanvas {
+                song: self.snapshot.as_ref().map(|s| s.track.track_id.clone()),
                 peaks: self.extras.waveform_peaks.clone(),
                 progress,
                 duration,

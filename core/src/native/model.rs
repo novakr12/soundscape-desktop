@@ -36,7 +36,7 @@ pub struct Track {
 
 impl Track {
     pub fn is_local(&self) -> bool {
-        self.local_path.is_some()
+        self.track_id.starts_with("local:")
     }
 }
 
@@ -164,6 +164,8 @@ pub struct Snapshot {
     pub shuffle: bool,
     pub sleep: Option<SleepSnapshot>,
     pub up_next: Vec<Track>,
+    pub server_unreachable: bool,
+    pub songs_failed: bool,
 }
 
 pub fn command_for(action: &str, seconds: f64) -> Option<Command> {

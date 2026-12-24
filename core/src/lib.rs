@@ -54,20 +54,11 @@ pub use state::AppState;
 
 pub const MAIN: &str = "main";
 pub const SETUP: &str = "setup";
-pub const MEMORY_LIMIT_MB: u32 = 500;
-pub const MEMORY_LIMITS_MB: [u32; 4] = [0, 400, 500, 700];
-
-pub fn allowed_memory_limit(limit_mb: u32) -> u32 {
-    if MEMORY_LIMITS_MB.contains(&limit_mb) {
-        limit_mb
-    } else {
-        MEMORY_LIMIT_MB
-    }
-}
 
 pub fn launch(host: Box<dyn Host>, dir: PathBuf) -> AppHandle {
     let app = AppHandle::new(host);
-    let (config, in_keyring) = async_runtime::block_on(keyring::settle(&dir, Config::load(&dir)));
+    let (config, in_keyring, late_login) =
+        async_runtime::block_on(keyring::settle(&dir, Config::load(&dir)));
     native_link::init(config.volume, config.equalizer);
     theme::set_preference(config.theme.as_deref());
     let state = AppState::new(dir.clone(), config);
@@ -90,7 +81,31 @@ pub fn launch(host: Box<dyn Host>, dir: PathBuf) -> AppHandle {
     async_runtime::spawn(native_link::run(app.clone()));
     async_runtime::spawn(native_link::link(app.clone()));
     tray::create(&app);
+    if let Some(late_login) = late_login {
+        let app = app.clone();
+        async_runtime::spawn(async move {
+            if let Ok(token) = late_login.await {
+                keyring_opened(&app, token);
+            }
+        });
+    }
     app
+}
+
+fn keyring_opened(app: &AppHandle, token: Option<String>) {
+    let state = app.state::<AppState>();
+    let config = state.config();
+    if config.token.is_some() || config.account().is_none() {
+        return;
+    }
+    state.use_keyring(true);
+    let Some(token) = token else { return };
+    state.update(|config| config.token = Some(token));
+    state.set_signed_out(false);
+    tray::refresh(app);
+    if let Some(home) = state.server() {
+        app.host().navigate(MAIN, home);
+    }
 }
 
 pub fn first_page(app: &AppHandle) -> Option<Url> {
@@ -310,8 +325,6 @@ mod tests {
             config_dir_from(Some(custom.clone()), Some(home)),
             Some(custom.join(IDENTIFIER))
         );
-        assert_eq!(allowed_memory_limit(700), 700);
-        assert_eq!(allowed_memory_limit(123), MEMORY_LIMIT_MB);
         assert_eq!(allowed_keep_window(300), 300);
         assert_eq!(allowed_keep_window(KEEP_WINDOW_ALWAYS), KEEP_WINDOW_ALWAYS);
         assert_eq!(allowed_keep_window(7), KEEP_WINDOW_SECONDS);

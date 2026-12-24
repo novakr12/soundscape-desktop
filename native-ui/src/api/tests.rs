@@ -4,8 +4,12 @@ use super::types::{
     active_lyric_index, connect_page_url, navidrome_album_id_from_href, resolve_cover_url,
     sort_album_api_tracks,
 };
-use soundscape_core::native::Gain;
+use super::{remove_song_from_playlist, track_waveform, validate_connection};
+use soundscape_core::host::async_runtime::block_on;
+use soundscape_core::native::{Gain, Track};
 use soundscape_core::submit::Failure;
+use std::io::{Read, Write};
+use std::thread::JoinHandle;
 use url::Url;
 
 #[test]
@@ -421,4 +425,113 @@ fn crops_non_square_covers_to_square_without_upscaling() {
     // Square cover within COVER_MAX_PX stays unchanged.
     let (w, h, _) = super::client::prepare_cover_rgba(make(128, 128));
     assert_eq!((w, h), (128, 128));
+}
+
+fn answers_once(status: &str, body: &'static str) -> (Url, JoinHandle<String>) {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = Url::parse(&format!("http://{}", listener.local_addr().unwrap())).unwrap();
+    let head = format!(
+        "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        body.len()
+    );
+    let request = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut request = String::new();
+        let mut chunk = [0; 4096];
+        loop {
+            let length = stream.read(&mut chunk).unwrap();
+            request.push_str(&String::from_utf8_lossy(&chunk[..length]));
+            let whole = request.split_once("\r\n\r\n").is_some_and(|(head, body)| {
+                let expected = head
+                    .to_ascii_lowercase()
+                    .lines()
+                    .find_map(|line| line.strip_prefix("content-length: ")?.parse().ok())
+                    .unwrap_or(0);
+                body.len() >= expected
+            });
+            if length == 0 || whole {
+                break;
+            }
+        }
+        write!(stream, "{head}{body}").unwrap();
+        request
+    });
+    (address, request)
+}
+
+#[test]
+fn sign_in_keeps_the_token_out_of_the_address() {
+    let (server, request) = answers_once("200 OK", r#"{"valid":true,"user":"ann"}"#);
+    let user = block_on(validate_connection(&server, " secret "));
+    assert_eq!(user.as_deref(), Ok("ann"));
+    let request = request.join().unwrap();
+    assert!(request.starts_with("GET /1/validate-token HTTP/1.1\r\n"));
+    assert!(
+        request
+            .to_ascii_lowercase()
+            .contains("authorization: token secret")
+    );
+}
+
+#[test]
+fn removing_a_playlist_song_names_it_and_reports_a_changed_list() {
+    let (server, request) = answers_once("409 Conflict", r#"{"error":"The playlist changed"}"#);
+    let removed = block_on(remove_song_from_playlist(&server, "t", "p1", 3, Some("s1")));
+    assert!(matches!(removed, Err(ApiError::Conflict(text)) if text == "The playlist changed"));
+    let request = request.join().unwrap();
+    assert!(request.starts_with("DELETE /api/music/playlist-songs "));
+    let sent: serde_json::Value =
+        serde_json::from_str(request.split_once("\r\n\r\n").unwrap().1).unwrap();
+    assert_eq!(
+        sent,
+        serde_json::json!({"playlistId": "p1", "songIndex": 3, "songId": "s1"})
+    );
+}
+
+#[test]
+fn downloaded_songs_ask_the_server_for_the_waveform_and_fall_back_to_the_file() {
+    let path = std::env::temp_dir().join(format!("soundscape-peaks-{}.wav", std::process::id()));
+    let samples: Vec<u8> = (0..16_000)
+        .flat_map(|at: i16| ((at % 80 - 40) * 400).to_le_bytes())
+        .collect();
+    let mut wav = b"RIFF".to_vec();
+    wav.extend((36 + samples.len() as u32).to_le_bytes());
+    wav.extend(b"WAVEfmt \x10\0\0\0\x01\0\x01\0");
+    wav.extend(8000_u32.to_le_bytes());
+    wav.extend(16_000_u32.to_le_bytes());
+    wav.extend(b"\x02\0\x10\0data");
+    wav.extend((samples.len() as u32).to_le_bytes());
+    wav.extend(samples);
+    std::fs::write(&path, wav).unwrap();
+    let mut song = Track {
+        track_id: "t1".into(),
+        song_id: Some("s1".into()),
+        title: "Song".into(),
+        artist: "Artist".into(),
+        album: None,
+        album_id: None,
+        cover: None,
+        gain: None,
+        duration: None,
+        local_path: Some(path.to_string_lossy().into_owned()),
+    };
+    let nobody = Url::parse("http://127.0.0.1:1").unwrap();
+    let ask =
+        |server: Url, song: &Track| block_on(track_waveform(Some((server, "t".into())), song));
+
+    let offline = ask(nobody.clone(), &song);
+    song.local_path = Some("/nowhere/song.flac".into());
+    let missing = ask(nobody, &song);
+    let (server, request) = answers_once("503 No", "{}");
+    let refused = ask(server, &song);
+    std::fs::remove_file(&path).unwrap();
+
+    assert!(offline.is_some_and(|peaks| !peaks.is_empty()));
+    assert_eq!((missing, refused), (None, None));
+    assert!(
+        request
+            .join()
+            .unwrap()
+            .starts_with("GET /api/waveform?trackId=t1&songId=s1 ")
+    );
 }

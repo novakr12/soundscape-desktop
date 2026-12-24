@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Soundscape Native release version (e.g. 0.1.26)"
+        description: "Soundscape Native release version (e.g. 0.1.27)"
         type: string
-        default: "0.1.26"
+        default: "0.1.27"
         required: true
       publish:
         description: "Create GitHub release"
@@ -136,46 +136,7 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v5
-      - name: Install GStreamer MSVC
-        shell: pwsh
-        run: |
-          $url = "https://gstreamer.freedesktop.org/data/pkg/windows/1.28.9/msvc/gstreamer-1.0-msvc-x86_64-1.28.9.exe"
-          $installer = Join-Path $env:RUNNER_TEMP "gstreamer-installer.exe"
-          curl.exe -fsSL --retry 5 --retry-all-errors -o $installer $url
-          $hash = (Get-FileHash -Path $installer -Algorithm SHA256).Hash.ToLowerInvariant()
-          if ($hash -ne "ce4008705e8c6fe92803535b82fb3d6551e183f438e6ef26682ac4d0aca61076") {
-            throw "Unexpected GStreamer checksum: $hash"
-          }
-          $proc = Start-Process -FilePath $installer -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/TYPE=devel", "/DIR=C:\gstreamer" -Wait -PassThru
-          if ($proc.ExitCode -ne 0) {
-            throw "GStreamer installer failed with exit code $($proc.ExitCode)"
-          }
-          Remove-Item -Force $installer
-          $gstRoot = @("C:\gstreamer", "C:\gstreamer\1.0\msvc_x86_64") |
-            Where-Object { Test-Path (Join-Path $_ "lib\pkgconfig\gstreamer-1.0.pc") } |
-            Select-Object -First 1
-          if (-not $gstRoot) {
-            throw "Missing GStreamer pkg-config files under C:\gstreamer"
-          }
-          "GSTREAMER_1_0_ROOT_MSVC_X86_64=$gstRoot" >> $env:GITHUB_ENV
-          "PKG_CONFIG_PATH=$gstRoot\lib\pkgconfig" >> $env:GITHUB_ENV
-          $pkgConfig = $null
-          foreach ($pc in @("pkg-config.exe", "pkgconf.exe")) {
-            $pcPath = Join-Path "$gstRoot\bin" $pc
-            if (Test-Path $pcPath) {
-              $pkgConfig = $pcPath
-              break
-            }
-          }
-          if (-not $pkgConfig) {
-            choco install pkgconf -y --no-progress | Out-Host
-            $pkgConfig = (Get-Command pkgconf -ErrorAction SilentlyContinue).Source
-            if (-not $pkgConfig) {
-              $pkgConfig = "C:\ProgramData\chocolatey\bin\pkgconf.exe"
-            }
-          }
-          "PKG_CONFIG=$pkgConfig" >> $env:GITHUB_ENV
-          "$gstRoot\bin" >> $env:GITHUB_PATH
+      - uses: ./.github/actions/install-gstreamer
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - run: cargo build -p soundscape-native --release --locked

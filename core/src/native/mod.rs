@@ -15,6 +15,8 @@ mod tests;
 mod transitions;
 mod waveform;
 
+#[cfg(target_os = "windows")]
+pub use self::pipeline::setup_gstreamer;
 use self::{engine::*, pipeline::*};
 pub use self::{
     equalizer::*, local::*, model::*, offline::*, player::*, queue::*, rules::*, spectrum::*,
@@ -22,7 +24,7 @@ pub use self::{
 };
 
 use crate::media::{Preview, UpNext};
-use crate::relay::Relay;
+use crate::relay::{Relay, Trouble};
 use gstreamer as gst;
 use gstreamer::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -54,6 +56,10 @@ const MIN_PRELOAD_LEAD_SECONDS: f64 = 10.0;
 const PRELOAD_WAIT_CUTOFF_SECONDS: f64 = 0.5;
 const RELEASE_AFTER: Duration = Duration::from_secs(2 * 60);
 const MOST_FAILURES_IN_A_ROW: u32 = 5;
+const RETRY_EVERY: Duration = Duration::from_secs(5);
+const RETRY_FOR: Duration = Duration::from_secs(5 * 60);
+const MOST_SONG_RETRIES: u32 = 2;
+const CUT_SHORT_SECONDS: f64 = 5.0;
 pub const EQ_BAND_COUNT: usize = 10;
 pub const EQ_MIN_DB: f64 = -12.0;
 pub const EQ_MAX_DB: f64 = 12.0;

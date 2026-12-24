@@ -52,6 +52,11 @@ pub(super) struct Fade {
     pub(super) length: Duration,
 }
 
+pub(super) struct Outage {
+    pub(super) since: Instant,
+    pub(super) song_retries: u32,
+}
+
 pub(super) struct Engine {
     pub(super) playbin: gst::Element,
     pub(super) spectrum_element: Option<gst::Element>,
@@ -84,6 +89,10 @@ pub(super) struct Engine {
     pub(super) last: Option<f64>,
     pub(super) counted: bool,
     pub(super) failures: u32,
+    pub(super) failed_from: Option<(usize, f64)>,
+    pub(super) outage: Option<Outage>,
+    pub(super) songs_failed: bool,
+    pub(super) retry_at: Instant,
     pub(super) report: Report,
     pub(super) fade_gain: f64,
     pub(super) fade: Option<Fade>,
@@ -123,13 +132,18 @@ impl Engine {
         self.heard = 0.0;
         self.last = None;
         self.counted = false;
+        self.outage = None;
         self.apply_volume();
+        self.report_now_playing();
+        self.prepare_next();
+    }
+
+    pub(super) fn report_now_playing(&self) {
         if let Some(track) = self.track()
             && track.song_id.is_some()
         {
             (self.report)("now-playing", track);
         }
-        self.prepare_next();
     }
 
     fn prepare_next(&self) {
@@ -296,10 +310,14 @@ impl Engine {
 
     pub(super) fn set_playing(&mut self, playing: bool) {
         self.want_playing = playing;
-        if playing && self.released {
-            let at = self.queue.locked().at;
-            let time = self.resume_time;
-            self.load(at, time);
+        self.outage = None;
+        self.songs_failed = false;
+        if self.released {
+            if playing {
+                let at = self.queue.locked().at;
+                let time = self.resume_time;
+                self.load(at, time);
+            }
             return;
         }
         let _ = self.playbin.set_state(if playing {
@@ -310,6 +328,117 @@ impl Engine {
         self.paused_since = (!playing).then(Instant::now);
     }
 
+    fn stop_at(&mut self, at: usize, time: f64) {
+        {
+            let mut queue = self.queue.locked();
+            queue.at = at.min(queue.tracks.len().saturating_sub(1));
+            queue.coming = None;
+        }
+        self.drop_standby();
+        let _ = self.playbin.set_state(gst::State::Null);
+        self.buffering = false;
+        self.released = true;
+        self.resume_time = time;
+        self.last_shown.set(time);
+        self.seek_when_ready = None;
+        self.seek_target.set(None);
+        self.last = None;
+    }
+
+    fn streams_from_server(&self, at: usize) -> bool {
+        let queue = self.queue.locked();
+        queue
+            .tracks
+            .get(at)
+            .and_then(|track| source_for(&self.relay, track))
+            .is_some_and(|source| source.scheme() != "file")
+    }
+
+    fn wait_for_server(&mut self, at: usize, time: f64) -> bool {
+        let waiting = self.outage.is_some();
+        let mut outage = self.outage.take().unwrap_or_else(|| Outage {
+            since: Instant::now(),
+            song_retries: 0,
+        });
+        match self.relay.trouble() {
+            Some(Trouble::Server) => outage.song_retries = 0,
+            None if !waiting => return false,
+            _ if outage.song_retries >= MOST_SONG_RETRIES => return false,
+            _ => outage.song_retries += 1,
+        }
+        self.stop_at(at, time);
+        self.outage = Some(outage);
+        self.retry_at = Instant::now() + RETRY_EVERY;
+        true
+    }
+
+    pub(super) fn retry_after_outage(&mut self) {
+        let Some(outage) = &self.outage else { return };
+        if !self.want_playing || !self.released || Instant::now() < self.retry_at {
+            return;
+        }
+        if outage.since.elapsed() >= RETRY_FOR {
+            self.want_playing = false;
+            return;
+        }
+        self.released = false;
+        self.reload_at(self.resume_time);
+    }
+
+    fn misses_its_end(&self, at: usize) -> bool {
+        self.streams_from_server(at)
+            && self
+                .track()
+                .and_then(|track| track.duration)
+                .is_some_and(|length| length - self.last_shown.get() > CUT_SHORT_SECONDS)
+    }
+
+    pub(super) fn cut_short(&mut self) -> bool {
+        let at = self.queue.locked().at;
+        self.relay.trouble().is_some()
+            && self.misses_its_end(at)
+            && self.wait_for_server(at, self.last_shown.get())
+    }
+
+    pub(super) fn failed(&mut self) {
+        let time = self
+            .seek_when_ready
+            .or(self.seek_target.get().map(|(wanted, _)| wanted))
+            .unwrap_or(self.last_shown.get());
+        let (at, length, repeat, coming) = {
+            let queue = self.queue.locked();
+            (
+                queue.at,
+                queue.tracks.len(),
+                queue.repeat.clone(),
+                queue.coming,
+            )
+        };
+        let next = coming.filter(|_| !self.misses_its_end(at));
+        let (wanted, from) = next.map_or((at, time), |next| (next, 0.0));
+        if self.streams_from_server(wanted) && self.wait_for_server(wanted, from) {
+            if next.is_some() {
+                self.heard = 0.0;
+                self.counted = false;
+            }
+            return;
+        }
+        self.outage = None;
+        self.failures += 1;
+        let failed_from = *self.failed_from.get_or_insert((at, time));
+        let repeat = if repeat == "one" { "off" } else { &repeat };
+        match next_index(at, length, repeat) {
+            Some(next) if self.failures < MOST_FAILURES_IN_A_ROW => self.load(next, 0.0),
+            _ => {
+                self.want_playing = false;
+                self.stop_at(failed_from.0, failed_from.1);
+                self.failures = 0;
+                self.failed_from = None;
+                self.songs_failed = true;
+            }
+        }
+    }
+
     pub(super) fn park(&mut self, next: Option<usize>) {
         if let Some(next) = next {
             let mut queue = self.queue.locked();
@@ -317,6 +446,7 @@ impl Engine {
             queue.coming = None;
         }
         self.want_playing = false;
+        self.outage = None;
         let _ = self.playbin.set_state(gst::State::Null);
         self.released = true;
         self.resume_time = 0.0;

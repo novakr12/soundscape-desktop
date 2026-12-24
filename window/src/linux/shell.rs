@@ -18,7 +18,7 @@ use webkit6::{
 };
 
 const FRAME_COUNTER: &str = include_str!("../frame_counter.js");
-const VALVE: &str = include_str!("../valve.js");
+const SONG_GAP: Duration = Duration::from_secs(5);
 
 fn backdrop_rgba(dark: bool) -> gdk::RGBA {
     let [r, g, b, a] = soundscape_protocol::theme::backdrop_rgba(dark);
@@ -81,10 +81,8 @@ pub struct Shell {
     maximized: Cell<bool>,
     hidden: Cell<bool>,
     smooth: Cell<bool>,
-    memory_limit: Cell<u32>,
     keep_window: Cell<i64>,
-    armed: Cell<bool>,
-    loaded_at: Cell<Instant>,
+    crashes: Cell<Option<(u32, Instant)>>,
     hidden_since: Cell<Option<Instant>>,
     hide_gen: Cell<u64>,
     parked: RefCell<Option<Url>>,
@@ -190,10 +188,8 @@ impl Shell {
             maximized: Cell::new(start.maximized),
             hidden: Cell::new(false),
             smooth: Cell::new(start.smooth),
-            memory_limit: Cell::new(start.memory_limit),
             keep_window: Cell::new(start.keep_window),
-            armed: Cell::new(false),
-            loaded_at: Cell::new(Instant::now()),
+            crashes: Cell::new(None),
             hidden_since: Cell::new(None),
             hide_gen: Cell::new(0),
             parked: RefCell::new(None),
@@ -236,7 +232,6 @@ impl Shell {
         add(&bridge::smooth_scroll_script(self.smooth.get()));
         add(bridge::SMOOTH_SCROLL);
         add(&soundscape_protocol::same_window_script());
-        add(VALVE);
         add(&font::page_script(self.desktop_font.borrow().as_deref()));
         if let Some(native) = self.native_code.borrow().as_deref() {
             add(native);
@@ -332,8 +327,6 @@ impl Shell {
         let s = self.clone();
         self.webview.connect_load_changed(move |_webview, event| {
             if event == LoadEvent::Finished {
-                s.loaded_at.set(Instant::now());
-                s.armed.set(false);
                 s.push_history();
                 s.settled_at.set(software::settle_deadline(
                     s.settled_at.get(),
@@ -342,6 +335,10 @@ impl Shell {
                 ));
             }
         });
+
+        let s = self.clone();
+        self.webview
+            .connect_web_process_terminated(move |_webview, _reason| s.page_crashed());
 
         let s = self.clone();
         self.webview
@@ -382,7 +379,6 @@ impl Shell {
             }
             if s.parked.borrow().is_none() {
                 s.note_url();
-                s.check_memory();
                 s.check_hidden();
             }
             if s.finished() {
@@ -556,7 +552,8 @@ impl Shell {
         self.remember_window();
         self.hidden.set(true);
         self.link.hidden(true);
-        self.lingering.set(Some(Instant::now()));
+        self.lingering
+            .set(self.lingering.get().max(Some(Instant::now())));
         if self.hidden_since.get().is_none() {
             self.hidden_since.set(Some(Instant::now()));
             self.hide_gen.set(self.hide_gen.get().wrapping_add(1));
@@ -580,18 +577,6 @@ impl Shell {
         ));
     }
 
-    fn check_memory(&self) {
-        let armed = valve::should_arm(
-            self.memory_limit.get(),
-            valve::own_resident_mb(),
-            self.loaded_at.get().elapsed(),
-        );
-        if armed == self.armed.replace(armed) {
-            return;
-        }
-        self.eval(&valve::flag_script(armed));
-    }
-
     fn check_hidden(self: &Rc<Self>) {
         let hide_gen = self.hide_gen.get();
         let hidden_for = self.hidden_since.get().map(|since| since.elapsed());
@@ -603,7 +588,7 @@ impl Shell {
         self.asking.set(Some(hide_gen));
         let shell = self.clone();
         self.webview.evaluate_javascript(
-            valve::PLAYING,
+            host::PLAYING,
             None,
             None,
             None::<&gio::Cancellable>,
@@ -650,14 +635,36 @@ impl Shell {
         }
     }
 
+    fn page_crashed(&self) {
+        let before = self.crashes.get().map(|(count, at)| (count, at.elapsed()));
+        let count = bridge::crashes_in_a_row(before);
+        self.crashes.set(Some((count, Instant::now())));
+        eprintln!("The page process ended ({count}).");
+        let start = || self.server().unwrap_or_else(notice);
+        if self.hidden.get() || count > 2 {
+            if self.parked.borrow().is_none() {
+                let current = self.webview.uri().and_then(|uri| Url::parse(&uri).ok());
+                let url = current.filter(|_| count == 1).unwrap_or_else(start);
+                *self.parked.borrow_mut() = Some(url);
+            }
+        } else if count == 1 {
+            self.webview.reload();
+        } else {
+            self.webview.load_uri(start().as_str());
+        }
+    }
+
     fn finished(&self) -> bool {
+        if self.webview.is_playing_audio() {
+            self.lingering.set(Some(Instant::now() + SONG_GAP));
+            return false;
+        }
         let keep = self.keep_window.get();
         self.hidden.get()
             && keep != soundscape_protocol::KEEP_WINDOW_ALWAYS
-            && self
-                .lingering
-                .get()
-                .is_none_or(|since| since.elapsed() >= Duration::from_secs(keep.max(0) as u64))
+            && self.lingering.get().is_none_or(|since| {
+                Instant::now() >= since + Duration::from_secs(keep.max(0) as u64)
+            })
     }
 
     pub fn obey(self: &Rc<Self>, call: host::Call) {
@@ -708,10 +715,6 @@ impl Shell {
                 }
                 self.install_scripts();
                 self.eval(&bridge::smooth_scroll_script(on));
-            }
-            host::Call::Memory(mb) => {
-                self.memory_limit.set(mb);
-                self.check_memory();
             }
             host::Call::KeepWindow(seconds) => self.keep_window.set(seconds),
             host::Call::Theme(dark) => {

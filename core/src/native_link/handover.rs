@@ -1,10 +1,12 @@
 use super::*;
 
-pub(super) fn scrobbles(server: Url, token: String) -> native::Report {
+pub(super) fn scrobbles(server: Url, token: String, dir: PathBuf) -> native::Report {
     Box::new(move |kind, track| {
         let server = server.clone();
         let token = token.clone();
+        let dir = dir.clone();
         async_runtime::spawn(async move {
+            let listened_at = crate::config::now_seconds();
             let path = if kind == "play" {
                 "/api/play"
             } else {
@@ -17,9 +19,25 @@ pub(super) fn scrobbles(server: Url, token: String) -> native::Report {
             if let Some(song) = &track.song_id {
                 body["songId"] = Value::from(song.clone());
             }
-            let _ =
+            let answer =
                 crate::server::answer(crate::server::client().post(address).json(&body), &token)
                     .await;
+            if kind != "play" || !matches!(answer, Err(Failure::Offline)) {
+                return;
+            }
+            let listen = Listen {
+                listened_at,
+                track: crate::scrobble::Track {
+                    artist: track.artist,
+                    title: track.title,
+                    album: track.album,
+                    length_ms: track.duration.map(|seconds| (seconds * 1000.0) as u64),
+                },
+                player: "Soundscape Desktop".into(),
+            };
+            if let Err(error) = Queue::new(&dir).push(listen) {
+                eprintln!("Couldn't keep a play to send later: {error}");
+            }
         });
     })
 }
@@ -48,7 +66,7 @@ pub(super) fn start_handover(
         server.clone(),
         token.clone(),
         handover,
-        scrobbles(server, token),
+        scrobbles(server, token, state.dir.clone()),
     ) {
         Ok(player) => {
             *current = Some(player);

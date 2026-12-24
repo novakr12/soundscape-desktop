@@ -1,4 +1,6 @@
 use super::*;
+#[cfg(target_os = "linux")]
+use futures_util::StreamExt;
 
 #[test]
 fn looks_often_only_while_something_is_loaded() {
@@ -96,6 +98,26 @@ fn turns_media_keys_into_page_actions() {
 
 #[cfg(target_os = "linux")]
 #[test]
+fn tells_a_seek_from_normal_playing() {
+    let at = |position: f64, playing: bool| {
+        let mut preview = parse(r#"{"title":"Says","artist":"Nils Frahm","album":null,"cover":null,"playing":true,"position":0,"length":600}"#).unwrap();
+        (preview.position, preview.playing) = (position, playing);
+        preview
+    };
+    let second = Duration::from_secs(1);
+    assert!(!jumped(&at(10.0, true), second, &at(11.0, true)));
+    assert!(!jumped(&at(10.0, true), second * 60, &at(70.0, true)));
+    assert!(jumped(&at(10.0, true), second, &at(90.0, true)));
+    assert!(jumped(&at(90.0, true), second, &at(10.0, true)));
+    assert!(!jumped(&at(10.0, false), second * 60, &at(10.0, false)));
+    assert!(jumped(&at(10.0, false), second, &at(40.0, false)));
+    let mut other = at(0.0, true);
+    other.title = "Other".into();
+    assert!(!jumped(&at(90.0, true), second, &other));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
 fn exposes_and_updates_mpris_volume_shuffle_and_loop_status() {
     if std::env::var_os("DBUS_SESSION_BUS_ADDRESS").is_none() {
         eprintln!("No session bus, skipping");
@@ -131,7 +153,6 @@ fn exposes_and_updates_mpris_volume_shuffle_and_loop_status() {
         }
         fn run_on_main(&self, _: Box<dyn FnOnce() + Send>) {}
         fn smooth_scrolling(&self, _: bool) {}
-        fn memory_limit(&self, _: u32) {}
         fn running(&self) -> crate::host::Running {
             crate::host::Running::default()
         }
@@ -221,6 +242,13 @@ fn exposes_and_updates_mpris_volume_shuffle_and_loop_status() {
         );
         assert!(proxy.set_property("Volume", 0.25f64).await.is_ok());
         assert!(proxy.set_property("Shuffle", false).await.is_ok());
+        let mut jumps = proxy.receive_signal("Seeked").await.unwrap();
+        announce_seek(&_served, 42.0).await;
+        let heard = tokio::time::timeout(Duration::from_secs(5), jumps.next())
+            .await
+            .expect("no Seeked signal")
+            .unwrap();
+        assert_eq!(heard.body().deserialize::<i64>().unwrap(), 42_000_000);
         let _ = std::fs::remove_dir_all(&dir);
     });
 }

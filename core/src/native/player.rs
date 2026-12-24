@@ -3,6 +3,7 @@ use super::*;
 pub(super) struct Shown {
     pub(super) preview: Option<Preview>,
     pub(super) snapshot: Option<Snapshot>,
+    pub(super) snapshot_at: Instant,
     pub(super) spectrum: Option<Vec<f32>>,
 }
 
@@ -34,6 +35,11 @@ impl Player {
 
     pub fn snapshot(&self) -> Option<Snapshot> {
         self.shown.locked().snapshot.clone()
+    }
+
+    pub fn snapshot_with_time(&self) -> (Option<Snapshot>, Instant) {
+        let shown = self.shown.locked();
+        (shown.snapshot.clone(), shown.snapshot_at)
     }
 
     pub fn spectrum(&self) -> Option<Vec<f32>> {
@@ -144,6 +150,7 @@ pub fn start(
     let shown = Arc::new(Mutex::new(Shown {
         preview: None,
         snapshot: None,
+        snapshot_at: Instant::now(),
         spectrum: None,
     }));
     let (commands, receive) = channel::<Command>();
@@ -181,6 +188,10 @@ pub fn start(
         last: None,
         counted: false,
         failures: 0,
+        failed_from: None,
+        outage: None,
+        songs_failed: false,
+        retry_at: Instant::now(),
         report,
         fade_gain: 1.0,
         fade: None,
@@ -285,6 +296,7 @@ pub fn start(
                     || engine.sleep != prev_sleep;
                 if tick_due {
                     engine.step_sleep();
+                    engine.retry_after_outage();
                     if engine.want_playing
                         || engine.fade.is_some()
                         || engine.outgoing.is_some()

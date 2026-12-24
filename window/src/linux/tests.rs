@@ -1,6 +1,7 @@
 use super::bridge::{
-    LinkPolicy, SMOOTH_SCROLL, classify_url, history_script, smooth_scroll_script,
+    LinkPolicy, SMOOTH_SCROLL, classify_url, crashes_in_a_row, history_script, smooth_scroll_script,
 };
+use std::time::Duration;
 use url::Url;
 
 #[test]
@@ -91,6 +92,14 @@ fn glides_wheels_exactly_and_leaves_touchpads_to_webkit() {
     assert_eq!(run("root.scrollTop").to_double(), 637.0);
     assert_eq!(run("table.scrollLeft").to_double(), 0.0);
     assert!(run("waiting === null").to_boolean());
+}
+
+#[test]
+fn counts_page_crashes_that_follow_each_other() {
+    assert_eq!(crashes_in_a_row(None), 1);
+    assert_eq!(crashes_in_a_row(Some((1, Duration::from_secs(3)))), 2);
+    assert_eq!(crashes_in_a_row(Some((2, Duration::from_secs(3)))), 3);
+    assert_eq!(crashes_in_a_row(Some((2, Duration::from_secs(60)))), 1);
 }
 
 #[test]

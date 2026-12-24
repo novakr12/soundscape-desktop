@@ -1,7 +1,9 @@
 use super::{MAX_COVER_BYTES, MAX_TAG_BYTES, OGG_TAIL_BYTES};
 use std::fs::File;
-use std::io::{Read, Seek, SeekFrom};
+use std::io::{BufReader, Read, Seek, SeekFrom};
 use std::path::Path;
+
+const MOST_OGG_PACKETS: usize = 16;
 
 #[derive(Default)]
 pub(super) struct AudioMeta {
@@ -36,7 +38,7 @@ pub(super) fn read_audio_meta(path: &Path) -> AudioMeta {
         parse_id3(&mut file, &mut meta, false);
     } else if head.starts_with(b"OggS") {
         let _ = file.seek(SeekFrom::Start(0));
-        parse_ogg(&mut file, &mut meta);
+        parse_ogg(&mut file, &mut meta, false);
     } else if n >= 8 && &head[4..8] == b"ftyp" {
         let _ = file.seek(SeekFrom::Start(0));
         parse_mp4(&mut file, &mut meta, false);
@@ -69,6 +71,9 @@ pub(super) fn read_embedded_cover(path: &Path) -> Option<Vec<u8>> {
     if n >= 8 && &head[4..8] == b"ftyp" {
         return parse_mp4(&mut file, &mut meta, true);
     }
+    if head.starts_with(b"OggS") {
+        return parse_ogg(&mut file, &mut meta, true);
+    }
     None
 }
 
@@ -77,19 +82,20 @@ pub(super) fn parse_track_or_disc_num(raw: &str) -> Option<u32> {
     head.parse::<u32>().ok().filter(|&n| n > 0)
 }
 
-fn parse_vorbis_comment(data: &[u8], meta: &mut AudioMeta) {
+fn parse_vorbis_comment(data: &[u8], meta: &mut AudioMeta) -> Option<Vec<u8>> {
+    let mut picture = None;
     if data.len() < 4 {
-        return;
+        return None;
     }
     let vendor_len = u32::from_le_bytes([data[0], data[1], data[2], data[3]]) as usize;
     let mut off = 4 + vendor_len;
     if off + 4 > data.len() {
-        return;
+        return None;
     }
     let count =
         u32::from_le_bytes([data[off], data[off + 1], data[off + 2], data[off + 3]]) as usize;
     off += 4;
-    for _ in 0..count.min(256) {
+    for _ in 0..count {
         if off + 4 > data.len() {
             break;
         }
@@ -116,11 +122,17 @@ fn parse_vorbis_comment(data: &[u8], meta: &mut AudioMeta) {
                     meta.track_number = parse_track_or_disc_num(val);
                 } else if key.eq_ignore_ascii_case("DISCNUMBER") && meta.disc_number.is_none() {
                     meta.disc_number = parse_track_or_disc_num(val);
+                } else if key.eq_ignore_ascii_case("METADATA_BLOCK_PICTURE")
+                    && picture.is_none()
+                    && !val.contains('\0')
+                {
+                    picture = extract_flac_picture(&gstreamer::glib::base64_decode(val));
                 }
             }
         }
         off += len;
     }
+    picture
 }
 
 fn parse_flac(file: &mut File, meta: &mut AudioMeta, want_picture: bool) -> Option<Vec<u8>> {
@@ -273,8 +285,6 @@ fn parse_id3(file: &mut File, meta: &mut AudioMeta, want_picture: bool) -> Optio
             } else if id == b"TPA" && meta.disc_number.is_none() {
                 meta.disc_number =
                     decode_id3_text(payload).and_then(|s| parse_track_or_disc_num(&s));
-            } else if id == b"PIC" {
-                meta.has_picture = true;
             }
             off += size;
         }
@@ -438,52 +448,50 @@ fn parse_id3v1_tail(file: &mut File, meta: &mut AudioMeta) {
     }
 }
 
-fn parse_ogg(file: &mut File, meta: &mut AudioMeta) {
-    let mut head = vec![0_u8; OGG_TAIL_BYTES];
-    let Ok(read_len) = file.read(&mut head) else {
-        return;
-    };
-    head.truncate(read_len);
-
+fn parse_ogg(file: &mut File, meta: &mut AudioMeta, want_picture: bool) -> Option<Vec<u8>> {
     let mut sample_rate: u32 = 0;
     let mut packet = Vec::new();
-    let mut off = 0;
-    let mut pages = 0;
-    while off + 27 <= head.len() && pages < 16 {
-        if &head[off..off + 4] != b"OggS" {
+    let mut packets = 0;
+    let mut reader = BufReader::new(&mut *file);
+    'pages: while packets < MOST_OGG_PACKETS {
+        let mut header = [0_u8; 27];
+        if reader.read_exact(&mut header).is_err() || !header.starts_with(b"OggS") {
             break;
         }
-        let seg_count = usize::from(head[off + 26]);
-        if off + 27 + seg_count > head.len() {
+        let mut segs = vec![0_u8; usize::from(header[26])];
+        if reader.read_exact(&mut segs).is_err() {
             break;
         }
-        let segs = &head[off + 27..off + 27 + seg_count];
-        let body_len: usize = segs.iter().map(|&s| usize::from(s)).sum();
-        let body_start = off + 27 + seg_count;
-        if body_start + body_len > head.len() {
-            break;
-        }
-        let mut cur = body_start;
-        for &seg in segs {
-            let slen = usize::from(seg);
-            packet.extend_from_slice(&head[cur..cur + slen]);
-            cur += slen;
+        for seg in segs {
+            let start = packet.len();
+            packet.resize(start + usize::from(seg), 0);
+            if packet.len() > MAX_TAG_BYTES || reader.read_exact(&mut packet[start..]).is_err() {
+                break 'pages;
+            }
             if seg < 255 {
+                let mut comments = None;
                 if packet.starts_with(b"\x01vorbis") && packet.len() >= 16 {
                     sample_rate =
                         u32::from_le_bytes([packet[12], packet[13], packet[14], packet[15]]);
                 } else if packet.starts_with(b"OpusHead") && packet.len() >= 16 {
                     sample_rate = 48_000;
-                } else if packet.starts_with(b"\x03vorbis") && packet.len() > 7 {
-                    parse_vorbis_comment(&packet[7..], meta);
-                } else if packet.starts_with(b"OpusTags") && packet.len() > 8 {
-                    parse_vorbis_comment(&packet[8..], meta);
+                } else if packet.starts_with(b"\x03vorbis") {
+                    comments = Some(7);
+                } else if packet.starts_with(b"OpusTags") {
+                    comments = Some(8);
+                }
+                if let Some(from) = comments {
+                    let picture = parse_vorbis_comment(&packet[from..], meta);
+                    if want_picture {
+                        return picture;
+                    }
+                    meta.has_picture = picture.is_some();
+                    break 'pages;
                 }
                 packet.clear();
+                packets += 1;
             }
         }
-        off = body_start + body_len;
-        pages += 1;
     }
 
     if sample_rate > 0
@@ -524,6 +532,7 @@ fn parse_ogg(file: &mut File, meta: &mut AudioMeta) {
             }
         }
     }
+    None
 }
 
 fn parse_mp4(file: &mut File, meta: &mut AudioMeta, want_picture: bool) -> Option<Vec<u8>> {

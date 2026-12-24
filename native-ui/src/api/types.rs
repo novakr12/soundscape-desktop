@@ -469,6 +469,7 @@ pub(super) struct ValidateTokenResponse {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ApiError {
     SignedOut,
+    Conflict(String),
     Message(String),
 }
 
@@ -480,7 +481,7 @@ impl ApiError {
     pub fn message(&self) -> &str {
         match self {
             Self::SignedOut => "Your session or API token was rejected. Please sign in again.",
-            Self::Message(msg) => msg.as_str(),
+            Self::Conflict(msg) | Self::Message(msg) => msg.as_str(),
         }
     }
 }

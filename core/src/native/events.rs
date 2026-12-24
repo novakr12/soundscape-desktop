@@ -36,12 +36,19 @@ impl Engine {
                         self.seek_target.set(None);
                         self.last_shown.set(0.0);
                         self.started();
+                    } else if self.outage.is_some() {
+                        self.report_now_playing();
                     }
                     self.failures = 0;
+                    self.failed_from = None;
+                    self.songs_failed = false;
                 }
                 gst::MessageView::Eos(_) => {
                     changed = true;
                     self.buffering = false;
+                    if self.cut_short() {
+                        continue;
+                    }
                     if matches!(self.sleep, Some(Sleep::AfterSong)) {
                         self.sleep = None;
                         let next = {
@@ -70,28 +77,7 @@ impl Engine {
                 }
                 gst::MessageView::Error(_) => {
                     changed = true;
-                    self.buffering = false;
-                    self.failures += 1;
-                    let (at, length, repeat) = {
-                        let queue = self.queue.locked();
-                        (queue.at, queue.tracks.len(), queue.repeat.clone())
-                    };
-                    let repeat = if repeat == "one" {
-                        "off".to_string()
-                    } else {
-                        repeat
-                    };
-                    match next_index(at, length, &repeat) {
-                        Some(next) if self.failures < MOST_FAILURES_IN_A_ROW => {
-                            self.load(next, 0.0)
-                        }
-                        _ => {
-                            self.want_playing = false;
-                            let _ = self.playbin.set_state(gst::State::Null);
-                            self.released = true;
-                            self.resume_time = 0.0;
-                        }
-                    }
+                    self.failed();
                 }
                 gst::MessageView::Buffering(buffering) => {
                     changed = true;
@@ -110,7 +96,7 @@ impl Engine {
 
     pub(super) fn is_loading(&self) -> bool {
         if !self.want_playing || self.released {
-            return false;
+            return self.want_playing && self.outage.is_some();
         }
         let (_, current, _) = self.playbin.state(gst::ClockTime::ZERO);
         playback_loading(
@@ -178,6 +164,9 @@ impl Engine {
         let now = self.position();
         self.heard += heard_step(self.last, now);
         self.last = Some(now);
+        if (now - self.resume_time).abs() > CUT_SHORT_SECONDS {
+            self.outage = None;
+        }
         if self.counted {
             return;
         }
@@ -216,8 +205,13 @@ impl Engine {
         let next = next_index(queue.at, queue.tracks.len(), &queue.repeat)
             .filter(|_| queue.repeat != "one")
             .and_then(|at| queue.tracks.get(at));
-        let playing = self.want_playing && !self.released;
+        let playing = self.want_playing && (!self.released || self.outage.is_some());
         let loading = self.is_loading();
+        let server_unreachable = (self.released || loading)
+            && self
+                .outage
+                .as_ref()
+                .is_some_and(|outage| outage.song_retries == 0);
         let effective_volume = if self.muted { 0.0 } else { self.volume };
         let preview = Preview {
             title: track.title.clone(),
@@ -264,10 +258,13 @@ impl Engine {
                 .take(10)
                 .cloned()
                 .collect(),
+            server_unreachable,
+            songs_failed: self.songs_failed,
         };
         drop(queue);
         let mut shown = self.shown.locked();
         shown.preview = Some(preview);
         shown.snapshot = Some(snapshot);
+        shown.snapshot_at = Instant::now();
     }
 }

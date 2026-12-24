@@ -39,16 +39,15 @@ use crate::desktop::{DesktopBridge, ExternalScrobbleStatus};
 use crate::motion;
 use crate::theme::{self, DEFAULT_ACCENT};
 use crate::virtual_list::ListScroll;
-use iced::time::{self, Duration};
-use iced::widget::{Column, button, column, container, image, row, space, stack, text};
-use iced::{Alignment, Element, Fill, Subscription, Task, Theme, window};
+use iced::time::{self, Duration, Instant};
+use iced::widget::{Column, button, column, container, image, operation, row, space, stack, text};
+use iced::{Alignment, Element, Fill, Padding, Subscription, Task, Theme, window};
 use soundscape_core::autostart;
 use soundscape_core::config::Config;
 use soundscape_core::friends;
 use soundscape_core::host::async_runtime;
 use soundscape_core::keyring;
-use soundscape_core::native::{Equalizer, Handover, OfflineStore, Player, Snapshot, Track};
-use soundscape_core::native_link;
+use soundscape_core::native::{Equalizer, OfflineStore, Player, Snapshot, Track};
 use soundscape_core::server;
 use soundscape_core::today;
 use std::collections::VecDeque;
@@ -88,6 +87,7 @@ pub struct App {
     cover_queue: VecDeque<String>,
     player: Option<Player>,
     snapshot: Option<Snapshot>,
+    snapshot_at: Instant,
     queue_tracks: Vec<Track>,
     queue_position: usize,
     queue_version: u64,
@@ -115,18 +115,32 @@ pub struct App {
     desktop: DesktopBridge,
 }
 
+pub(super) fn scroll_to_top(id: iced::widget::Id) -> Task<Message> {
+    operation::snap_to(
+        id,
+        operation::RelativeOffset {
+            x: None,
+            y: Some(0.0),
+        },
+    )
+}
+
 impl App {
     pub fn boot() -> (Self, Task<Message>) {
         let dir = soundscape_core::config_dir()
             .unwrap_or_else(|| std::env::temp_dir().join(soundscape_core::IDENTIFIER));
-        let (mut config, in_keyring) =
+        let (mut config, in_keyring, late_login) =
             async_runtime::block_on(keyring::settle(&dir, Config::load(&dir)));
 
-        let device_id = match config.device_id.clone().filter(|id| is_valid_device_id(id)) {
+        let device_id = match config
+            .native_device_id
+            .clone()
+            .filter(|id| is_valid_device_id(id))
+        {
             Some(id) => id,
             None => {
                 let id = generate_device_id();
-                config.device_id = Some(id.clone());
+                config.native_device_id = Some(id.clone());
                 keyring::save(&config, &dir, in_keyring);
                 id
             }
@@ -169,6 +183,9 @@ impl App {
                 token: String::new(),
                 error: None,
                 connecting: false,
+                keyring_note: None,
+                keyring_task: None,
+                late_token: None,
             },
             nav: NavState {
                 screen: Screen::Library("albums:added".into()),
@@ -204,6 +221,7 @@ impl App {
             cover_queue: VecDeque::new(),
             player: None,
             snapshot: None,
+            snapshot_at: Instant::now(),
             queue_tracks: Vec::new(),
             queue_position: 0,
             queue_version: 0,
@@ -332,33 +350,15 @@ impl App {
                 },
                 Message::FriendsLoaded,
             ));
-            if let Some(saved) = native_link::load_saved_queue(&dir, &server_url)
-                && !saved.tracks.is_empty()
-            {
-                let handover = Handover {
-                    tracks: saved.tracks.clone(),
-                    position: saved.position,
-                    time: saved.time,
-                    playing: false,
-                    volume: app.playback.volume,
-                    muted: app.playback.muted,
-                    levelling: app.playback.levelling,
-                    repeat: saved.repeat,
-                    crossfade: app.playback.crossfade,
-                    stream_quality: app.config.stream_quality,
-                    shuffle: saved.shuffle,
-                    restored: true,
-                    unshuffled: saved.unshuffled,
-                    visualizer: app.playback.visualizer,
-                    equalizer: app.playback.equalizer,
-                };
-                if let Err(err) = app.start_player(handover) {
-                    app.status_error = Some(err);
-                } else {
-                    tasks.extend(app.refresh_current_track_meta());
-                }
-            }
+            tasks.extend(app.restore_queue());
             tasks.push(app.send_device_report());
+        }
+
+        if let Some(login) = late_login {
+            tasks.push(app.wait_for_keyring(
+                login,
+                "Couldn't open the keyring yet. Unlock it, or paste a token.",
+            ));
         }
 
         if !app.config.local_dirs.is_empty() {
@@ -539,7 +539,9 @@ impl App {
     pub(super) fn open_screen(&mut self, screen: Screen) -> Task<Message> {
         self.finder.open = false;
         match screen {
-            Screen::Library(node) if self.shows_loaded_library(&node) => Task::none(),
+            Screen::Library(node) if self.shows_loaded_library(&node) => {
+                self.fetch_missing_page_covers()
+            }
             Screen::Library(node) => self.fetch_node(node),
             Screen::LocalFiles => {
                 if !self.local.scanned && !self.local.scanning && !self.config.local_dirs.is_empty()
@@ -623,6 +625,11 @@ impl App {
         let (Some(server_url), Some(tok)) = (self.server.clone(), self.token.clone()) else {
             return Task::none();
         };
+        let mut to_top = Task::none();
+        if self.nav.current_node != node || node == SHUFFLE_NODE {
+            self.nav.library_scroll.reset();
+            to_top = scroll_to_top(Self::library_scroll_id());
+        }
         if self.nav.current_node != node {
             self.playlists.add_open = false;
             self.playlists.add_query.clear();
@@ -630,17 +637,17 @@ impl App {
             self.playlists.add_loading = false;
         }
         self.cover_queue.clear();
-        self.nav.library_scroll.reset();
         self.nav.page_songs = Arc::from([]);
         self.nav.current_node = node.clone();
         self.nav.screen = Screen::Library(node.clone());
         self.nav.page_loading = true;
         self.nav.page_error = None;
         let wanted = node.clone();
-        Task::perform(
+        let load = Task::perform(
             async move { api::fetch_library(&server_url, &tok, &wanted).await },
             move |res| Message::LibraryLoaded(node.clone(), res),
-        )
+        );
+        Task::batch([to_top, load])
     }
 
     pub(super) fn fetch_sidebar_playlists(&self) -> Task<Message> {
@@ -655,6 +662,14 @@ impl App {
 
     pub(super) fn finder_input_id() -> iced::widget::Id {
         iced::widget::Id::new("finder-input")
+    }
+
+    pub(super) fn library_scroll_id() -> iced::widget::Id {
+        iced::widget::Id::new("library-scroll")
+    }
+
+    pub(super) fn local_scroll_id() -> iced::widget::Id {
+        iced::widget::Id::new("local-scroll")
     }
 
     pub(super) fn finder_scroll_id() -> iced::widget::Id {
@@ -757,7 +772,19 @@ impl App {
     }
 
     pub(super) fn view_main(&self) -> Element<'_, Message> {
-        let mut content = Column::new().spacing(14);
+        let problem = self.playback_problem();
+        let gap = if problem.is_some()
+            || self.status_error.is_some()
+            || self.playlists.notice.is_some()
+        {
+            14.0
+        } else {
+            0.0
+        };
+        let mut notices = Column::new().spacing(14);
+        if let Some(problem) = problem {
+            notices = notices.push(text(problem).size(13).color(self.theme().palette().danger));
+        }
         if let Some(error) = &self.status_error {
             let mut banner = row![text(error).size(13).color(self.theme().palette().danger)]
                 .spacing(10)
@@ -769,11 +796,11 @@ impl App {
                         .on_press(Message::SignInAgain),
                 );
             }
-            content = content.push(banner);
+            notices = notices.push(banner);
         }
         if let Some(notice) = &self.playlists.notice {
             let muted = theme::muted_color(&self.theme());
-            content = content.push(
+            notices = notices.push(
                 container(
                     row![
                         text(notice).size(13).width(Fill),
@@ -803,10 +830,11 @@ impl App {
             Screen::Settings => self.view_settings(),
         };
 
-        content = content.push(inner);
-
         motion::page(
-            container(content).width(Fill).height(Fill).padding(20),
+            container(column![notices.padding(Padding::ZERO.bottom(gap)), inner])
+                .width(Fill)
+                .height(Fill)
+                .padding(20),
             &self.nav.screen,
         )
         .into()

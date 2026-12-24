@@ -187,12 +187,7 @@ impl App {
         if let Some((artist, album_title)) = &self.local.selected_album {
             let len = self
                 .local
-                .cached_albums
-                .iter()
-                .find(|g| {
-                    g.artist.eq_ignore_ascii_case(artist)
-                        && g.title.eq_ignore_ascii_case(album_title)
-                })
+                .find_album(artist, album_title)
                 .map_or(0, |g| g.pool.len());
             return (0, len);
         }
@@ -252,12 +247,7 @@ impl App {
         let filtering = !self.local.filter.trim().is_empty();
         let keys: Vec<String> = if let Some((artist, album_title)) = &self.local.selected_album {
             self.local
-                .cached_albums
-                .iter()
-                .find(|g| {
-                    g.artist.eq_ignore_ascii_case(artist)
-                        && g.title.eq_ignore_ascii_case(album_title)
-                })
+                .find_album(artist, album_title)
                 .map(|g| {
                     g.pool[start.min(g.pool.len())..end.min(g.pool.len())]
                         .iter()

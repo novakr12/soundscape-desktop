@@ -17,7 +17,7 @@ mod scoring;
 
 use ranking::build_finder_items;
 pub use ranking::merge_finder_tracks;
-pub(in crate::app) use scoring::{normalize_finder_text, strip_finder_punct};
+pub(in crate::app) use scoring::{normalize_finder_text, primary_artist_key, strip_finder_punct};
 
 const FINDER_DEBOUNCE_MS: u64 = 100;
 const MAX_FINDER_LIBRARY_ITEMS: usize = 12;
@@ -262,12 +262,7 @@ impl App {
                 } else if is_local {
                     let pool = self
                         .local
-                        .cached_albums
-                        .iter()
-                        .find(|g| {
-                            g.artist.eq_ignore_ascii_case(&artist)
-                                && g.title.eq_ignore_ascii_case(&title)
-                        })
+                        .find_album(&artist, &title)
                         .map(|g| Arc::clone(&g.pool));
                     if let Some(pool) = pool.filter(|p| !p.is_empty()) {
                         self.apply_finder_tracks_action(pool, action)

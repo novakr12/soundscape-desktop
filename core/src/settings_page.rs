@@ -32,9 +32,6 @@ pub enum Command {
         id: String,
     },
     Pause,
-    MemoryLimit {
-        mb: u32,
-    },
     KeepWindow {
         seconds: i64,
     },
@@ -144,13 +141,6 @@ async fn perform(app: &AppHandle, command: Command) -> Result<(), String> {
         Command::DiscordApp { id } => settings::set_discord_app(app.clone(), id).map(|_| ()),
         Command::Pause => {
             crate::toggle_pause(app);
-            Ok(())
-        }
-        Command::MemoryLimit { mb } => {
-            let mb = crate::allowed_memory_limit(mb);
-            app.state::<AppState>()
-                .update(|config| config.memory_limit = Some(mb));
-            app.host().memory_limit(mb);
             Ok(())
         }
         Command::KeepWindow { seconds } => {
@@ -303,7 +293,6 @@ mod tests {
                 Command::SignOut,
                 Command::ChangeServer,
                 Command::RemoveFix { index: 2 },
-                Command::MemoryLimit { mb: 700 },
                 Command::AddFix {
                     artist: "a".into(),
                     title: "t".into(),

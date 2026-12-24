@@ -50,10 +50,21 @@ pub fn metadata(preview: Option<&Preview>) -> HashMap<String, OwnedValue> {
 }
 
 #[cfg(target_os = "linux")]
+pub(super) fn jumped(before: &Preview, since: Duration, now: &Preview) -> bool {
+    let moved = if before.playing && !before.loading {
+        since.as_secs_f64()
+    } else {
+        0.0
+    };
+    before.same_song(now) && (now.position - before.position - moved).abs() > JUMP_SECONDS
+}
+
+#[cfg(target_os = "linux")]
 pub struct MprisShared {
     pub preview: Mutex<Option<Preview>>,
     pub wake: Notify,
     default_volume: Arc<dyn Fn() -> f64 + Send + Sync>,
+    seen: Mutex<Option<(Preview, Instant)>>,
 }
 
 #[cfg(target_os = "linux")]
@@ -70,11 +81,22 @@ impl MprisShared {
             preview: Mutex::new(None),
             wake: Notify::new(),
             default_volume,
+            seen: Mutex::new(None),
         }
     }
 
     pub fn preview(&self) -> Option<Preview> {
         self.preview.locked().clone()
+    }
+
+    pub fn jumped_to(&self, preview: Option<&Preview>) -> Option<f64> {
+        let now = Instant::now();
+        let before = std::mem::replace(
+            &mut *self.seen.locked(),
+            preview.map(|preview| (preview.clone(), now)),
+        );
+        let (preview, (before, seen)) = (preview?, before?);
+        jumped(&before, now - seen, preview).then_some(preview.position)
     }
 
     fn resolved_volume(&self, preview: Option<&Preview>) -> f64 {
@@ -178,6 +200,8 @@ impl Player {
         }
     }
     pub(super) fn open_uri(&self, _uri: String) {}
+    #[zbus(signal)]
+    async fn seeked(emitter: &SignalEmitter<'_>, position: i64) -> zbus::Result<()>;
     #[zbus(property)]
     pub(super) fn playback_status(&self) -> String {
         match self.shared.preview() {
@@ -414,6 +438,17 @@ pub async fn announce_mpris(connection: &Connection, old: Option<&Preview>, new:
 }
 
 #[cfg(target_os = "linux")]
+pub async fn announce_seek(connection: &Connection, seconds: f64) {
+    if let Ok(player) = connection
+        .object_server()
+        .interface::<_, Player>(PATH)
+        .await
+    {
+        let _ = Player::seeked(player.signal_emitter(), micros(seconds)).await;
+    }
+}
+
+#[cfg(target_os = "linux")]
 pub(super) fn app_media_handler(app: AppHandle) -> MediaHandler {
     Arc::new(move |command| match command {
         MediaCommand::Raise => crate::show(&app),
@@ -473,6 +508,7 @@ pub async fn run(app: AppHandle) {
             let mut current = shared.preview.locked();
             std::mem::replace(&mut *current, mpris.clone())
         };
+        let jump = shared.jumped_to(mpris.as_ref());
         if mpris.is_some() && connection.is_none() {
             connection = connect(&app, &shared).await;
         }
@@ -481,6 +517,9 @@ pub async fn run(app: AppHandle) {
             named = bus.request_name(BUS_NAME).await.is_ok();
         }
         announce_mpris(bus, old.as_ref(), mpris.as_ref()).await;
+        if let Some(seconds) = jump {
+            announce_seek(bus, seconds).await;
+        }
         if mpris.is_none() && named {
             named = bus
                 .release_name(BUS_NAME)

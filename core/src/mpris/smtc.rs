@@ -98,7 +98,8 @@ pub fn smtc_identity(aumid: &str) -> Option<(String, String)> {
 }
 
 pub fn smtc_length_ms(start_100ns: i64, end_100ns: i64) -> Option<u64> {
-    (end_100ns > start_100ns).then(|| ((end_100ns - start_100ns) / 10_000) as u64)
+    let length = end_100ns.checked_sub(start_100ns)?;
+    (length > 0).then_some((length / 10_000) as u64)
 }
 
 pub fn smtc_position_ms(

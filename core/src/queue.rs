@@ -1,27 +1,18 @@
 use crate::config::Config;
 use crate::submit::Listen;
 use soundscape_protocol::Locked;
-use std::collections::HashMap;
 use std::fs;
 use std::io::Write;
 #[cfg(unix)]
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, MutexGuard};
 
 pub const MAX_WAITING: usize = 20_000;
 
 static LOCK: Mutex<()> = Mutex::new(());
-static CACHED_LEN: Mutex<Option<HashMap<PathBuf, usize>>> = Mutex::new(None);
 static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
-
-fn set_cached_len(path: &Path, len: usize) {
-    let mut cache = CACHED_LEN.locked();
-    cache
-        .get_or_insert_with(HashMap::new)
-        .insert(path.to_path_buf(), len);
-}
 
 pub struct Queue {
     path: PathBuf,
@@ -41,6 +32,10 @@ impl Queue {
         }
     }
 
+    fn lock(&self) -> (MutexGuard<'static, ()>, Option<fs::File>) {
+        (LOCK.locked(), crate::config::lock_beside(&self.path))
+    }
+
     fn read_all(&self) -> Vec<Listen> {
         fs::read_to_string(&self.path)
             .map(|text| {
@@ -52,21 +47,12 @@ impl Queue {
     }
 
     pub fn all(&self) -> Vec<Listen> {
-        let _guard = LOCK.locked();
+        let _guard = self.lock();
         self.read_all()
     }
 
     pub fn len(&self) -> usize {
-        let _guard = LOCK.locked();
-        {
-            let cache = CACHED_LEN.locked();
-            if let Some(len) = cache.as_ref().and_then(|map| map.get(&self.path).copied()) {
-                return len;
-            }
-        }
-        let len = self.read_all().len();
-        set_cached_len(&self.path, len);
-        len
+        self.all().len()
     }
 
     pub fn is_empty(&self) -> bool {
@@ -75,14 +61,10 @@ impl Queue {
 
     fn write_locked(&self, listens: &[Listen]) -> std::io::Result<()> {
         if listens.is_empty() {
-            let res = match fs::remove_file(&self.path) {
+            return match fs::remove_file(&self.path) {
                 Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
                 _ => Ok(()),
             };
-            if res.is_ok() {
-                set_cached_len(&self.path, 0);
-            }
-            return res;
         }
         if let Some(dir) = self.path.parent() {
             fs::create_dir_all(dir)?;
@@ -104,16 +86,14 @@ impl Queue {
             drop(file);
             fs::rename(&temporary, &self.path)
         })();
-        if written.is_ok() {
-            set_cached_len(&self.path, listens.len());
-        } else {
+        if written.is_err() {
             let _ = fs::remove_file(&temporary);
         }
         written
     }
 
     pub fn push(&self, listen: Listen) -> std::io::Result<()> {
-        let _guard = LOCK.locked();
+        let _guard = self.lock();
         let mut listens = self.read_all();
         listens.push(listen);
         let extra = listens.len().saturating_sub(MAX_WAITING);
@@ -124,7 +104,7 @@ impl Queue {
         if from == to {
             return Ok(());
         }
-        let _guard = LOCK.locked();
+        let _guard = self.lock();
         if let Some(from) = from {
             self.move_locked(&self.set_aside_for(from))?;
         }
@@ -154,14 +134,19 @@ impl Queue {
     }
 
     pub fn first(&self, count: usize) -> Vec<Listen> {
-        let _guard = LOCK.locked();
+        let _guard = self.lock();
         self.read_all().into_iter().take(count).collect()
     }
 
-    pub fn drop_first(&self, count: usize) -> std::io::Result<()> {
-        let _guard = LOCK.locked();
-        let listens = self.read_all();
-        self.write_locked(&listens[count.min(listens.len())..])
+    pub fn drop_sent(&self, sent: &[Listen]) -> std::io::Result<()> {
+        let _guard = self.lock();
+        let mut listens = self.read_all();
+        for listen in sent {
+            if let Some(at) = listens.iter().position(|kept| kept == listen) {
+                listens.remove(at);
+            }
+        }
+        self.write_locked(&listens)
     }
 }
 
@@ -201,7 +186,9 @@ mod tests {
                 .collect::<Vec<_>>(),
             vec![1, 2]
         );
-        queue.drop_first(2).unwrap();
+        let sent = queue.first(2);
+        queue.drop_sent(&sent).unwrap();
+        queue.drop_sent(&sent).unwrap();
         assert_eq!(
             queue
                 .all()
@@ -210,7 +197,7 @@ mod tests {
                 .collect::<Vec<_>>(),
             vec![3, 4, 5]
         );
-        queue.drop_first(10).unwrap();
+        queue.drop_sent(&queue.all()).unwrap();
         assert_eq!(queue.len(), 0);
         assert!(!dir.join("waiting.jsonl").exists());
         let _ = fs::remove_dir_all(&dir);

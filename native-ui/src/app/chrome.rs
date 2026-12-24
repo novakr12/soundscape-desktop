@@ -71,6 +71,19 @@ impl App {
         .spacing(10)
         .width(420);
 
+        if let Some(note) = &self.setup.keyring_note {
+            form = form.push(
+                row![
+                    text(note).size(13).width(Fill),
+                    button(text("Retry").size(13))
+                        .style(theme::ghost_button)
+                        .on_press(Message::RetryKeyring)
+                        .padding([8, 14]),
+                ]
+                .spacing(10)
+                .align_y(Alignment::Center),
+            );
+        }
         if let Some(error) = &self.setup.error {
             form = form.push(text(error).size(13).color(self.theme().palette().danger));
         }

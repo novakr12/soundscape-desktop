@@ -138,7 +138,8 @@ fn without_number(title: &str, from_file: bool) -> &str {
         .chars()
         .take_while(|c| matches!(c, ' ' | '-' | '.' | '_'))
         .collect();
-    let punctuated = disc || separator.contains(['-', '.', '_']);
+    let punctuated =
+        (disc || separator.contains(['-', '.', '_'])) && (from_file || separator.contains(' '));
     let spaced_file_number = from_file && digits >= 2 && !separator.is_empty();
     let remaining = rest[separator.len()..].trim();
     if remaining.is_empty() || !(punctuated || spaced_file_number) {
@@ -337,6 +338,17 @@ mod tests {
             file("Blink-182", "Adam's Song"),
             song("Blink-182", "Adam's Song")
         );
+        assert_eq!(file("Gorillaz", "19-2000"), song("Gorillaz", "19-2000"));
+        assert_eq!(
+            file("Logic", "1-800-273-8255"),
+            song("Logic", "1-800-273-8255")
+        );
+        assert_eq!(
+            file("Tommy Tutone", "867-5309 / Jenny"),
+            song("Tommy Tutone", "867-5309 / Jenny")
+        );
+        assert_eq!(file("Adele", "24.7"), song("Adele", "24.7"));
+        assert_eq!(file("CHVRCHES", "99.9F°"), song("CHVRCHES", "99.9F°"));
     }
 
     #[test]

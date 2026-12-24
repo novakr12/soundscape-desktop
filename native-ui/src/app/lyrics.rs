@@ -9,6 +9,7 @@ use iced::widget::{
     Column, button, column, container, opaque, operation, row, scrollable, space, stack, text,
 };
 use iced::{Alignment, Color, Element, Fill, Task};
+use soundscape_core::native::Snapshot;
 use std::time::{Duration, Instant};
 
 const LYRICS_PANEL_WIDTH: f32 = 340.0;
@@ -19,6 +20,17 @@ const LYRIC_SCROLL_MIN_MS: f32 = 380.0;
 const LYRIC_SCROLL_MAX_MS: f32 = 520.0;
 pub(super) const LYRIC_SCROLL_EPSILON: f32 = 0.0002;
 const MANUAL_SCROLL_PAUSE: Duration = Duration::from_secs(4);
+const LONGEST_SNAPSHOT_AGE: Duration = Duration::from_millis(500);
+const HALF_TICK_SECONDS: f64 = 0.125;
+
+fn lyric_time(now: &Snapshot, age: Duration) -> f64 {
+    let time = now.time.max(0.0);
+    if !now.playing || now.loading {
+        return time;
+    }
+    let ahead = time + age.min(LONGEST_SNAPSHOT_AGE).as_secs_f64() + HALF_TICK_SECONDS;
+    ahead.min(now.duration.unwrap_or(f64::MAX)).max(time)
+}
 
 pub(super) fn ease_out_cubic(t: f32) -> f32 {
     let inv = 1.0 - t.clamp(0.0, 1.0);
@@ -224,7 +236,10 @@ impl App {
         if !lyrics.synced {
             return Task::none();
         }
-        let next_active = api::active_lyric_index(&lyrics.lines, snapshot.time.max(0.0));
+        let next_active = api::active_lyric_index(
+            &lyrics.lines,
+            lyric_time(snapshot, now.saturating_duration_since(self.snapshot_at)),
+        );
         let changed = self.lyrics.active_idx != next_active;
         if !changed && !(snap && next_active.is_some()) {
             return Task::none();
@@ -282,9 +297,10 @@ impl App {
             if let LyricsState::Found(lyrics) = &self.lyrics.state
                 && lyrics.synced
                 && let Some(active) = self.lyrics.active_idx.or_else(|| {
-                    self.snapshot
-                        .as_ref()
-                        .and_then(|s| api::active_lyric_index(&lyrics.lines, s.time.max(0.0)))
+                    self.snapshot.as_ref().and_then(|s| {
+                        let age = now.saturating_duration_since(self.snapshot_at);
+                        api::active_lyric_index(&lyrics.lines, lyric_time(s, age))
+                    })
                 })
             {
                 let target = self.lyrics_scroll_target(active, lyrics);
@@ -785,5 +801,28 @@ mod tests {
             centered_lyrics_scroll_offset(short, 4, line_size, viewport_w, viewport_h, None, false),
             0.0
         );
+    }
+
+    #[test]
+    fn lyrics_run_ahead_of_an_old_snapshot_only_while_playing() {
+        let paused = crate::app::playback::tests::paused_snapshot();
+        let playing = Snapshot {
+            playing: true,
+            ..paused.clone()
+        };
+        let loading = Snapshot {
+            loading: true,
+            ..playing.clone()
+        };
+        let ending = Snapshot {
+            time: 199.9,
+            ..playing.clone()
+        };
+        let age = Duration::from_millis(250);
+        assert_eq!(lyric_time(&paused, age), 12.5);
+        assert_eq!(lyric_time(&loading, age), 12.5);
+        assert_eq!(lyric_time(&playing, age), 12.875);
+        assert_eq!(lyric_time(&playing, Duration::from_secs(9)), 13.125);
+        assert_eq!(lyric_time(&ending, age), 200.0);
     }
 }

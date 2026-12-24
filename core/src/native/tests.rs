@@ -116,6 +116,23 @@ fn streams_through_the_relay_with_full_songs_first() {
             .path()
             .ends_with("/listen/band-a%20b")
     );
+    let downloaded = Track {
+        local_path: Some(std::env::current_exe().unwrap().display().to_string()),
+        ..full.clone()
+    };
+    assert!(!downloaded.is_local());
+    assert_eq!(source_for(&relay, &downloaded).unwrap().scheme(), "file");
+    let deleted = Track {
+        local_path: Some("/nowhere/song.flac".into()),
+        ..full.clone()
+    };
+    assert_eq!(source_for(&relay, &deleted).unwrap(), address);
+    let own_file = Track {
+        track_id: "local:/nowhere/song.flac".into(),
+        ..deleted
+    };
+    assert!(own_file.is_local());
+    assert_eq!(source_for(&relay, &own_file).unwrap().scheme(), "file");
     assert_eq!(
         cover_for(&server, &full).as_deref(),
         Some("https://music.example/api/navidrome/cover/al-1")
@@ -892,12 +909,7 @@ fn play_next_single_track_and_repeat_mode_invalidate_stale_coming_track() {
     assert_eq!(repeat_coming(0, 3, Some(1), "all"), (Some(1), false));
 }
 
-#[test]
-fn play_starts_the_last_song_again_after_the_queue_ends() {
-    let dir = std::env::temp_dir().join(format!("soundscape-replay-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let path = dir.join("short.wav");
-    let samples = 8000u32;
+fn silent_wav(samples: u32) -> Vec<u8> {
     let mut wav = Vec::new();
     wav.extend_from_slice(b"RIFF");
     wav.extend_from_slice(&(36 + samples * 2).to_le_bytes());
@@ -907,15 +919,14 @@ fn play_starts_the_last_song_again_after_the_queue_ends() {
     wav.extend_from_slice(b"\x02\0\x10\0data");
     wav.extend_from_slice(&(samples * 2).to_le_bytes());
     wav.resize(wav.len() + samples as usize * 2, 0);
-    std::fs::write(&path, wav).unwrap();
+    wav
+}
 
-    let mut song = track("Short", None);
-    song.duration = Some(1.0);
-    song.local_path = Some(path.to_string_lossy().into_owned());
-    let handover = Handover {
-        tracks: vec![song],
-        position: 0,
-        time: 0.0,
+fn playing_from(tracks: Vec<Track>, position: usize, time: f64) -> Handover {
+    Handover {
+        tracks,
+        position,
+        time,
         playing: true,
         volume: 0.0,
         muted: true,
@@ -928,7 +939,20 @@ fn play_starts_the_last_song_again_after_the_queue_ends() {
         unshuffled: None,
         visualizer: Visualizer::default(),
         equalizer: Equalizer::default(),
-    };
+    }
+}
+
+#[test]
+fn play_starts_the_last_song_again_after_the_queue_ends() {
+    let dir = std::env::temp_dir().join(format!("soundscape-replay-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("short.wav");
+    std::fs::write(&path, silent_wav(8000)).unwrap();
+
+    let mut song = track("Short", None);
+    song.duration = Some(1.0);
+    song.local_path = Some(path.to_string_lossy().into_owned());
+    let handover = playing_from(vec![song], 0, 0.0);
     let server = Url::parse("http://127.0.0.1:9").unwrap();
     let player = start(server, String::new(), handover, Box::new(|_, _| {})).unwrap();
     let wait_for = |wanted: &dyn Fn(&Snapshot) -> bool| {
@@ -949,4 +973,215 @@ fn play_starts_the_last_song_again_after_the_queue_ends() {
     }
     assert!(ended, "the song never ended");
     assert!(replayed, "play did nothing after the queue ended");
+}
+
+struct FakeServer {
+    address: Url,
+    status: Arc<std::sync::atomic::AtomicU16>,
+}
+
+const CUT_OFF: u16 = 299;
+
+fn fake_server(status: u16) -> FakeServer {
+    use std::io::{BufRead, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = Url::parse(&format!("http://{}", listener.local_addr().unwrap())).unwrap();
+    let status = Arc::new(std::sync::atomic::AtomicU16::new(status));
+    let answer = status.clone();
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            let status = answer.load(Ordering::Relaxed);
+            let cut = status == CUT_OFF;
+            if cut {
+                answer.store(503, Ordering::Relaxed);
+            }
+            std::thread::spawn(move || {
+                let mut from = 0;
+                let mut ranged = false;
+                let mut reader = std::io::BufReader::new(stream.try_clone().unwrap());
+                let mut asked = String::new();
+                let _ = reader.read_line(&mut asked);
+                let gone = status == 200 && asked.contains("gone");
+                let status = if gone { 502 } else { status };
+                let seconds = if asked.contains("short") { 32 } else { 60 };
+                let sound = silent_wav(8000 * seconds);
+                loop {
+                    let mut line = String::new();
+                    if reader.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
+                        break;
+                    }
+                    if let Some(range) = line.to_ascii_lowercase().strip_prefix("range: bytes=") {
+                        ranged = true;
+                        from = range.split('-').next().unwrap().parse().unwrap_or(0);
+                    }
+                }
+                let mut stream = stream;
+                let total = sound.len();
+                let (head, body) = if status != 200 && !cut {
+                    (format!("{status} No\r\nContent-Length: 0"), &sound[..0])
+                } else if ranged {
+                    let body = &sound[from.min(total)..];
+                    let range = format!("Content-Range: bytes {from}-{}/{total}", total - 1);
+                    let length = body.len();
+                    (
+                        format!("206 Partial Content\r\n{range}\r\nContent-Length: {length}"),
+                        body,
+                    )
+                } else {
+                    (format!("200 OK\r\nContent-Length: {total}"), &sound[..])
+                };
+                let kind = "Content-Type: audio/x-wav\r\nConnection: close";
+                let _ = write!(stream, "HTTP/1.1 {head}\r\n{kind}\r\n\r\n");
+                let sent = if cut {
+                    body.len().min(80_000)
+                } else {
+                    body.len()
+                };
+                let _ = stream.write_all(&body[..sent]);
+            });
+        }
+    });
+    FakeServer { address, status }
+}
+
+fn shows(player: &Player, wanted: impl Fn(&Snapshot) -> bool) -> bool {
+    (0..600).any(|_| {
+        std::thread::sleep(Duration::from_millis(50));
+        player.snapshot().is_some_and(|shown| wanted(&shown))
+    })
+}
+
+#[test]
+fn an_outage_keeps_the_song_and_continues_when_the_server_answers() {
+    let server = fake_server(503);
+    let handover = playing_from(named(&["a", "b", "c", "d", "e", "f"]), 1, 20.0);
+    let player = start(
+        server.address.clone(),
+        String::new(),
+        handover,
+        Box::new(|_, _| {}),
+    )
+    .unwrap();
+    assert!(shows(&player, |shown| shown.server_unreachable));
+    let waiting = player.snapshot().unwrap();
+    assert_eq!(
+        (player.queue_position(), waiting.time, waiting.playing),
+        (1, 20.0, true)
+    );
+    player.send(Command::Pause);
+    assert!(shows(&player, |shown| !shown.playing && !shown.server_unreachable));
+    server.status.store(200, Ordering::Relaxed);
+    std::thread::sleep(RETRY_EVERY + Duration::from_secs(1));
+    let paused = player.snapshot().unwrap();
+    assert_eq!(
+        (player.queue_position(), paused.time, paused.playing),
+        (1, 20.0, false)
+    );
+    server.status.store(503, Ordering::Relaxed);
+    player.send(Command::Play);
+    assert!(shows(&player, |shown| shown.server_unreachable));
+    server.status.store(200, Ordering::Relaxed);
+    assert!(shows(&player, |shown| !shown.server_unreachable
+        && shown.playing
+        && !shown.loading
+        && shown.time > 20.0));
+    assert_eq!(player.queue_position(), 1);
+}
+
+#[test]
+fn broken_songs_are_skipped_and_giving_up_returns_to_the_first_one() {
+    let server = fake_server(404);
+    let handover = playing_from(named(&["a", "b", "c", "d", "e", "f", "g"]), 1, 20.0);
+    let player = start(
+        server.address.clone(),
+        String::new(),
+        handover,
+        Box::new(|_, _| {}),
+    )
+    .unwrap();
+    assert!(shows(&player, |shown| !shown.playing));
+    let stopped = player.snapshot().unwrap();
+    assert_eq!(
+        (
+            player.queue_position(),
+            stopped.time,
+            stopped.server_unreachable,
+            stopped.songs_failed
+        ),
+        (1, 20.0, false, true)
+    );
+    player.send(Command::Pause);
+    assert!(shows(&player, |shown| !shown.songs_failed));
+}
+
+#[test]
+fn a_connection_lost_during_a_song_continues_the_same_song() {
+    let server = fake_server(CUT_OFF);
+    let player = start(
+        server.address.clone(),
+        String::new(),
+        playing_from(named(&["a", "b", "c"]), 0, 0.0),
+        Box::new(|_, _| {}),
+    )
+    .unwrap();
+    assert!(shows(&player, |shown| shown.server_unreachable));
+    let stopped = player.snapshot().unwrap().time;
+    assert_eq!(player.queue_position(), 0);
+    server.status.store(200, Ordering::Relaxed);
+    assert!(shows(&player, |shown| !shown.server_unreachable
+        && !shown.loading
+        && shown.time > stopped));
+    assert_eq!(player.queue_position(), 0);
+}
+
+#[test]
+fn a_song_the_server_cannot_send_is_skipped_and_the_previous_one_stays_over() {
+    let server = fake_server(200);
+    let player = start(
+        server.address.clone(),
+        String::new(),
+        playing_from(named(&["a", "gone", "c"]), 0, 57.0),
+        Box::new(|_, _| {}),
+    )
+    .unwrap();
+    assert!(shows(&player, |shown| shown.track.track_id == "gone"));
+    let since = Instant::now();
+    assert!(shows(&player, |shown| {
+        assert_ne!(shown.track.track_id, "a");
+        assert!(!shown.server_unreachable);
+        shown.track.track_id == "c" && !shown.loading
+    }));
+    assert!(since.elapsed() >= RETRY_EVERY);
+    assert!(since.elapsed() < Duration::from_secs(20));
+}
+
+#[test]
+fn a_song_first_reached_during_an_outage_is_reported_and_counted() {
+    let dir = std::env::temp_dir().join(format!("soundscape-outage-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("local.wav");
+    std::fs::write(&path, silent_wav(8000 * 32)).unwrap();
+    let mut tracks = named(&["local", "short"]);
+    tracks[0].local_path = Some(path.to_string_lossy().into_owned());
+
+    let server = fake_server(503);
+    let reports = Arc::new(Mutex::new(Vec::new()));
+    let heard = reports.clone();
+    let player = start(
+        server.address.clone(),
+        String::new(),
+        playing_from(tracks, 0, 14.0),
+        Box::new(move |kind, track| heard.locked().push((kind, track.track_id))),
+    )
+    .unwrap();
+    assert!(shows(&player, |shown| shown.server_unreachable));
+    assert_eq!(player.queue_position(), 1);
+    assert!(reports.locked().contains(&("play", "local".to_string())));
+    server.status.store(200, Ordering::Relaxed);
+    for kind in ["now-playing", "play"] {
+        assert!(shows(&player, |_| {
+            reports.locked().contains(&(kind, "short".to_string()))
+        }));
+    }
+    let _ = std::fs::remove_dir_all(&dir);
 }

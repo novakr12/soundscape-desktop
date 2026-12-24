@@ -26,6 +26,8 @@ use std::sync::Arc;
 #[cfg(target_os = "linux")]
 use std::sync::Mutex;
 use std::time::Duration;
+#[cfg(target_os = "linux")]
+use std::time::Instant;
 use tokio::sync::Notify;
 #[cfg(target_os = "linux")]
 use zbus::object_server::SignalEmitter;
@@ -41,6 +43,8 @@ pub const MPRIS_PATH: &str = "/org/mpris/MediaPlayer2";
 const PATH: &str = MPRIS_PATH;
 #[cfg(target_os = "linux")]
 const TRACK: &str = "/io/github/novakr12/SoundscapeDesktop/Preview";
+#[cfg(target_os = "linux")]
+const JUMP_SECONDS: f64 = 2.0;
 const EVERY: Duration = Duration::from_millis(1000);
 const IDLE: Duration = Duration::from_secs(4);
 

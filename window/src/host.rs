@@ -4,6 +4,8 @@ use std::io::Write;
 use std::sync::{Arc, Mutex};
 use url::Url;
 
+pub const PLAYING: &str = r#"[...document.querySelectorAll("audio, video")].some((media) => !media.paused && !media.ended)"#;
+
 pub type Reply = Box<dyn FnOnce(Option<String>) + Send>;
 
 pub enum Call {
@@ -18,8 +20,6 @@ pub enum Call {
     Setup,
     #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     Smooth(bool),
-    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-    Memory(u32),
     KeepWindow(i64),
     Theme(bool),
     Font(Option<String>),
@@ -56,7 +56,6 @@ pub fn call_for(message: ToWindow, out: &Out) -> Option<Call> {
         ToWindow::Native { script } => Call::Native(script),
         ToWindow::Setup => Call::Setup,
         ToWindow::Smooth { on } => Call::Smooth(on),
-        ToWindow::Memory { mb } => Call::Memory(mb),
         ToWindow::KeepWindow { seconds } => Call::KeepWindow(seconds),
         ToWindow::Theme { dark } => Call::Theme(dark),
         ToWindow::Font { family } => Call::Font(family),

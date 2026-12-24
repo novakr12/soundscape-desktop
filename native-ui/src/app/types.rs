@@ -158,6 +158,8 @@ pub enum Message {
     ConnectSubmitted,
     ConnectionValidated(Result<(Url, String, String), String>),
     KeyringSaved(Result<(), String>),
+    LateLogin(Result<Option<String>, String>),
+    RetryKeyring,
     FlushConfigSave,
     SignInAgain,
     OpenConnectPage,
@@ -227,6 +229,7 @@ pub enum Message {
     RemoveTrackFromPlaylist {
         playlist_id: String,
         song_index: usize,
+        song_id: Option<String>,
     },
     PlaylistTrackRemoved(Result<(), ApiError>),
     DismissPlaylistNotice,

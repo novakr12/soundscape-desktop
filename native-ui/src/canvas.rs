@@ -343,6 +343,7 @@ pub fn bar_rect(
 
 #[derive(Debug, Clone)]
 pub struct WaveformCanvas {
+    pub song: Option<String>,
     pub peaks: Option<Arc<[u8]>>,
     pub progress: f32,
     pub duration: Option<f64>,
@@ -460,7 +461,7 @@ fn color_bytes(c: Color) -> [u8; 4] {
 }
 
 pub struct WaveformState {
-    dragging: bool,
+    drag: Option<(f64, Option<String>)>,
     cache: canvas::Cache,
     drawn: Cell<Option<WaveformKey>>,
     prev_peaks: Option<Arc<[u8]>>,
@@ -472,7 +473,7 @@ pub struct WaveformState {
 impl Default for WaveformState {
     fn default() -> Self {
         Self {
-            dragging: false,
+            drag: None,
             cache: canvas::Cache::default(),
             drawn: Cell::default(),
             prev_peaks: None,
@@ -502,6 +503,7 @@ impl Program<Message> for WaveformCanvas {
         bounds: Rectangle,
         cursor: mouse::Cursor,
     ) -> Option<Action<Message>> {
+        state.drag.take_if(|(_, song)| *song != self.song);
         match event {
             canvas::Event::Window(window::Event::RedrawRequested(now)) => {
                 if self.enabled
@@ -543,22 +545,22 @@ impl Program<Message> for WaveformCanvas {
             }
             canvas::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
                 if let Some(secs) = self.target_seconds(cursor, bounds) {
-                    state.dragging = true;
-                    return Some(Action::publish(Message::SeekTo(secs)).and_capture());
+                    state.drag = Some((secs, self.song.clone()));
+                    return Some(Action::request_redraw().and_capture());
                 }
             }
             canvas::Event::Mouse(mouse::Event::CursorMoved { .. }) => {
-                if state.dragging
+                if let Some((at, _)) = &mut state.drag
                     && let Some(secs) = self.target_seconds(cursor, bounds)
                 {
-                    return Some(Action::publish(Message::SeekTo(secs)).and_capture());
+                    *at = secs;
+                    return Some(Action::request_redraw().and_capture());
                 }
             }
-            canvas::Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left))
-                if state.dragging =>
-            {
-                state.dragging = false;
-                return Some(Action::capture());
+            canvas::Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => {
+                if let Some((secs, _)) = state.drag.take() {
+                    return Some(Action::publish(Message::SeekTo(secs)).and_capture());
+                }
             }
             _ => {}
         }
@@ -589,9 +591,16 @@ impl Program<Message> for WaveformCanvas {
         let text_color = theme.palette().text;
         let hover_pos = cursor.position_in(bounds);
         let morph_eased = ease_out_cubic(state.morph_t);
+        let progress = match (&state.drag, self.duration) {
+            (Some((at, song)), Some(total)) if total > 0.0 && *song == self.song => {
+                (at / total) as f32
+            }
+            _ => self.progress,
+        }
+        .clamp(0.0, 1.0);
         let key = WaveformKey::new(
             self.peaks.as_ref(),
-            self.progress,
+            progress,
             morph_eased,
             self.accent,
             text_color,
@@ -616,7 +625,6 @@ impl Program<Message> for WaveformCanvas {
             } else {
                 Color::from_rgba(0.22, 0.22, 0.26, 0.22)
             };
-            let progress = self.progress.clamp(0.0, 1.0);
             let inner_h = (h - 4.0).max(1.0);
             let hover_frac = hover_pos
                 .filter(|_| self.duration.is_some_and(|d| d > 0.0))
@@ -983,5 +991,62 @@ mod tests {
         assert_eq!(ease_out_cubic(0.0), 0.0);
         assert_eq!(ease_out_cubic(1.0), 1.0);
         assert!(ease_out_cubic(0.5) > 0.5);
+    }
+
+    #[test]
+    fn dragging_the_waveform_seeks_once_on_release() {
+        let mut canvas = WaveformCanvas {
+            song: Some("a".into()),
+            peaks: None,
+            progress: 0.0,
+            duration: Some(100.0),
+            accent: Color::WHITE,
+            enabled: true,
+            loading: false,
+        };
+        let mut state = WaveformState::default();
+        let bounds = Rectangle {
+            x: 0.0,
+            y: 0.0,
+            width: 200.0,
+            height: 24.0,
+        };
+        let press = canvas::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left));
+        let release = canvas::Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left));
+        let moved = |x: f32| {
+            canvas::Event::Mouse(mouse::Event::CursorMoved {
+                position: Point::new(x, 10.0),
+            })
+        };
+        let mut send = |canvas: &WaveformCanvas, event: canvas::Event, x: f32| {
+            canvas
+                .update(
+                    &mut state,
+                    &event,
+                    bounds,
+                    mouse::Cursor::Available(Point::new(x, 10.0)),
+                )
+                .and_then(|action| action.into_inner().0)
+        };
+        let messages: Vec<Message> = [
+            (press.clone(), 20.0),
+            (moved(100.0), 100.0),
+            (moved(150.0), 150.0),
+            (moved(300.0), 300.0),
+            (release.clone(), 300.0),
+        ]
+        .into_iter()
+        .filter_map(|(event, x)| send(&canvas, event, x))
+        .collect();
+        assert_eq!(messages.len(), 1);
+        match &messages[0] {
+            Message::SeekTo(at) => assert!((at - 75.0).abs() < 0.01),
+            other => panic!("unexpected message: {other:?}"),
+        }
+        assert!(send(&canvas, release.clone(), 300.0).is_none());
+
+        send(&canvas, press, 20.0);
+        canvas.song = Some("b".into());
+        assert!(send(&canvas, release, 20.0).is_none());
     }
 }

@@ -1,4 +1,7 @@
 use crate::AppState;
+use crate::config::try_lock_beside;
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+use crate::host::async_runtime::JoinHandle;
 use crate::host::{AppHandle, Manager};
 use crate::mpris::{self, Player};
 use crate::queue::Queue;
@@ -8,6 +11,7 @@ use crate::scrobble::{Engine, Event};
 #[cfg(any(target_os = "linux", target_os = "windows"))]
 use crate::submit::Listen;
 use crate::submit::{self, BATCH, Failure};
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 #[cfg(any(target_os = "linux", target_os = "windows"))]
@@ -65,6 +69,14 @@ pub fn listening(found: &[Player], allowed: impl Fn(&str) -> bool) -> Option<(Tr
         })
 }
 
+fn desktop_turn(dir: &Path) -> PathBuf {
+    dir.join("counting")
+}
+
+pub fn desktop_counts(dir: &Path) -> bool {
+    try_lock_beside(&desktop_turn(dir)).is_err()
+}
+
 static SENDING: AtomicBool = AtomicBool::new(false);
 
 struct SendingGuard;
@@ -75,16 +87,15 @@ impl Drop for SendingGuard {
     }
 }
 
-pub async fn flush_queue(
-    dir: &std::path::Path,
-    server: &Url,
-    token: &str,
-) -> Result<usize, Failure> {
+pub async fn flush_queue(dir: &Path, server: &Url, token: &str) -> Result<usize, Failure> {
     let queue = Queue::new(dir);
     if SENDING.swap(true, Ordering::AcqRel) {
         return Ok(0);
     }
     let _guard = SendingGuard;
+    let Ok(_other_app) = try_lock_beside(&dir.join("sending")) else {
+        return Ok(0);
+    };
     let mut sent = 0usize;
     loop {
         let batch = queue.first(BATCH);
@@ -98,7 +109,7 @@ pub async fn flush_queue(
             Err(Failure::SignedOut) => return Err(Failure::SignedOut),
             Err(Failure::Offline) => return Err(Failure::Offline),
         }
-        if let Err(error) = queue.drop_first(batch.len()) {
+        if let Err(error) = queue.drop_sent(&batch) {
             eprintln!("Couldn't update the waiting listens: {error}");
             return Ok(sent);
         }
@@ -145,9 +156,11 @@ pub fn focus(
 pub async fn run(app: AppHandle) {
     let mut engine = Engine::default();
     let mut last_focus: Option<String> = None;
+    let mut turn: Option<std::fs::File> = None;
     #[cfg(target_os = "linux")]
     let mut connection: Option<zbus::Connection> = None;
     let mut retry_after: Option<Instant> = None;
+    let mut sending: Option<JoinHandle<Result<usize, Failure>>> = None;
     loop {
         tokio::time::sleep(EVERY).await;
         let state = app.state::<AppState>();
@@ -201,6 +214,11 @@ pub async fn run(app: AppHandle) {
             .map(|player| player.snapshot.clone())
             .collect();
         let running = config.sending(now);
+        if !running {
+            turn = None;
+        } else if turn.is_none() {
+            turn = try_lock_beside(&desktop_turn(&state.dir)).ok().flatten();
+        }
         let focused = focus(&found, allowed, last_focus.as_deref());
         last_focus = focused.as_ref().map(|player| player.id.clone());
         state.set_mini(focused.and_then(|player| {
@@ -262,13 +280,12 @@ pub async fn run(app: AppHandle) {
             }
         }
 
-        let due = scrobbled || retry_after.is_none_or(|at| Instant::now() >= at);
-        if due && !state.signed_out() && !queue.is_empty() {
-            match send_waiting(&app).await {
-                Err(Failure::Offline | Failure::Refused(_)) => {
+        if let Some(done) = sending.take_if(|task| task.is_finished()) {
+            match done.await {
+                Ok(Err(Failure::Offline | Failure::Refused(_))) => {
                     retry_after = Some(Instant::now() + RETRY);
                 }
-                Ok(sent) if sent > 0 => {
+                Ok(Ok(sent)) if sent > 0 => {
                     retry_after = None;
                     let app = app.clone();
                     crate::host::async_runtime::spawn(
@@ -277,6 +294,13 @@ pub async fn run(app: AppHandle) {
                 }
                 _ => retry_after = None,
             }
+        }
+        let due = scrobbled || retry_after.is_none_or(|at| Instant::now() >= at);
+        if due && sending.is_none() && !state.signed_out() && !queue.is_empty() {
+            let app = app.clone();
+            sending = Some(crate::host::async_runtime::spawn(async move {
+                send_waiting(&app).await
+            }));
         }
         let signed_out = state.signed_out();
         let now_listening = if running {
@@ -396,6 +420,18 @@ mod tests {
         assert_eq!(focus(&paused, everyone, Some("gone")), None);
         let only_browsers = |id: &str| id != "firefox";
         assert_eq!(focus(&[player("firefox", true)], only_browsers, None), None);
+    }
+
+    #[test]
+    fn native_leaves_counting_to_desktop_while_it_runs() {
+        let dir = std::env::temp_dir().join(format!("soundscape-turn-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        assert!(!desktop_counts(&dir));
+        let turn = try_lock_beside(&desktop_turn(&dir)).unwrap();
+        assert!(desktop_counts(&dir));
+        drop(turn);
+        assert!(!desktop_counts(&dir));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

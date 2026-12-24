@@ -56,6 +56,11 @@ impl App {
                 }
                 Task::none()
             }
+            Message::LateLogin(result) => self.on_late_login(result),
+            Message::RetryKeyring => self.wait_for_keyring(
+                keyring::ask_again(),
+                "Waiting for the keyring. You can also paste a token.",
+            ),
             Message::FlushConfigSave => self.on_flush_config_save(),
             Message::SignInAgain => self.on_sign_in_again(),
             Message::OpenConnectPage => self.on_open_connect_page(),
@@ -157,7 +162,8 @@ impl App {
             Message::RemoveTrackFromPlaylist {
                 playlist_id,
                 song_index,
-            } => self.on_remove_track_from_playlist(playlist_id, song_index),
+                song_id,
+            } => self.on_remove_track_from_playlist(playlist_id, song_index, song_id),
             Message::PlaylistTrackRemoved(result) => self.on_playlist_track_removed(result),
             Message::DismissPlaylistNotice => {
                 self.playlists.notice = None;
@@ -204,6 +210,10 @@ impl App {
                 self.lyrics.user_scroll_until = None;
                 self.send_command(Command::SeekTo(seconds.max(0.0)));
                 self.sync_player_state();
+                if let Some(now) = &mut self.snapshot {
+                    now.time = seconds.max(0.0).min(now.duration.unwrap_or(f64::MAX));
+                    self.snapshot_at = std::time::Instant::now();
+                }
                 let lyric_task = self.sync_lyrics_focus(std::time::Instant::now(), false);
                 let report_task = self.schedule_device_report();
                 Task::batch([lyric_task, report_task])
@@ -505,26 +515,23 @@ impl App {
                 self.local.tab = tab;
                 self.local.selected_album = None;
                 self.local.selected_folder = None;
-                self.local.local_scroll.reset();
-                self.fetch_missing_local_covers()
+                self.show_local_list_from_top()
             }
             Message::LocalFilterChanged(filter) => self.on_local_filter_changed(filter),
             Message::OpenLocalAlbum(artist, album) => {
                 self.local.selected_album = Some((artist, album));
                 self.local.selected_folder = None;
-                self.navigate_to(Screen::LocalFiles, true)
+                self.show_local_list_from_top()
             }
             Message::OpenLocalFolder(folder) => {
                 self.local.selected_folder = Some(folder);
                 self.local.selected_album = None;
-                self.local.local_scroll.reset();
-                self.navigate_to(Screen::LocalFiles, true)
+                self.show_local_list_from_top()
             }
             Message::LocalBackToList => {
                 self.local.selected_album = None;
                 self.local.selected_folder = None;
-                self.local.local_scroll.reset();
-                self.fetch_missing_local_covers()
+                self.show_local_list_from_top()
             }
             Message::LibraryScrolled(offset_y, viewport_h) => {
                 self.on_library_scrolled(offset_y, viewport_h)

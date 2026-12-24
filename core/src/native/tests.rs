@@ -122,8 +122,9 @@ fn streams_through_the_relay_with_full_songs_first() {
     };
     assert!(!downloaded.is_local());
     assert_eq!(source_for(&relay, &downloaded).unwrap().scheme(), "file");
+    let missing = std::env::temp_dir().join("soundscape-nowhere/song.flac");
     let deleted = Track {
-        local_path: Some("/nowhere/song.flac".into()),
+        local_path: Some(missing.display().to_string()),
         ..full.clone()
     };
     assert_eq!(source_for(&relay, &deleted).unwrap(), address);

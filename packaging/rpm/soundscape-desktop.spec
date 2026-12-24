@@ -2,7 +2,7 @@
 %global _lto_cflags %{nil}
 
 Name:           soundscape-desktop
-Version:        0.17.20
+Version:        0.17.21
 Release:        1%{?dist}
 Summary:        Desktop app and scrobbler for your Soundscape server
 
@@ -106,6 +106,9 @@ desktop-file-validate \
 %{_datadir}/icons/hicolor/512x512/apps/io.github.novakr12.SoundscapeDesktop.png
 
 %changelog
+* Thu Dec 24 2026 novakr12 <novakr12@users.noreply.github.com> - 0.17.21-1
+- Scroll smoothly with a touchpad, and with a mouse wheel on 60 Hz screens (0.17.21)
+
 * Wed Dec 23 2026 novakr12 <novakr12@users.noreply.github.com> - 0.17.20-1
 - Make the icon sharper by removing its blurry glow (0.17.20)
 

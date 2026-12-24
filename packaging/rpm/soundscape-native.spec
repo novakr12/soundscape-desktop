@@ -2,7 +2,7 @@
 %global _lto_cflags %{nil}
 
 Name:           soundscape-native
-Version:        0.1.25
+Version:        0.1.26
 Release:        1%{?dist}
 Summary:        Low-RAM native desktop player for Soundscape
 
@@ -88,6 +88,9 @@ desktop-file-validate \
 %{_datadir}/icons/hicolor/512x512/apps/io.github.novakr12.SoundscapeNative.png
 
 %changelog
+* Thu Dec 24 2026 novakr12 <novakr12@users.noreply.github.com> - 0.1.26-1
+- Scroll smoothly with a mouse wheel on 60 Hz screens (0.1.26)
+
 * Wed Dec 23 2026 novakr12 <novakr12@users.noreply.github.com> - 0.1.25-1
 - Make the icon sharper by removing its blurry glow (0.1.25)
 

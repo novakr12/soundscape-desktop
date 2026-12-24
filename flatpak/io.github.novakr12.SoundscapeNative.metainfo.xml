@@ -34,6 +34,11 @@
   <content_rating type="oars-1.1" />
 
   <releases>
+    <release version="0.1.26" date="2026-12-24">
+      <description>
+        <p>Scrolling with a mouse wheel is smoother on 60 Hz screens.</p>
+      </description>
+    </release>
     <release version="0.1.25" date="2026-12-23">
       <description>
         <p>The icon is sharper, without the blurry glow around the line.</p>

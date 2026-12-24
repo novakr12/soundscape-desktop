@@ -14,6 +14,7 @@ const SHORTEST_MS: f32 = 100.0;
 const LONGEST_MS: f32 = 200.0;
 const RAMP_START_PX: f32 = 120.0;
 const RAMP_END_PX: f32 = 480.0;
+const MOST_CATCH_UP: Duration = Duration::from_millis(17);
 const HOVER_PAUSE: Duration = Duration::from_millis(150);
 const WHEEL_NOTIFY_INTERVAL: Duration = Duration::from_secs(1);
 
@@ -25,6 +26,7 @@ pub fn duration_ms(distance: f32) -> f32 {
 #[derive(Debug, Default, Clone, Copy, PartialEq)]
 struct Glide {
     start: Option<Instant>,
+    last: Option<Instant>,
     duration_ms: f32,
     total: f32,
     lead: f32,
@@ -53,12 +55,18 @@ impl Glide {
     }
 
     fn add(&mut self, delta: f32, now: Instant) {
-        let (left, speed) = match self.start {
-            Some(_) => {
-                let u = self.progress(now);
-                (self.total - self.travelled(u), self.speed(u))
-            }
-            None => (0.0, 0.0),
+        let (from, left, speed) = match self.last {
+            Some(last) => (
+                last.max(now - MOST_CATCH_UP),
+                self.total - self.done,
+                self.speed(self.progress(last)),
+            ),
+            None => (now, 0.0, 0.0),
+        };
+        let (left, speed) = if left * delta < 0.0 {
+            (0.0, 0.0)
+        } else {
+            (left, speed)
         };
         let total = left + delta;
         let duration_ms = duration_ms(total);
@@ -69,7 +77,8 @@ impl Glide {
             0.0
         };
         *self = Glide {
-            start: Some(now),
+            start: Some(from),
+            last: Some(from),
             duration_ms,
             total,
             lead,
@@ -81,6 +90,7 @@ impl Glide {
         if self.start.is_none() {
             return 0.0;
         }
+        self.last = self.last.max(Some(now));
         let u = self.progress(now);
         let at = if u >= 1.0 {
             self.total
@@ -485,6 +495,34 @@ mod tests {
         assert!((steps.iter().sum::<f32>() - 192.0).abs() < 0.01);
         assert!(steps.iter().all(|step| *step >= 0.0));
         assert!(steps[6] >= steps[5] * 0.8);
+    }
+
+    #[test]
+    fn notches_between_frames_lose_no_distance() {
+        let mut glide = GlideState::default();
+        let start = Instant::now();
+        let frame = Duration::from_millis(16);
+        glide.add(0.0, 96.0, start);
+        let mut steps = run(&mut glide, start, 4, frame);
+        let resumed = start + frame * 4;
+        glide.add(0.0, 96.0, resumed + Duration::from_millis(13));
+        steps.extend(run(&mut glide, resumed, 60, frame));
+        assert!((steps.iter().sum::<f32>() - 192.0).abs() < 0.01);
+        assert!(steps[4] >= steps[3] * 0.8);
+    }
+
+    #[test]
+    fn a_notch_back_ignores_what_was_left() {
+        let mut glide = GlideState::default();
+        let start = Instant::now();
+        let frame = Duration::from_millis(16);
+        glide.add(0.0, 480.0, start);
+        run(&mut glide, start, 2, frame);
+        let turned = start + frame * 2;
+        glide.add(0.0, -96.0, turned);
+        let steps = run(&mut glide, turned, 60, frame);
+        assert!((steps.iter().sum::<f32>() + 96.0).abs() < 0.01);
+        assert!(steps.iter().all(|step| *step <= 0.0));
     }
 
     #[test]

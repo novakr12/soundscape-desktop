@@ -7,9 +7,9 @@
   const RAMP_START_PX = 120;
   const RAMP_END_PX = 480;
   const IMPULSE_LAUNCH = 2.4;
+  const MOST_CATCH_UP_MS = 17;
   const PAGE_LINES = 40;
-  const TRACKPAD_MAX_GAP_MS = 35;
-  const TRACKPAD_MAX_DELTA_PX = 12;
+  const TRACKPAD_MIN_WHEEL_RATIO = 20;
 
   if (typeof window.__soundscapeSmoothScroll === "undefined") {
     window.__soundscapeSmoothScroll = true;
@@ -26,6 +26,7 @@
   class AxisGlide {
     constructor() {
       this.start = null;
+      this.last = 0;
       this.duration = 0;
       this.total = 0;
       this.lead = 0;
@@ -39,6 +40,7 @@
 
     reset() {
       this.start = null;
+      this.last = 0;
       this.duration = 0;
       this.total = 0;
       this.lead = 0;
@@ -64,14 +66,14 @@
     }
 
     add(delta, now) {
+      const from = this.start === null ? now : Math.max(this.last, now - MOST_CATCH_UP_MS);
       let left = 0;
       let speed = 0;
       if (this.start !== null) {
-        const u = this.progress(now);
-        const remaining = this.total - this.travelled(u);
+        const remaining = this.total - this.done;
         if (remaining * delta >= 0) {
           left = remaining;
-          speed = this.speed(u);
+          speed = this.speed(this.progress(this.last));
         }
       }
       const total = left + delta;
@@ -81,7 +83,8 @@
       const rawLead = Math.abs(carried) > Math.abs(impulse) ? carried : impulse;
       const most = 3 * Math.abs(total);
       const lead = Math.min(most, Math.max(-most, rawLead));
-      this.start = now;
+      this.start = from;
+      this.last = from;
       this.duration = duration;
       this.total = total;
       this.lead = lead;
@@ -90,6 +93,7 @@
 
     tick(now) {
       if (this.start === null) return 0;
+      this.last = Math.max(this.last, now);
       const u = this.progress(now);
       const at = u >= 1 ? this.total : this.travelled(u);
       const moved = at - this.done;
@@ -108,7 +112,6 @@
   const states = new WeakMap();
   const activeTargets = new Set();
   let rafId = 0;
-  let lastWheelAt = -Infinity;
 
   const stopAll = () => {
     for (const target of activeTargets) {
@@ -186,11 +189,12 @@
   const stepAxis = (glide, now) => {
     if (!glide.active() && glide.carry === 0) return 0;
     const delta = glide.tick(now) + glide.carry;
+    if (!glide.active()) {
+      glide.carry = 0;
+      return Math.round(delta);
+    }
     const whole = Math.trunc(delta);
     glide.carry = delta - whole;
-    if (!glide.active() && Math.abs(glide.carry) < 0.01) {
-      glide.carry = 0;
-    }
     return whole;
   };
 
@@ -200,6 +204,7 @@
     for (const target of Array.from(activeTargets)) {
       if (!target.isConnected) {
         activeTargets.delete(target);
+        states.delete(target);
         continue;
       }
       const state = states.get(target);
@@ -270,17 +275,14 @@
         dy = 0;
       }
       if (dx === 0 && dy === 0) return;
+      if (Math.abs(dx) < Math.abs(dy)) dx = 0;
+      else dy = 0;
 
       const now = performance.now();
-      const gap = now - lastWheelAt;
-      lastWheelAt = now;
-      if (
-        event.deltaMode === 0 &&
-        ((event.deltaX !== 0 && event.deltaY !== 0) ||
-          (Math.abs(dx) < TRACKPAD_MAX_DELTA_PX &&
-            Math.abs(dy) < TRACKPAD_MAX_DELTA_PX &&
-            gap < TRACKPAD_MAX_GAP_MS))
-      ) {
+      const wheelRatio =
+        (Math.abs(event.wheelDeltaX) + Math.abs(event.wheelDeltaY)) /
+        (Math.abs(event.deltaX) + Math.abs(event.deltaY));
+      if (wheelRatio > TRACKPAD_MIN_WHEEL_RATIO) {
         stopAll();
         return;
       }

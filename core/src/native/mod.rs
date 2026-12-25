@@ -54,6 +54,7 @@ const LONGEST_STEP_SECONDS: f64 = 2.0;
 const PRELOAD_LEAD_MARGIN_SECONDS: f64 = 8.0;
 const MIN_PRELOAD_LEAD_SECONDS: f64 = 10.0;
 const PRELOAD_WAIT_CUTOFF_SECONDS: f64 = 0.5;
+const MOST_SWITCHING: Duration = Duration::from_secs(1);
 const RELEASE_AFTER: Duration = Duration::from_secs(2 * 60);
 const MOST_FAILURES_IN_A_ROW: u32 = 5;
 const RETRY_EVERY: Duration = Duration::from_secs(5);

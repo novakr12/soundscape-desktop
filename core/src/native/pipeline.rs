@@ -89,6 +89,7 @@ pub(super) fn make_audio_filter(
 pub(super) struct BuiltPlaybin {
     pub(super) playbin: gst::Element,
     pub(super) active: Arc<AtomicBool>,
+    pub(super) switching: Arc<AtomicBool>,
     pub(super) spectrum: Option<gst::Element>,
     pub(super) equalizer: Option<gst::Element>,
 }
@@ -115,7 +116,10 @@ pub(super) fn make_playbin(
     if let Ok(fake) = gst::ElementFactory::make("fakesink").build() {
         playbin.set_property("video-sink", &fake);
     }
-    playbin.connect("source-setup", false, |values| {
+    let switching = Arc::new(AtomicBool::new(false));
+    let switched = switching.clone();
+    playbin.connect("source-setup", false, move |values| {
+        switched.store(false, Ordering::Release);
         if let Ok(source) = values[1].get::<gst::Element>()
             && source.find_property("timeout").is_some()
         {
@@ -125,17 +129,15 @@ pub(super) fn make_playbin(
     });
     let active = Arc::new(AtomicBool::new(true));
     let still = active.clone();
+    let switches = switching.clone();
     let next_queue = queue.clone();
     let next_relay = relay.clone();
     playbin.connect("about-to-finish", false, move |values| {
-        if !still.load(Ordering::Relaxed) {
-            return None;
-        }
         let Ok(playbin) = values[0].get::<gst::Element>() else {
             return None;
         };
         let mut queue = next_queue.locked();
-        if queue.sleep_after_song {
+        if !still.load(Ordering::Relaxed) || queue.sleep_after_song {
             return None;
         }
         if let Some(next) = next_index(queue.at, queue.tracks.len(), &queue.repeat) {
@@ -159,6 +161,7 @@ pub(super) fn make_playbin(
                 .get(next)
                 .and_then(|track| source_for(&next_relay, track))
             {
+                switches.store(true, Ordering::Relaxed);
                 playbin.set_property("uri", uri.as_str());
                 queue.coming = Some(next);
             }
@@ -168,6 +171,7 @@ pub(super) fn make_playbin(
     Ok(BuiltPlaybin {
         playbin,
         active,
+        switching,
         spectrum,
         equalizer: equalizer_element,
     })

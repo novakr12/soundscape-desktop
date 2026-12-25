@@ -166,6 +166,7 @@ pub fn start(
         smooth_bins: Vec::new(),
         levels: Vec::new(),
         active: built.active,
+        switching: built.switching,
         standby: None,
         outgoing: None,
         crossfade: handover.crossfade.max(0.0),

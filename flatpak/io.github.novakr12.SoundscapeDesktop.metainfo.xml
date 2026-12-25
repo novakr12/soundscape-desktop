@@ -98,15 +98,12 @@
   </supports>
 
   <releases>
-    <release version="0.17.22" date="2026-12-24">
+    <release version="0.17.23" date="2026-12-25">
       <description>
         <ul>
-          <li>The player waits when the server is away and goes on at the same place.</li>
-          <li>Music keeps playing when you close the window.</li>
-          <li>Plays that could not be sent yet are kept, also with both apps open.</li>
-          <li>A locked keyring no longer signs you out.</li>
-          <li>The page comes back by itself after a crash.</li>
-          <li>Downloaded songs that were deleted are streamed again.</li>
+          <li>Switching songs fast no longer shows the wrong song or freezes the player.</li>
+          <li>Seeking back at the end of a song stays in that song.</li>
+          <li>The page shows the right song when the server is slow.</li>
         </ul>
       </description>
     </release>

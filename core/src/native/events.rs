@@ -145,12 +145,7 @@ impl Engine {
         if self.released || self.stream_length().is_none() {
             return;
         }
-        let target = gst::ClockTime::from_nseconds((seconds * 1e9) as u64);
-        if self
-            .playbin
-            .seek_simple(gst::SeekFlags::FLUSH | gst::SeekFlags::ACCURATE, target)
-            .is_ok()
-        {
+        if self.seek_stream(seconds) {
             self.seek_when_ready = None;
             self.last = None;
         }

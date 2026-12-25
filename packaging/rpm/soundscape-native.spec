@@ -2,7 +2,7 @@
 %global _lto_cflags %{nil}
 
 Name:           soundscape-native
-Version:        0.1.27
+Version:        0.1.28
 Release:        1%{?dist}
 Summary:        Low-RAM native desktop player for Soundscape
 
@@ -88,6 +88,10 @@ desktop-file-validate \
 %{_datadir}/icons/hicolor/512x512/apps/io.github.novakr12.SoundscapeNative.png
 
 %changelog
+* Fri Dec 25 2026 novakr12 <novakr12@users.noreply.github.com> - 0.1.28-1
+- Switching songs fast no longer shows the wrong song or freezes the player (0.1.28)
+- Seeking back at the end of a song stays in that song (0.1.28)
+
 * Thu Dec 24 2026 novakr12 <novakr12@users.noreply.github.com> - 0.1.27-1
 - The volume control stays visible at every window size (0.1.27)
 - The player waits when the server is away and goes on at the same place (0.1.27)

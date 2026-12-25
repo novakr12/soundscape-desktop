@@ -122,6 +122,7 @@ impl Engine {
             return false;
         }
 
+        self.end_gapless();
         let old_level = {
             let mut queue = self.queue.locked();
             let current = queue.tracks.get(queue.at);
@@ -132,7 +133,6 @@ impl Engine {
             (old_gain, old_by_album)
         };
 
-        self.active.store(false, Ordering::Relaxed);
         let old = std::mem::replace(&mut self.playbin, standby.built.playbin);
         let old_eq = std::mem::replace(&mut self.equalizer_element, standby.built.equalizer);
         self.spectrum_element = standby.built.spectrum;
@@ -143,6 +143,7 @@ impl Engine {
             apply_equalizer(eq, self.equalizer);
         }
         self.active = standby.built.active;
+        self.switching = standby.built.switching;
         self.active.store(true, Ordering::Relaxed);
         self.heard_ahead.clear();
         self.smooth_bins.clear();
@@ -231,13 +232,14 @@ impl Engine {
                 playing_an_album(&queue.tracks, queue.at),
             )
         };
-        self.active.store(false, Ordering::Relaxed);
+        self.end_gapless();
         let old = std::mem::replace(&mut self.playbin, built.playbin);
         let old_eq = std::mem::replace(&mut self.equalizer_element, built.equalizer);
         self.spectrum_element = built.spectrum;
         self.heard_ahead.clear();
         self.smooth_bins.clear();
         self.active = built.active;
+        self.switching = built.switching;
         self.fade_from(old, old_eq, old_level, fade_secs);
         self.load(next, 0.0);
     }

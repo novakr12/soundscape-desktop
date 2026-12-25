@@ -300,9 +300,8 @@ impl Engine {
                 }
             }
             Command::Stop => {
-                self.buffering = false;
                 self.drop_standby();
-                let _ = self.playbin.set_state(gst::State::Null);
+                self.stop_stream();
                 trim_heap();
                 return false;
             }

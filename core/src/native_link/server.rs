@@ -4,6 +4,10 @@ pub(super) static LAST_REPORT: Mutex<Option<String>> = Mutex::new(None);
 
 pub(super) static RUN_WAKE: tokio::sync::Notify = tokio::sync::Notify::const_new();
 
+static REPORTING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+static REPORT_WAITING: AtomicBool = AtomicBool::new(false);
+
 pub(super) static VOLUME_SAVE: AtomicU64 = AtomicU64::new(0);
 
 pub(super) static EQ_SAVE: AtomicU64 = AtomicU64::new(0);
@@ -88,6 +92,11 @@ pub(super) fn save_equalizer_later(app: &AppHandle, eq: Equalizer) {
 }
 
 pub async fn report_to_server(app: &AppHandle) {
+    if REPORT_WAITING.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    let _one_at_a_time = REPORTING.lock().await;
+    REPORT_WAITING.store(false, Ordering::Release);
     if !wanted(app) {
         return;
     }
@@ -247,7 +256,8 @@ pub async fn run(app: AppHandle) {
         if let (true, Some(now)) = (due, now) {
             since_heartbeat = Duration::ZERO;
             told = now;
-            report_to_server(&app).await;
+            let app = app.clone();
+            async_runtime::spawn(async move { report_to_server(&app).await });
         }
         tokio::select! {
             _ = tokio::time::sleep(if active(&app) || wanted(&app) { EVERY } else { IDLE_EVERY }) => {}

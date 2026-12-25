@@ -171,7 +171,8 @@ pub fn shutdown() {}
 pub async fn run(app: AppHandle) {
     windows_smtc::start(app.clone());
     let mut wait = IDLE;
-    let mut last_cover: Option<(String, Option<windows_smtc::Thumbnail>)> = None;
+    let mut cover: Option<(String, Option<windows_smtc::Thumbnail>)> = None;
+    let mut fetching: Option<(String, CoverTask)> = None;
     loop {
         tokio::select! {
             _ = tokio::time::sleep(wait) => {}
@@ -181,30 +182,41 @@ pub async fn run(app: AppHandle) {
         let preview = read(&app).await;
         wait = next_wait(preview.as_ref());
         app.state::<crate::AppState>().set_preview(preview.clone());
-        let thumb = match preview.as_ref().and_then(|p| p.cover.clone()) {
-            Some(url) => match &last_cover {
-                Some((prev_url, prev_thumb)) if *prev_url == url => prev_thumb.clone(),
-                _ => {
-                    let thumb = match crate::mini::picture(&app, &url).await {
-                        Some(bytes) => tokio::task::spawn_blocking(move || {
-                            windows_smtc::make_thumbnail(&bytes)
-                        })
-                        .await
-                        .ok()
-                        .flatten(),
-                        None => None,
-                    };
-                    last_cover = Some((url, thumb.clone()));
-                    thumb
-                }
-            },
-            None => {
-                last_cover = None;
-                None
+        if let Some((url, task)) = fetching.take_if(|(_, task)| task.is_finished()) {
+            cover = Some((url, task.await.ok().flatten()));
+        }
+        let wanted = preview.as_ref().and_then(|p| p.cover.clone());
+        if cover.as_ref().map(|(url, _)| url) != wanted.as_ref() {
+            cover = None;
+        }
+        if let Some(url) = wanted
+            && cover.is_none()
+            && fetching.as_ref().is_none_or(|(asked, _)| *asked != url)
+        {
+            let task = crate::host::async_runtime::spawn(fetch_cover(app.clone(), url.clone()));
+            if let Some((_, old)) = fetching.replace((url, task)) {
+                old.abort();
             }
-        };
-        windows_smtc::publish(preview, thumb);
+        }
+        windows_smtc::publish(preview, cover.as_ref().and_then(|(_, thumb)| thumb.clone()));
     }
+}
+
+#[cfg(target_os = "windows")]
+type CoverTask = tokio::task::JoinHandle<Option<windows_smtc::Thumbnail>>;
+
+#[cfg(target_os = "windows")]
+async fn fetch_cover(app: AppHandle, url: String) -> Option<windows_smtc::Thumbnail> {
+    let bytes = crate::mini::picture(&app, &url).await;
+    let thumb = match bytes {
+        Some(bytes) => tokio::task::spawn_blocking(move || windows_smtc::make_thumbnail(&bytes))
+            .await
+            .ok()
+            .flatten(),
+        None => None,
+    };
+    poke();
+    thumb
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "windows")))]

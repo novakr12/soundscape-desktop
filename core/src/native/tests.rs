@@ -1186,3 +1186,96 @@ fn a_song_first_reached_during_an_outage_is_reported_and_counted() {
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+fn songs_on_disk(dir: &std::path::Path, count: usize) -> Vec<Track> {
+    std::fs::create_dir_all(dir).unwrap();
+    (0..count)
+        .map(|i| {
+            let path = dir.join(format!("{i}.wav"));
+            std::fs::write(&path, silent_wav(8000 * (8 + i as u32))).unwrap();
+            let mut song = track(&format!("S{i}"), None);
+            song.duration = Some(8.0 + i as f64);
+            song.local_path = Some(path.to_string_lossy().into_owned());
+            song
+        })
+        .collect()
+}
+
+#[test]
+fn skipping_while_the_next_song_is_prepared_plays_the_chosen_one() {
+    let dir = std::env::temp_dir().join(format!("soundscape-skipping-{}", std::process::id()));
+    let songs = songs_on_disk(&dir, 12);
+    let workers: Vec<_> = (0..8u64)
+        .map(|n| {
+            let songs = songs.clone();
+            std::thread::spawn(move || {
+                let mut problems: Vec<String> = Vec::new();
+                let server = Url::parse("http://127.0.0.1:9").unwrap();
+                let player = start(
+                    server,
+                    String::new(),
+                    playing_from(songs.clone(), 0, 0.0),
+                    Box::new(|_, _| {}),
+                )
+                .unwrap();
+                if !shows(&player, |now| now.playing && !now.loading && now.time > 0.1) {
+                    return problems;
+                }
+                let mut at = 0usize;
+                for round in 0..20u64 {
+                    player.send(Command::SeekTo(songs[at].duration.unwrap() - 1.0));
+                    std::thread::sleep(Duration::from_micros(
+                        3000 + (round * 7919 + n * 1013) % 12000,
+                    ));
+                    at = (at + 5) % 11;
+                    player.send(Command::JumpAt(at));
+                    std::thread::sleep(Duration::from_millis(400));
+                    let right = (0..40).any(|_| {
+                        std::thread::sleep(Duration::from_millis(50));
+                        player.snapshot().is_some_and(|now| {
+                            now.track.title == songs[at].title && now.duration == songs[at].duration
+                        })
+                    });
+                    if !right {
+                        problems.push(format!("{} was not shown", songs[at].title));
+                    }
+                }
+                player.send(Command::Stop);
+                problems
+            })
+        })
+        .collect();
+    let mut problems = Vec::new();
+    for worker in workers {
+        problems.extend(worker.join().unwrap());
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(problems.is_empty(), "{problems:?}");
+}
+
+#[test]
+fn seeking_back_near_the_end_stays_in_the_same_song() {
+    let dir = std::env::temp_dir().join(format!("soundscape-seek-back-{}", std::process::id()));
+    let songs = songs_on_disk(&dir, 2);
+    let server = Url::parse("http://127.0.0.1:9").unwrap();
+    let player = start(
+        server,
+        String::new(),
+        playing_from(songs, 0, 0.0),
+        Box::new(|_, _| {}),
+    )
+    .unwrap();
+    if !shows(&player, |now| now.playing && !now.loading && now.time > 0.1) {
+        let _ = std::fs::remove_dir_all(&dir);
+        return;
+    }
+    player.send(Command::SeekTo(7.0));
+    std::thread::sleep(Duration::from_millis(200));
+    player.send(Command::SeekTo(3.0));
+    let stayed = shows(&player, |now| {
+        now.track.title == "S0" && !now.loading && (3.3..6.0).contains(&now.time)
+    });
+    player.send(Command::Stop);
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(stayed, "seeking back left the song");
+}

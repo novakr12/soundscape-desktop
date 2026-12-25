@@ -69,6 +69,7 @@ pub(super) struct Engine {
     pub(super) seek_target: std::cell::Cell<Option<(f64, Instant)>>,
     pub(super) last_shown: std::cell::Cell<f64>,
     pub(super) active: Arc<AtomicBool>,
+    pub(super) switching: Arc<AtomicBool>,
     pub(super) standby: Option<Standby>,
     pub(super) outgoing: Option<Outgoing>,
     pub(super) crossfade: f64,
@@ -158,6 +159,27 @@ impl Engine {
         }
     }
 
+    pub(super) fn end_gapless(&self) {
+        {
+            let _queue = self.queue.locked();
+            self.active.store(false, Ordering::Relaxed);
+        }
+        let began = Instant::now();
+        while self.switching.load(Ordering::Acquire) && began.elapsed() < MOST_SWITCHING {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        self.switching.store(false, Ordering::Relaxed);
+        let _ = self.playbin.property::<Option<String>>("current-uri");
+    }
+
+    pub(super) fn stop_stream(&mut self) {
+        self.end_gapless();
+        let _ = self.playbin.set_state(gst::State::Null);
+        self.queue.locked().coming = None;
+        self.active.store(true, Ordering::Relaxed);
+        self.buffering = false;
+    }
+
     pub(super) fn load(&mut self, at: usize, time: f64) {
         self.drop_standby();
         self.seek_target.set(None);
@@ -165,7 +187,6 @@ impl Engine {
         let Some(uri) = ({
             let mut queue = self.queue.locked();
             queue.at = at;
-            queue.coming = None;
             queue
                 .tracks
                 .get(at)
@@ -173,8 +194,7 @@ impl Engine {
         }) else {
             return;
         };
-        let _ = self.playbin.set_state(gst::State::Null);
-        self.buffering = false;
+        self.stop_stream();
         self.heard_ahead.clear();
         self.smooth_bins.clear();
         let uri = if time > 0.5 {
@@ -205,8 +225,7 @@ impl Engine {
     fn reload_at(&mut self, pos: f64) {
         self.drop_standby();
         let uri = {
-            let mut queue = self.queue.locked();
-            queue.coming = None;
+            let queue = self.queue.locked();
             queue
                 .tracks
                 .get(queue.at)
@@ -215,8 +234,7 @@ impl Engine {
         let Some(uri) = uri else {
             return;
         };
-        let _ = self.playbin.set_state(gst::State::Null);
-        self.buffering = false;
+        self.stop_stream();
         self.heard_ahead.clear();
         self.smooth_bins.clear();
         self.playbin
@@ -281,21 +299,28 @@ impl Engine {
         self.smooth_bins.clear();
         self.seek_target.set(Some((seconds, Instant::now())));
         self.last = None;
-        if self.still_converting() {
+        self.end_gapless();
+        if self.queue.locked().coming.is_some() || self.still_converting() {
             self.reload_at(seconds);
             self.publish();
             return;
         }
         self.publish();
-        let target = gst::ClockTime::from_nseconds((seconds * 1e9) as u64);
-        if self
-            .playbin
-            .seek_simple(gst::SeekFlags::FLUSH | gst::SeekFlags::ACCURATE, target)
-            .is_err()
-        {
+        if !self.seek_stream(seconds) {
             self.seek_when_ready = Some(seconds);
         }
         self.seek_target.set(Some((seconds, Instant::now())));
+    }
+
+    pub(super) fn seek_stream(&self, seconds: f64) -> bool {
+        self.end_gapless();
+        let target = gst::ClockTime::from_nseconds((seconds * 1e9) as u64);
+        let sought = self
+            .playbin
+            .seek_simple(gst::SeekFlags::FLUSH | gst::SeekFlags::ACCURATE, target)
+            .is_ok();
+        self.active.store(true, Ordering::Relaxed);
+        sought
     }
 
     fn still_converting(&self) -> bool {
@@ -332,11 +357,9 @@ impl Engine {
         {
             let mut queue = self.queue.locked();
             queue.at = at.min(queue.tracks.len().saturating_sub(1));
-            queue.coming = None;
         }
         self.drop_standby();
-        let _ = self.playbin.set_state(gst::State::Null);
-        self.buffering = false;
+        self.stop_stream();
         self.released = true;
         self.resume_time = time;
         self.last_shown.set(time);
@@ -441,13 +464,11 @@ impl Engine {
 
     pub(super) fn park(&mut self, next: Option<usize>) {
         if let Some(next) = next {
-            let mut queue = self.queue.locked();
-            queue.at = next;
-            queue.coming = None;
+            self.queue.locked().at = next;
         }
         self.want_playing = false;
         self.outage = None;
-        let _ = self.playbin.set_state(gst::State::Null);
+        self.stop_stream();
         self.released = true;
         self.resume_time = 0.0;
         self.last_shown.set(0.0);

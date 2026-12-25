@@ -2,7 +2,7 @@
 %global _lto_cflags %{nil}
 
 Name:           soundscape-desktop
-Version:        0.17.22
+Version:        0.17.23
 Release:        1%{?dist}
 Summary:        Desktop app and scrobbler for your Soundscape server
 
@@ -106,6 +106,11 @@ desktop-file-validate \
 %{_datadir}/icons/hicolor/512x512/apps/io.github.novakr12.SoundscapeDesktop.png
 
 %changelog
+* Fri Dec 25 2026 novakr12 <novakr12@users.noreply.github.com> - 0.17.23-1
+- Switching songs fast no longer shows the wrong song or freezes the player (0.17.23)
+- Seeking back at the end of a song stays in that song (0.17.23)
+- The page shows the right song when the server is slow (0.17.23)
+
 * Thu Dec 24 2026 novakr12 <novakr12@users.noreply.github.com> - 0.17.22-1
 - The player waits when the server is away and goes on at the same place (0.17.22)
 - Music keeps playing when you close the window (0.17.22)

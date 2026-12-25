@@ -1,6 +1,6 @@
 [package]
 name = "soundscape-window"
-version = "0.17.22"
+version = "0.17.23"
 edition = "2024"
 publish = false
 

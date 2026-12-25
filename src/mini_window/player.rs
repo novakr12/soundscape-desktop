@@ -121,6 +121,7 @@ impl Player {
         let art = view.art.clone();
         if view.title != self.view.title || view.kind != self.view.kind {
             self.seek_hold = None;
+            self.dragging = None;
         }
         if view.title != self.view.title
             || view.artist != self.view.artist

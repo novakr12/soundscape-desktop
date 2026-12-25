@@ -1,4 +1,8 @@
-# Soundscape Desktop
+<p align="center">
+  <img src="icons/icon.svg" width="96" alt="Soundscape Desktop logo">
+</p>
+
+<h1 align="center">Soundscape Desktop</h1>
 
 Desktop apps for [Soundscape](https://github.com/novakr12/soundscape) on Linux and Windows:
 

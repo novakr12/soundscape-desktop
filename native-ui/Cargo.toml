@@ -46,7 +46,7 @@ ksni = { version = "0.3", default-features = false, features = ["tokio"] }
 winresource = "0.1"
 
 [target.'cfg(target_os = "windows")'.dependencies]
-tray-icon = { version = "0.27", default-features = false }
+tray-icon = { version = "0.28", default-features = false }
 muda = { version = "0.22", default-features = false }
 windows-sys = { version = "0.61", features = [
   "Win32_System_Threading",

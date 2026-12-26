@@ -1,9 +1,11 @@
-//! Legacy WebView shell for Soundscape Desktop (GTK 4 + WebKitGTK 6.0 on Linux,
-//! WebView2 on Windows).
+//! Desktop WebView host window for Soundscape Desktop: a GTK 4 + WebKitGTK 6.0 (Linux)
+//! or WebView2 (Windows) shell that renders the full Soundscape web UI — stats, recaps,
+//! friends, listening parties, and server settings — with a floating mini player and
+//! MPRIS/SMTC scrobbling.
 //!
-//! This crate is in **maintenance-only** mode: it receives bug fixes and security
-//! fixes, but no new UI features. New desktop UI work belongs in `native-ui/`
-//! (Soundscape Native), which is the primary desktop client.
+//! Soundscape Desktop and Soundscape Native (`native-ui/`, the iced player without a
+//! browser engine) are two active, complementary desktop clients that share the same
+//! core crates.
 
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 

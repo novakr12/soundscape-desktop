@@ -55,6 +55,102 @@ rectangle.
 `merge_large` is private, so the crate's public API is unchanged — nothing else in the workspace
 needs to know about the patch.
 
+## Upstream PR template
+
+Ready to paste into [`iced-rs/iced`](https://github.com/iced-rs/iced) (against the `0.14` series of
+`tiny-skia`). The diff applies from the `iced_tiny_skia` crate directory (`tiny_skia/` in the
+upstream repository) with `git apply -p1` and touches only `src/window/compositor.rs`.
+
+### Diff
+
+```diff
+--- a/src/window/compositor.rs
++++ b/src/window/compositor.rs
+@@ -194,7 +194,10 @@ pub fn present(
+         surface.layer_stack.push_front(renderer.layers().to_vec());
+         surface.background_color = background_color;
+ 
+-        let damage = damage::group(damage, Rectangle::with_size(viewport.logical_size()));
++        let damage = merge_large(
++            damage::group(damage, Rectangle::with_size(viewport.logical_size())),
++            viewport.logical_size(),
++        );
+ 
+         let mut pixels = tiny_skia::PixmapMut::from_bytes(
+             bytemuck::cast_slice_mut(&mut buffer),
+@@ -263,3 +266,34 @@ pub fn screenshot(
+         },
+     )
+ }
++
++fn merge_large(damage: Vec<Rectangle>, window: Size) -> Vec<Rectangle> {
++    let area: f32 = damage.iter().map(|r| r.width * r.height).sum();
++    match damage.split_first() {
++        Some((first, rest)) if !rest.is_empty() && area > window.width * window.height * 0.35 => {
++            vec![rest.iter().fold(*first, |all, r| all.union(r))]
++        }
++        _ => damage,
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use crate::core::Point;
++
++    #[test]
++    fn merges_only_repaints_that_cover_much_of_the_window() {
++        let window = Size::new(100.0, 100.0);
++        let small = vec![Rectangle::new(Point::ORIGIN, Size::new(10.0, 10.0)); 3];
++        assert_eq!(merge_large(small.clone(), window), small);
++        let big = vec![
++            Rectangle::new(Point::ORIGIN, Size::new(60.0, 40.0)),
++            Rectangle::new(Point::new(20.0, 50.0), Size::new(70.0, 30.0)),
++        ];
++        assert_eq!(
++            merge_large(big, window),
++            vec![Rectangle::new(Point::ORIGIN, Size::new(90.0, 80.0))]
++        );
++    }
++}
+```
+
+### PR summary
+
+> **Title:** `iced_tiny_skia`: coalesce large damage regions into a single blit
+>
+> **Body:**
+>
+> When a repaint touches much of the window (theme switch, full-window redraw, resize, large
+> image/frame updates), `damage::diff` / `damage::group` can still return many overlapping
+> rectangles. Rasterizing them one by one costs more than a single full-size blit, so this
+> collapses the whole damage list into one union rectangle once the damaged area exceeds 35% of
+> the window area:
+>
+> ```rust
+> fn merge_large(damage: Vec<Rectangle>, window: Size) -> Vec<Rectangle> {
+>     let area: f32 = damage.iter().map(|r| r.width * r.height).sum();
+>     match damage.split_first() {
+>         Some((first, rest)) if !rest.is_empty() && area > window.width * window.height * 0.35 => {
+>             vec![rest.iter().fold(*first, |all, r| all.union(r))]
+>         }
+>         _ => damage,
+>     }
+> }
+> ```
+>
+> - Only kicks in when there are at least two rectangles *and* the summed damaged area is over 35%
+>   of the window, so small/partial repaints are untouched (see the new
+>   `merges_only_repaints_that_cover_much_of_the_window` unit test).
+> - `merge_large` is private: no public API change, no allocation beyond the `Vec` that is already
+>   being built, and the returned rectangle is a conservative superset of the damage, so it is
+>   always correct to draw.
+> - Motivation: on CPU-rendered (tiny-skia) backends, a full-window-theme change or a video-like
+>   repaint was measurably slower than one full-size blit with `iced` 0.14.1.
+>
+> Happy to adjust the threshold (0.35), name, or make it a `damage::merge_large` helper next to
+> `damage::group` if you would prefer it live in the `damage` module.
+
 ## Why it is vendored in-tree
 
 - **Offline builds**: the Flatpak manifest (`flatpak/io.github.novakr12.SoundscapeNative.yml`), the

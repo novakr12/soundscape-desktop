@@ -268,8 +268,18 @@ impl App {
         if !keep_radio {
             self.stop_radio();
         }
-        let pos = position.min(tracks.len() - 1);
-        match self.start_player(self.handover(tracks.to_vec(), pos)) {
+        let mut pos = position.min(tracks.len() - 1);
+        let mut tracks = tracks.to_vec();
+        let shuffle = !keep_radio && self.shuffle_is_on();
+        if shuffle {
+            tracks.rotate_left(pos);
+            pos = 0;
+        }
+        let handover = Handover {
+            shuffle,
+            ..self.handover(tracks, pos)
+        };
+        match self.start_player(handover) {
             Ok(()) => {
                 self.status_error = None;
                 self.persist_queue();
@@ -433,6 +443,13 @@ impl App {
         }
 
         Task::batch(tasks)
+    }
+
+    fn shuffle_is_on(&self) -> bool {
+        self.player
+            .as_ref()
+            .and_then(|player| player.saved_state(""))
+            .is_some_and(|queue| queue.shuffle)
     }
 
     fn handover(&self, tracks: Vec<Track>, position: usize) -> Handover {

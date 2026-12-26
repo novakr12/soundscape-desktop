@@ -731,3 +731,96 @@ fn remote_commands_change_the_right_songs_and_ignore_impossible_ones() {
     test.send(received(vec![RemoteCommand::Jump { ahead: 2 }]));
     test.wait_for(|app| app.queue_position == 3);
 }
+
+const ALBUM: [&str; 20] = [
+    "s00", "s01", "s02", "s03", "s04", "s05", "s06", "s07", "s08", "s09", "s10", "s11", "s12",
+    "s13", "s14", "s15", "s16", "s17", "s18", "s19",
+];
+
+fn shuffle_on(app: &App) -> bool {
+    app.snapshot.as_ref().is_some_and(|now| now.shuffle)
+}
+
+#[test]
+fn shuffle_stays_on_for_the_next_album_and_turning_it_off_restores_its_order() {
+    let mut test = TestApp::start();
+    test.send(Message::PlayTracks(songs(&["a", "b"]), 0));
+    test.send(Message::ToggleShuffle);
+    test.wait_for(shuffle_on);
+
+    let mut rest = ALBUM;
+    rest.rotate_left(3);
+    for _ in 0..2 {
+        test.send(Message::PlayTracks(songs(&ALBUM), 3));
+        assert_eq!(test.queue()[0], "s03");
+        assert_eq!(test.app.queue_position, 0);
+        assert_ne!(test.queue(), rest);
+        let mut sorted = test.queue();
+        sorted.sort_unstable();
+        assert_eq!(sorted, ALBUM);
+    }
+
+    test.wait_for(shuffle_on);
+    test.send(Message::ToggleShuffle);
+    test.wait_for(|app| ids(&app.queue_tracks) == rest);
+    test.wait_for(|app| app.snapshot.is_some() && !shuffle_on(app));
+
+    test.send(Message::PlayTracks(songs(&ALBUM), 3));
+    assert_eq!(test.queue(), ALBUM);
+    assert_eq!(test.app.queue_position, 3);
+}
+
+#[test]
+fn a_shuffled_album_is_the_same_after_a_restart() {
+    let mut test = TestApp::start();
+    test.send(Message::PlayTracks(songs(&["a", "b"]), 0));
+    test.send(Message::ToggleShuffle);
+    test.wait_for(shuffle_on);
+    test.send(Message::PlayTracks(songs(&ALBUM), 0));
+    test.wait_for(shuffle_on);
+    let order: Vec<String> = test.queue().iter().map(|id| id.to_string()).collect();
+
+    drop(test.app.quit_app());
+    test.restart();
+    assert_eq!(test.queue(), order);
+
+    test.wait_for(shuffle_on);
+    test.send(Message::ToggleShuffle);
+    test.wait_for(|app| ids(&app.queue_tracks) == ALBUM);
+}
+
+#[test]
+fn a_radio_and_a_queue_from_another_device_keep_their_order() {
+    let mut test = TestApp::start();
+    test.send(Message::PlayTracks(songs(&["a", "b"]), 0));
+    test.send(Message::ToggleShuffle);
+    test.wait_for(shuffle_on);
+    test.send(Message::RemoteCommandsReceived {
+        commands: vec![RemoteCommand::Take {
+            tracks: ALBUM
+                .iter()
+                .map(|id| HandedTrack::from_native(&song(id)))
+                .collect(),
+            position: 0,
+            time: 0.0,
+            playing: false,
+        }],
+        report_if_empty: false,
+    });
+    assert_eq!(test.queue(), ALBUM);
+
+    test.send(Message::ToggleShuffle);
+    test.wait_for(shuffle_on);
+    let seed = RadioSeed::Artist {
+        artist_id: "a".into(),
+        name: "Artist".into(),
+    };
+    test.send(Message::StartRadio(seed.clone()));
+    test.send(Message::RadioStarted {
+        generation: test.app.radio.generation,
+        seed,
+        result: Ok(songs(&ALBUM).to_vec()),
+    });
+    assert_eq!(test.queue(), ALBUM);
+    test.wait_for(|app| app.snapshot.is_some() && !shuffle_on(app));
+}

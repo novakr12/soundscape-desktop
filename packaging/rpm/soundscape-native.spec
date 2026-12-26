@@ -2,7 +2,7 @@
 %global _lto_cflags %{nil}
 
 Name:           soundscape-native
-Version:        0.1.30
+Version:        0.1.31
 Release:        1%{?dist}
 Summary:        Low-RAM native desktop player for Soundscape
 
@@ -95,6 +95,9 @@ desktop-file-validate \
 %{_datadir}/icons/hicolor/512x512/apps/io.github.novakr12.SoundscapeNative.png
 
 %changelog
+* Sat Dec 26 2026 novakr12 <novakr12@users.noreply.github.com> - 0.1.31-1
+- Shuffle stays on when you play another album, playlist or list (0.1.31)
+
 * Sat Dec 26 2026 novakr12 <novakr12@users.noreply.github.com> - 0.1.30-1
 - The song, album, shuffle or radio you chose last is the one that plays, even when the server is slow (0.1.30)
 - A download you remove while it finishes stays removed (0.1.30)

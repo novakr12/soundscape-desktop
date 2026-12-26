@@ -1,0 +1,8 @@
+abi <abi/4.0>,
+include <tunables/global>
+
+profile soundscape-window /usr/bin/soundscape-window flags=(unconfined) {
+  userns,
+
+  include if exists <local/soundscape-window>
+}

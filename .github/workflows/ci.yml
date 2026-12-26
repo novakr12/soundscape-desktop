@@ -57,6 +57,8 @@ jobs:
           tar -tzf "dist/linux/soundscape-desktop-${version}-x86_64-linux.tar.gz" >/dev/null
       - name: Check that the installed apps start
         run: |
+          dpkg-deb --fsys-tarfile dist/linux/soundscape-desktop_*.deb | sudo tar -x -C / ./etc/apparmor.d/soundscape-window
+          sudo apparmor_parser -r /etc/apparmor.d/soundscape-window
           bash packaging/deb/check-start.sh dist/linux/soundscape-desktop_*.deb "Connect to Soundscape" soundscape-desktop
           bash packaging/deb/check-start.sh dist/linux/soundscape-native_*.deb Soundscape soundscape-native
           rm -rf dist/linux

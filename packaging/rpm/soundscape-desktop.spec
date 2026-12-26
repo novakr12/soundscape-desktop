@@ -2,7 +2,7 @@
 %global _lto_cflags %{nil}
 
 Name:           soundscape-desktop
-Version:        0.17.23
+Version:        0.17.24
 Release:        1%{?dist}
 Summary:        Desktop app and scrobbler for your Soundscape server
 
@@ -106,6 +106,9 @@ desktop-file-validate \
 %{_datadir}/icons/hicolor/512x512/apps/io.github.novakr12.SoundscapeDesktop.png
 
 %changelog
+* Sat Dec 26 2026 novakr12 <novakr12@users.noreply.github.com> - 0.17.24-1
+- The app opens on Ubuntu 24.04 and newer, where it used to close at startup (0.17.24)
+
 * Fri Dec 25 2026 novakr12 <novakr12@users.noreply.github.com> - 0.17.23-1
 - Switching songs fast no longer shows the wrong song or freezes the player (0.17.23)
 - Seeking back at the end of a song stays in that song (0.17.23)

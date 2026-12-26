@@ -2,7 +2,7 @@
 %global _lto_cflags %{nil}
 
 Name:           soundscape-native
-Version:        0.1.29
+Version:        0.1.30
 Release:        1%{?dist}
 Summary:        Low-RAM native desktop player for Soundscape
 
@@ -95,13 +95,13 @@ desktop-file-validate \
 %{_datadir}/icons/hicolor/512x512/apps/io.github.novakr12.SoundscapeNative.png
 
 %changelog
-* Sat Dec 26 2026 novakr12 <novakr12@users.noreply.github.com> - 0.1.29-1
-- The song, album, shuffle or radio you chose last is the one that plays, even when the server is slow (0.1.29)
-- A download you remove while it finishes stays removed (0.1.29)
-- Adding a song to a playlist no longer closes the list you opened for another song (0.1.29)
-- Playing an album from search shows an error when the server fails (0.1.29)
-- Your latest queue is always the one that comes back after a restart (0.1.29)
-- Packages now list every window library the app needs, so it also starts on a minimal system (0.1.29)
+* Sat Dec 26 2026 novakr12 <novakr12@users.noreply.github.com> - 0.1.30-1
+- The song, album, shuffle or radio you chose last is the one that plays, even when the server is slow (0.1.30)
+- A download you remove while it finishes stays removed (0.1.30)
+- Adding a song to a playlist no longer closes the list you opened for another song (0.1.30)
+- Playing an album from search shows an error when the server fails (0.1.30)
+- Your latest queue is always the one that comes back after a restart (0.1.30)
+- Packages now list every window library the app needs, so it also starts on a minimal system (0.1.30)
 
 * Fri Dec 25 2026 novakr12 <novakr12@users.noreply.github.com> - 0.1.28-1
 - Switching songs fast no longer shows the wrong song or freezes the player (0.1.28)

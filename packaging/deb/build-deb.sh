@@ -90,6 +90,10 @@ fi
 bash "$repo_root/packaging/linux/stage-files.sh" "$target" "$build_dir" "$stage_dir" "$pkg_name"
 
 install -d "$stage_dir/DEBIAN"
+if [ "$target" = desktop ]; then
+  install -Dm644 "$script_dir/soundscape-window.apparmor" "$stage_dir/etc/apparmor.d/soundscape-window"
+  echo /etc/apparmor.d/soundscape-window > "$stage_dir/DEBIAN/conffiles"
+fi
 installed_size="$(du -sk "$stage_dir" | awk '{print $1}')"
 
 cat > "$stage_dir/DEBIAN/control" <<EOF
@@ -112,6 +116,10 @@ for hook in postinst postrm; do
   cat > "$stage_dir/DEBIAN/$hook" <<'EOF'
 #!/bin/sh
 set -e
+profile=/etc/apparmor.d/soundscape-window
+if [ "$1" = configure ] && [ -f "$profile" ] && [ -f /etc/apparmor.d/abi/4.0 ]; then
+  apparmor_parser -r "$profile" >/dev/null 2>&1 || true
+fi
 if command -v update-desktop-database >/dev/null 2>&1; then
   update-desktop-database -q /usr/share/applications || true
 fi

@@ -165,6 +165,14 @@ impl App {
                     .checked_sub(1)
                     .is_some_and(|at| job.tracks[at].track_id == track.track_id)
         });
+        if !is_active {
+            if let Ok((file_name, _)) = result
+                && !self.offline.store.contains_track(&track.track_id)
+            {
+                let _ = std::fs::remove_file(self.offline.store.dir().join(file_name));
+            }
+            return Task::none();
+        }
         let recorded = match result {
             Ok((file_name, bytes)) => {
                 if let Err(err) = self.offline.store.record_track(*track, file_name, bytes) {
@@ -175,16 +183,10 @@ impl App {
                 }
             }
             Err(err) => {
-                if is_active {
-                    self.offline.status = Some(err);
-                }
+                self.offline.status = Some(err);
                 false
             }
         };
-
-        if !is_active {
-            return Task::none();
-        }
 
         if let Some(job) = self.offline.job.as_mut() {
             if recorded {

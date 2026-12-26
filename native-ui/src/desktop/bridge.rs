@@ -172,6 +172,37 @@ impl DesktopBridge {
         }
     }
 
+    #[cfg(test)]
+    pub fn idle() -> Self {
+        Self {
+            rx: mpsc::channel().1,
+            discord: Arc::default(),
+            scrobbler: Arc::new(Mutex::new(ScrobblerSettings {
+                dir: PathBuf::new(),
+                enabled: false,
+                players: BTreeMap::new(),
+                fixes: Vec::new(),
+                server: None,
+                token: None,
+            })),
+            scrobble_status: Arc::default(),
+            pending_listens: Arc::default(),
+            flush_nudge: Arc::default(),
+            #[cfg(target_os = "linux")]
+            shared: Arc::default(),
+            #[cfg(target_os = "linux")]
+            relay: None,
+            #[cfg(target_os = "linux")]
+            tray_handle: Arc::default(),
+            #[cfg(target_os = "linux")]
+            dbus_conn: Arc::default(),
+            #[cfg(any(target_os = "linux", target_os = "windows"))]
+            last_tray: TraySummary::default(),
+            #[cfg(any(target_os = "linux", target_os = "windows"))]
+            last_mpris: None,
+        }
+    }
+
     pub fn set_discord(&self, enabled: bool, app_id: Option<String>) {
         let mut guard = self.discord.locked();
         guard.enabled = enabled;

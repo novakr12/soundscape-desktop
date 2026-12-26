@@ -2,10 +2,17 @@ name: CI
 
 on:
   push:
+    branches: ["**"]
   pull_request:
+  workflow_call:
+    inputs:
+      tests_only:
+        description: "Skip the Flatpak and installer artifacts that the release builds itself"
+        type: boolean
+        default: true
 
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -48,6 +55,10 @@ jobs:
           dpkg-deb --info "dist/linux/soundscape-native_${native_version}_amd64.deb"
           dpkg-deb --contents "dist/linux/soundscape-native_${native_version}_amd64.deb"
           tar -tzf "dist/linux/soundscape-desktop-${version}-x86_64-linux.tar.gz" >/dev/null
+      - name: Check that the installed apps start
+        run: |
+          bash packaging/deb/check-start.sh dist/linux/soundscape-desktop_*.deb "Connect to Soundscape" soundscape-desktop
+          bash packaging/deb/check-start.sh dist/linux/soundscape-native_*.deb Soundscape soundscape-native
           rm -rf dist/linux
 
   metadata:
@@ -82,6 +93,7 @@ jobs:
 
   flatpak:
     name: Flatpak
+    if: ${{ !inputs.tests_only }}
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     container:
@@ -115,6 +127,7 @@ jobs:
 
   flatpak-native:
     name: Flatpak (Native)
+    if: ${{ !inputs.tests_only }}
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     container:
@@ -214,6 +227,7 @@ jobs:
           Get-Item "dist\windows\soundscape-desktop-*-x86_64-setup.exe"
           Get-Item "dist\windows\soundscape-native-*-x86_64-setup.exe"
       - uses: actions/upload-artifact@v7
+        if: ${{ !inputs.tests_only }}
         with:
           name: windows-ci-artifacts
           retention-days: 7

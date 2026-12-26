@@ -10,7 +10,27 @@ use soundscape_core::media::Preview;
 use soundscape_core::native::{self, Command, Handover, Player, SleepRequest, Snapshot, Track};
 use soundscape_core::submit::{self, Listen};
 use soundscape_core::{keyring, native_link, scrobble};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
+
+#[derive(Default)]
+pub(super) struct QueueSaves {
+    newest: AtomicU64,
+    writing: Mutex<()>,
+}
+
+impl QueueSaves {
+    pub(super) fn next(&self) -> u64 {
+        self.newest.fetch_add(1, Ordering::Relaxed) + 1
+    }
+
+    pub(super) fn write_if_newest(&self, number: u64, write: impl FnOnce()) {
+        let _writing = self.writing.lock().unwrap_or_else(PoisonError::into_inner);
+        if self.newest.load(Ordering::Relaxed) == number {
+            write();
+        }
+    }
+}
 
 pub(super) fn track_meta_stale(
     current_track_id: Option<&str>,
@@ -94,12 +114,21 @@ impl App {
         self.update(Message::PlayTracks(tracks, 0))
     }
 
+    pub(super) fn next_play_request(&mut self) -> u64 {
+        if self.radio.starting {
+            self.radio.starting = false;
+            self.radio.generation = self.radio.generation.wrapping_add(1);
+        }
+        self.nav.play_shuffle_when_loaded = false;
+        self.playback.play_request = self.playback.play_request.wrapping_add(1);
+        self.playback.play_request
+    }
+
     pub(super) fn on_play_folder_node(&mut self, node: String) -> Task<Message> {
         let (Some(server_url), Some(tok)) = (self.server.clone(), self.token.clone()) else {
             return Task::none();
         };
-        self.playback.play_request = self.playback.play_request.wrapping_add(1);
-        let request = self.playback.play_request;
+        let request = self.next_play_request();
         let target = node.clone();
         Task::perform(
             async move { (node, api::fetch_library(&server_url, &tok, &target).await) },
@@ -235,7 +264,7 @@ impl App {
         if tracks.is_empty() {
             return Task::none();
         }
-        self.playback.play_request = self.playback.play_request.wrapping_add(1);
+        self.next_play_request();
         if !keep_radio {
             self.stop_radio();
         }
@@ -270,7 +299,7 @@ impl App {
         self.lyrics.reset_track(None, LyricsState::Idle);
         self.covers.pin(None);
         self.sync_dynamic_accent();
-        native_link::clear_saved_queue(&self.dir);
+        self.forget_saved_queue();
         self.schedule_device_report()
     }
 
@@ -535,8 +564,12 @@ impl App {
         };
         if let Some(saved) = player.saved_state(server_url.as_str()) {
             let dir = self.dir.clone();
+            let saves = self.queue_saves.clone();
+            let number = saves.next();
             tokio::task::spawn_blocking(move || {
-                let _ = native_link::save_saved_queue(&dir, &saved);
+                saves.write_if_newest(number, || {
+                    let _ = native_link::save_saved_queue(&dir, &saved);
+                });
             });
         }
     }
@@ -546,8 +579,17 @@ impl App {
             return;
         };
         if let Some(saved) = player.saved_state(server_url.as_str()) {
-            let _ = native_link::save_saved_queue(&self.dir, &saved);
+            let number = self.queue_saves.next();
+            self.queue_saves.write_if_newest(number, || {
+                let _ = native_link::save_saved_queue(&self.dir, &saved);
+            });
         }
+    }
+
+    pub(super) fn forget_saved_queue(&self) {
+        let number = self.queue_saves.next();
+        self.queue_saves
+            .write_if_newest(number, || native_link::clear_saved_queue(&self.dir));
     }
 
     pub(super) fn push_settings(&self) {
@@ -770,6 +812,7 @@ impl App {
                 if native_tracks.is_empty() {
                     return Task::none();
                 }
+                self.next_play_request();
                 self.stop_radio();
                 let pos = position.min(native_tracks.len() - 1);
                 let handover = Handover {

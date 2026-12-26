@@ -2,7 +2,7 @@
 %global _lto_cflags %{nil}
 
 Name:           soundscape-native
-Version:        0.1.28
+Version:        0.1.29
 Release:        1%{?dist}
 Summary:        Low-RAM native desktop player for Soundscape
 
@@ -26,6 +26,13 @@ Requires:       gstreamer1
 Requires:       gstreamer1-plugins-base
 Requires:       gstreamer1-plugins-good
 Requires:       hicolor-icon-theme
+Requires:       libX11
+Requires:       libX11-xcb
+Requires:       libXcursor
+Requires:       libXi
+Requires:       libxkbcommon
+Requires:       libxkbcommon-x11
+Requires:       libwayland-client
 
 Recommends:     gstreamer1-plugins-bad-free
 Recommends:     gstreamer1-plugins-ugly-free
@@ -88,6 +95,14 @@ desktop-file-validate \
 %{_datadir}/icons/hicolor/512x512/apps/io.github.novakr12.SoundscapeNative.png
 
 %changelog
+* Sat Dec 26 2026 novakr12 <novakr12@users.noreply.github.com> - 0.1.29-1
+- The song, album, shuffle or radio you chose last is the one that plays, even when the server is slow (0.1.29)
+- A download you remove while it finishes stays removed (0.1.29)
+- Adding a song to a playlist no longer closes the list you opened for another song (0.1.29)
+- Playing an album from search shows an error when the server fails (0.1.29)
+- Your latest queue is always the one that comes back after a restart (0.1.29)
+- Packages now list every window library the app needs, so it also starts on a minimal system (0.1.29)
+
 * Fri Dec 25 2026 novakr12 <novakr12@users.noreply.github.com> - 0.1.28-1
 - Switching songs fast no longer shows the wrong song or freezes the player (0.1.28)
 - Seeking back at the end of a song stays in that song (0.1.28)

@@ -4,7 +4,7 @@ use crate::desktop::ExternalScrobbleStatus;
 use iced::Task;
 use soundscape_core::host::async_runtime;
 use soundscape_core::queue::change_account;
-use soundscape_core::{keyring, native_link, server};
+use soundscape_core::{keyring, server};
 use std::sync::Arc;
 use url::Url;
 
@@ -262,7 +262,7 @@ impl App {
             });
         }
         keyring::save(&self.config, &self.dir, self.in_keyring);
-        native_link::clear_saved_queue(&self.dir);
+        self.forget_saved_queue();
         exit_fs_task
     }
 }

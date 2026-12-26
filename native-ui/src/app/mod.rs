@@ -18,6 +18,8 @@ mod queue;
 mod radio;
 mod settings;
 mod state;
+#[cfg(test)]
+mod tests;
 mod theater;
 mod types;
 mod update;
@@ -102,6 +104,7 @@ pub struct App {
     status_error: Option<String>,
     signed_out: bool,
     save_counter: u32,
+    queue_saves: Arc<playback::QueueSaves>,
     saved_queue_state: Option<playback::QueueState>,
     config_save_task: Option<iced::task::Handle>,
     devices: DeviceSyncState,
@@ -129,9 +132,86 @@ impl App {
     pub fn boot() -> (Self, Task<Message>) {
         let dir = soundscape_core::config_dir()
             .unwrap_or_else(|| std::env::temp_dir().join(soundscape_core::IDENTIFIER));
-        let (mut config, in_keyring, late_login) =
+        let (config, in_keyring, late_login) =
             async_runtime::block_on(keyring::settle(&dir, Config::load(&dir)));
+        let desktop = DesktopBridge::start(
+            dir.clone(),
+            config.icon_accent,
+            config.discord,
+            config.discord_app_id.clone(),
+            config.scrobbling,
+            config.players.clone(),
+            config.fixes.clone(),
+        );
+        let mut app = Self::new(dir, config, in_keyring, desktop);
+        let start_hidden = std::env::args().any(|arg| arg == autostart::BACKGROUND_FLAG);
+        app.window.hidden_to_tray = start_hidden;
 
+        let mut tasks = Vec::new();
+        if let (Some(server_url), Some(tok)) = (app.server.clone(), app.token.clone()) {
+            app.nav.page_loading = true;
+            let boot_server = server_url.clone();
+            let boot_token = tok.clone();
+            tasks.push(Task::perform(
+                async move { api::fetch_library(&boot_server, &boot_token, "albums:added").await },
+                |res| Message::LibraryLoaded("albums:added".into(), res),
+            ));
+            let pl_server = server_url.clone();
+            let pl_token = tok.clone();
+            tasks.push(Task::perform(
+                async move { api::fetch_library(&pl_server, &pl_token, "playlists").await },
+                Message::SidebarPlaylistsLoaded,
+            ));
+            let lib_server = server_url.clone();
+            let lib_token = tok.clone();
+            tasks.push(Task::perform(
+                async move { api::fetch_library(&lib_server, &lib_token, "libraries").await },
+                Message::SidebarLibrariesLoaded,
+            ));
+            let dev_server = server_url.clone();
+            let dev_token = tok.clone();
+            tasks.push(Task::perform(
+                async move { api::fetch_devices(&dev_server, &dev_token).await },
+                Message::DevicesLoaded,
+            ));
+            let today_server = server_url.clone();
+            let today_token = tok.clone();
+            tasks.push(Task::perform(
+                async move { today::fetch(&today_server, &today_token).await.ok() },
+                Message::TodayLoaded,
+            ));
+            let friends_server = server_url.clone();
+            let friends_token = tok;
+            tasks.push(Task::perform(
+                async move {
+                    friends::fetch(&friends_server, &friends_token)
+                        .await
+                        .unwrap_or_default()
+                },
+                Message::FriendsLoaded,
+            ));
+            tasks.extend(app.restore_queue());
+            tasks.push(app.send_device_report());
+        }
+
+        if let Some(login) = late_login {
+            tasks.push(app.wait_for_keyring(
+                login,
+                "Couldn't open the keyring yet. Unlock it, or paste a token.",
+            ));
+        }
+
+        if !app.config.local_dirs.is_empty() {
+            tasks.push(app.rescan_local_files());
+        }
+
+        if !start_hidden {
+            tasks.push(app.open_window());
+        }
+        (app, Task::batch(tasks))
+    }
+
+    fn new(dir: PathBuf, mut config: Config, in_keyring: bool, desktop: DesktopBridge) -> Self {
         let device_id = match config
             .native_device_id
             .clone()
@@ -162,22 +242,11 @@ impl App {
             .map(Equalizer::from_saved)
             .unwrap_or_default();
         let dark = soundscape_core::theme::chosen_dark(config.theme.as_deref()).unwrap_or(true);
-        let start_hidden = std::env::args().any(|arg| arg == autostart::BACKGROUND_FLAG);
         let discord_app_id_input = config.discord_app_id.clone().unwrap_or_default();
-        let desktop = DesktopBridge::start(
-            dir.clone(),
-            config.icon_accent,
-            config.discord,
-            config.discord_app_id.clone(),
-            config.scrobbling,
-            config.players.clone(),
-            config.fixes.clone(),
-        );
         let initial_accent_hex = config.icon_accent.unwrap_or(DEFAULT_ACCENT);
         let brand_logo = brand_logo(config.icon_accent, 1.0);
 
-        let mut app = Self {
-            dir: dir.clone(),
+        Self {
             setup: SetupState {
                 server: config.server.clone().unwrap_or_default(),
                 token: String::new(),
@@ -266,7 +335,7 @@ impl App {
                 width: window_width,
                 height: window_height,
                 size_dirty: false,
-                hidden_to_tray: start_hidden,
+                hidden_to_tray: false,
                 id: None,
                 fullscreen: false,
                 mini: false,
@@ -277,6 +346,7 @@ impl App {
             status_error: None,
             signed_out: false,
             save_counter: 0,
+            queue_saves: Arc::default(),
             saved_queue_state: None,
             config_save_task: None,
             devices: DeviceSyncState {
@@ -302,73 +372,11 @@ impl App {
             update_check: UpdateCheckState::Idle,
             desktop,
             in_keyring,
-            server: server.clone(),
-            token: token.clone(),
+            dir,
+            server,
+            token,
             config,
-        };
-
-        let mut tasks = Vec::new();
-        if let (Some(server_url), Some(tok)) = (server, token) {
-            app.nav.page_loading = true;
-            let boot_server = server_url.clone();
-            let boot_token = tok.clone();
-            tasks.push(Task::perform(
-                async move { api::fetch_library(&boot_server, &boot_token, "albums:added").await },
-                |res| Message::LibraryLoaded("albums:added".into(), res),
-            ));
-            let pl_server = server_url.clone();
-            let pl_token = tok.clone();
-            tasks.push(Task::perform(
-                async move { api::fetch_library(&pl_server, &pl_token, "playlists").await },
-                Message::SidebarPlaylistsLoaded,
-            ));
-            let lib_server = server_url.clone();
-            let lib_token = tok.clone();
-            tasks.push(Task::perform(
-                async move { api::fetch_library(&lib_server, &lib_token, "libraries").await },
-                Message::SidebarLibrariesLoaded,
-            ));
-            let dev_server = server_url.clone();
-            let dev_token = tok.clone();
-            tasks.push(Task::perform(
-                async move { api::fetch_devices(&dev_server, &dev_token).await },
-                Message::DevicesLoaded,
-            ));
-            let today_server = server_url.clone();
-            let today_token = tok.clone();
-            tasks.push(Task::perform(
-                async move { today::fetch(&today_server, &today_token).await.ok() },
-                Message::TodayLoaded,
-            ));
-            let friends_server = server_url.clone();
-            let friends_token = tok;
-            tasks.push(Task::perform(
-                async move {
-                    friends::fetch(&friends_server, &friends_token)
-                        .await
-                        .unwrap_or_default()
-                },
-                Message::FriendsLoaded,
-            ));
-            tasks.extend(app.restore_queue());
-            tasks.push(app.send_device_report());
         }
-
-        if let Some(login) = late_login {
-            tasks.push(app.wait_for_keyring(
-                login,
-                "Couldn't open the keyring yet. Unlock it, or paste a token.",
-            ));
-        }
-
-        if !app.config.local_dirs.is_empty() {
-            tasks.push(app.rescan_local_files());
-        }
-
-        if !start_hidden {
-            tasks.push(app.open_window());
-        }
-        (app, Task::batch(tasks))
     }
 
     fn window_settings(&self) -> window::Settings {

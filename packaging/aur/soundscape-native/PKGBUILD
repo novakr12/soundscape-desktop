@@ -1,5 +1,5 @@
 pkgname=soundscape-native
-pkgver=0.1.28
+pkgver=0.1.29
 pkgrel=1
 pkgdesc='Low-RAM native desktop player for Soundscape'
 arch=('x86_64' 'aarch64')
@@ -9,6 +9,12 @@ depends=(
   'glibc'
   'gcc-libs'
   'glib2'
+  'libx11'
+  'libxcursor'
+  'libxi'
+  'libxkbcommon'
+  'libxkbcommon-x11'
+  'wayland'
   'gstreamer'
   'gst-plugins-base'
   'gst-plugins-good'

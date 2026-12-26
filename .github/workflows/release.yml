@@ -13,6 +13,10 @@ permissions:
   contents: read
 
 jobs:
+  tests:
+    name: Tests
+    uses: ./.github/workflows/ci.yml
+
   notes:
     name: Check the version and write the notes
     runs-on: ubuntu-24.04
@@ -147,7 +151,7 @@ jobs:
 
   publish:
     name: Publish the release
-    needs: [notes, flatpak, linux-deb, windows]
+    needs: [tests, notes, flatpak, linux-deb, windows]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:

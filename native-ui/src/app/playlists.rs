@@ -217,10 +217,12 @@ impl App {
         playlist_name: String,
         result: Result<Option<String>, ApiError>,
     ) -> Task<Message> {
-        self.playlists.picker_busy = false;
+        let picker_waiting = std::mem::take(&mut self.playlists.picker_busy);
         match result {
             Ok(playlist_id) => {
-                self.close_playlist_picker();
+                if picker_waiting {
+                    self.close_playlist_picker();
+                }
                 self.set_playlist_notice(format!("Added to {playlist_name}"));
                 self.refresh_after_playlist_mutation(playlist_id.as_deref())
             }
@@ -228,7 +230,7 @@ impl App {
                 if err.is_signed_out() {
                     self.signed_out = true;
                 }
-                if self.playlists.picker_track.is_some() {
+                if picker_waiting {
                     self.playlists.picker_error = Some(err.message().to_string());
                 } else {
                     self.set_playlist_notice(err.message());

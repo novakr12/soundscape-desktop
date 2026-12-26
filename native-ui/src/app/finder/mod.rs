@@ -70,6 +70,7 @@ impl App {
                 if err.is_signed_out() {
                     self.signed_out = true;
                 }
+                self.status_error = Some(err.message().to_string());
                 Task::none()
             }
         }
@@ -275,7 +276,7 @@ impl App {
                         return Task::none();
                     };
                     if action == FinderAction::Play {
-                        self.playback.play_request = self.playback.play_request.wrapping_add(1);
+                        self.next_play_request();
                     }
                     let request = self.playback.play_request;
                     Task::perform(

@@ -34,6 +34,18 @@
   <content_rating type="oars-1.1" />
 
   <releases>
+    <release version="0.1.29" date="2026-12-26">
+      <description>
+        <ul>
+          <li>The song, album, shuffle or radio you chose last is the one that plays, even when the server is slow.</li>
+          <li>A download you remove while it finishes stays removed.</li>
+          <li>Adding a song to a playlist no longer closes the list you opened for another song.</li>
+          <li>Playing an album from search shows an error when the server fails.</li>
+          <li>Your latest queue is always the one that comes back after a restart.</li>
+          <li>Packages now list every window library the app needs, so it also starts on a minimal system.</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.1.28" date="2026-12-25">
       <description>
         <ul>

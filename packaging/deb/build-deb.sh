@@ -60,7 +60,7 @@ arch="$(deb_arch)"
 case "$target" in
   native)
     pkg_name="soundscape-native"
-    depends="libc6, libglib2.0-0t64 | libglib2.0-0, libgstreamer1.0-0, gstreamer1.0-plugins-base, gstreamer1.0-plugins-good, hicolor-icon-theme"
+    depends="libc6, libglib2.0-0t64 | libglib2.0-0, libgstreamer1.0-0, gstreamer1.0-plugins-base, gstreamer1.0-plugins-good, libx11-6, libx11-xcb1, libxcursor1, libxi6, libxkbcommon0, libxkbcommon-x11-0, libwayland-client0, hicolor-icon-theme"
     recommends="gstreamer1.0-plugins-bad, gstreamer1.0-plugins-ugly, gstreamer1.0-libav, gstreamer1.0-pulseaudio | gstreamer1.0-pipewire"
     short_desc="Low-RAM native desktop player for Soundscape"
     long_desc=$' Lightweight native Rust music player for your Soundscape and Navidrome library,\n rendered on the GPU with iced without embedding a browser.'

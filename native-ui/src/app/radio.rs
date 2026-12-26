@@ -71,6 +71,7 @@ impl App {
             self.status_error = Some("Connect to Soundscape first.".into());
             return Task::none();
         };
+        self.next_play_request();
         self.radio.generation = self.radio.generation.wrapping_add(1);
         let generation = self.radio.generation;
         self.radio.starting = true;

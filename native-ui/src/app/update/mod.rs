@@ -110,6 +110,9 @@ impl App {
             }
             Message::LoadNode(node) => {
                 self.reset_finder();
+                if node == SHUFFLE_NODE {
+                    self.next_play_request();
+                }
                 self.nav.play_shuffle_when_loaded = node == SHUFFLE_NODE;
                 self.navigate_to(Screen::Library(node), true)
             }

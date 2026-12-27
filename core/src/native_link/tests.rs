@@ -30,6 +30,7 @@ fn asks_for_more_songs_only_near_the_end_with_autoplay_on() {
         up_next: (0..left).map(|at| track(&format!("next{at}"))).collect(),
         server_unreachable: false,
         songs_failed: false,
+        transcoding: None,
     };
     assert!(needs_more(&snapshot(0, "off"), true));
     assert!(needs_more(&snapshot(2, "off"), true));
@@ -115,6 +116,7 @@ fn reports_like_the_phone_does() {
         up_next: vec![track("b")],
         server_unreachable: false,
         songs_failed: false,
+        transcoding: None,
     };
     let report: Value =
         serde_json::from_str(&report_json("abcdefgh12", "Desktop app", Some(&now), 0.8)).unwrap();
@@ -291,6 +293,7 @@ fn tells_the_server_when_something_changes() {
         up_next: Vec::new(),
         server_unreachable: false,
         songs_failed: false,
+        transcoding: None,
     };
     let later = Snapshot {
         time: 15.0,
@@ -302,6 +305,11 @@ fn tells_the_server_when_something_changes() {
         ..now.clone()
     };
     assert_ne!(change_key(Some(&now)), change_key(Some(&loading)));
+    let transcoding = Snapshot {
+        transcoding: Some("FLAC 1024 to Opus 160 kbps".into()),
+        ..now.clone()
+    };
+    assert_ne!(change_key(Some(&now)), change_key(Some(&transcoding)));
     let sleeping = Snapshot {
         sleep: Some(SleepSnapshot::AfterSong),
         ..now.clone()

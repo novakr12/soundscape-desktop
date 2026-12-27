@@ -1031,7 +1031,10 @@ fn fake_server(status: u16) -> FakeServer {
                 } else {
                     (format!("200 OK\r\nContent-Length: {total}"), &sound[..])
                 };
-                let kind = "Content-Type: audio/x-wav\r\nConnection: close";
+                let mut kind = "Content-Type: audio/x-wav\r\nConnection: close".to_string();
+                if asked.contains("flac") {
+                    kind.push_str("\r\nX-Soundscape-Transcoding: FLAC 1024 to Opus 160 kbps");
+                }
                 let _ = write!(stream, "HTTP/1.1 {head}\r\n{kind}\r\n\r\n");
                 let sent = if cut {
                     body.len().min(80_000)
@@ -1087,6 +1090,35 @@ fn an_outage_keeps_the_song_and_continues_when_the_server_answers() {
         && !shown.loading
         && shown.time > 20.0));
     assert_eq!(player.queue_position(), 1);
+}
+
+#[test]
+fn shows_what_the_server_transcodes_for_the_playing_song() {
+    let server = fake_server(200);
+    let mut songs = named(&["flac", "small", "flac"]);
+    songs[2].local_path = Some("/deleted/download.flac".into());
+    let handover = playing_from(songs, 0, 0.0);
+    let player = start(
+        server.address.clone(),
+        String::new(),
+        handover,
+        Box::new(|_, _| {}),
+    )
+    .unwrap();
+    let playing = |at: usize, transcoding: Option<&str>| {
+        shows(&player, |shown| {
+            player.queue_position() == at
+                && !shown.loading
+                && shown.time > 0.1
+                && shown.transcoding.as_deref() == transcoding
+        })
+    };
+    let label = Some("FLAC 1024 to Opus 160 kbps");
+    assert!(playing(0, label));
+    player.send(Command::Next);
+    assert!(playing(1, None));
+    player.send(Command::Next);
+    assert!(playing(2, label));
 }
 
 #[test]

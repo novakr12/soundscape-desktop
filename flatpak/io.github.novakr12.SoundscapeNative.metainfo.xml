@@ -34,6 +34,13 @@
   <content_rating type="oars-1.1" />
 
   <releases>
+    <release version="0.1.32" date="2026-12-27">
+      <description>
+        <ul>
+          <li>The now playing view shows what is transcoded, such as FLAC 1024 to Opus 160 kbps.</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.1.31" date="2026-12-26">
       <description>
         <ul>

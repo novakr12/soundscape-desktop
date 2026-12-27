@@ -166,6 +166,7 @@ pub struct Snapshot {
     pub up_next: Vec<Track>,
     pub server_unreachable: bool,
     pub songs_failed: bool,
+    pub transcoding: Option<String>,
 }
 
 pub fn command_for(action: &str, seconds: f64) -> Option<Command> {

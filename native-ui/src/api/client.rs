@@ -476,6 +476,7 @@ pub async fn report_device(
                     artist: t.artist.clone(),
                 })
                 .collect(),
+            transcoding: s.transcoding.clone(),
         }
     } else {
         DeviceState {
@@ -489,6 +490,7 @@ pub async fn report_device(
             repeat: None,
             sleep: None,
             up_next: Vec::new(),
+            transcoding: None,
         }
     };
     let payload = serde_json::json!({

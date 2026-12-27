@@ -177,6 +177,7 @@ pub type ChangeKey = (
     String,
     i64,
     Option<String>,
+    Option<String>,
     Vec<String>,
 );
 
@@ -195,6 +196,7 @@ pub fn change_key(snapshot: Option<&Snapshot>) -> Option<ChangeKey> {
             ),
             (now.volume * 100.0).round() as i64,
             sleep_key(now.sleep.as_ref()),
+            now.transcoding.clone(),
             now.up_next
                 .iter()
                 .map(|next| next.track_id.clone())

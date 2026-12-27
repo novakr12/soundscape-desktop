@@ -304,6 +304,8 @@ pub struct DeviceState {
     pub sleep: Option<DeviceSleep>,
     #[serde(default)]
     pub up_next: Vec<DeviceUpNext>,
+    #[serde(default)]
+    pub transcoding: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]

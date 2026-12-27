@@ -2,7 +2,7 @@
 %global _lto_cflags %{nil}
 
 Name:           soundscape-native
-Version:        0.1.31
+Version:        0.1.32
 Release:        1%{?dist}
 Summary:        Low-RAM native desktop player for Soundscape
 
@@ -95,6 +95,9 @@ desktop-file-validate \
 %{_datadir}/icons/hicolor/512x512/apps/io.github.novakr12.SoundscapeNative.png
 
 %changelog
+* Sun Dec 27 2026 novakr12 <novakr12@users.noreply.github.com> - 0.1.32-1
+- The now playing view shows what is transcoded, such as FLAC 1024 to Opus 160 kbps (0.1.32)
+
 * Sat Dec 26 2026 novakr12 <novakr12@users.noreply.github.com> - 0.1.31-1
 - Shuffle stays on when you play another album, playlist or list (0.1.31)
 

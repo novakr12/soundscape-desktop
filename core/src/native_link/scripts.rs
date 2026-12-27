@@ -116,6 +116,7 @@ pub fn report_json(id: &str, name: &str, snapshot: Option<&Snapshot>, volume: f6
             "repeat": REPEAT_MODES.contains(&now.repeat.as_str()).then_some(now.repeat.as_str()),
             "shuffle": now.shuffle,
             "sleep": sleep_json(now.sleep.as_ref()),
+            "transcoding": now.transcoding,
             "upNext": now
                 .up_next
                 .iter()
@@ -134,6 +135,7 @@ pub fn report_json(id: &str, name: &str, snapshot: Option<&Snapshot>, volume: f6
             "repeat": null,
             "shuffle": null,
             "sleep": null,
+            "transcoding": null,
             "upNext": [],
         }),
     };

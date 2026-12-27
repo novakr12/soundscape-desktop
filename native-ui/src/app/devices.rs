@@ -582,6 +582,7 @@ mod tests {
                 repeat: None,
                 sleep: None,
                 up_next: Vec::new(),
+                transcoding: None,
             },
             at,
         }

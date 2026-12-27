@@ -1,5 +1,6 @@
 use crate::submit::Failure;
 use soundscape_protocol::Locked;
+use std::collections::HashMap;
 #[cfg(not(target_os = "windows"))]
 use std::io::Read;
 use std::sync::atomic::{AtomicU8, Ordering};
@@ -13,6 +14,7 @@ use url::Url;
 
 const LONGEST_HEAD: usize = 16 * 1024;
 const SONG_LIMIT: Duration = Duration::from_secs(50);
+const PREPARE: &str = "bytes=0-0";
 const HEALTH_LIMIT: Duration = Duration::from_secs(3);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -22,6 +24,7 @@ pub enum Trouble {
 }
 
 type LastTrouble = Arc<Mutex<Option<Trouble>>>;
+type Transcoding = Arc<Mutex<HashMap<String, String>>>;
 
 #[derive(Clone, Debug)]
 pub struct Relay {
@@ -35,6 +38,7 @@ struct RelayInner {
     stop: watch::Sender<bool>,
     quality: AtomicU8,
     trouble: LastTrouble,
+    transcoding: Transcoding,
 }
 
 impl Drop for RelayInner {
@@ -335,6 +339,7 @@ async fn serve(
     token: String,
     secret: String,
     trouble: LastTrouble,
+    transcoding: Transcoding,
 ) {
     let Some(asked) = read_head(&mut stream)
         .await
@@ -392,6 +397,13 @@ async fn serve(
             .and_then(|value| value.to_str().ok())
             .map(str::to_string)
     };
+    if !is_cover && asked.range.as_deref() != Some(PREPARE) {
+        let mut known = transcoding.locked();
+        match header("x-soundscape-transcoding") {
+            Some(text) => known.insert(asked.id, text),
+            None => known.remove(&asked.id),
+        };
+    }
     let kind = header("content-type").unwrap_or_else(|| "application/octet-stream".into());
     let head = if is_cover {
         response_head(200, &kind, None, upstream.content_length())
@@ -445,6 +457,8 @@ impl Relay {
         let (stop, mut stopped) = watch::channel(false);
         let trouble = LastTrouble::default();
         let last_trouble = trouble.clone();
+        let transcoding = Transcoding::default();
+        let known_transcoding = transcoding.clone();
         let _guard = crate::host::async_runtime::runtime().enter();
         let listener = TcpListener::from_std(listener).map_err(|error| error.to_string())?;
         crate::host::async_runtime::spawn(async move {
@@ -468,8 +482,9 @@ impl Relay {
                         let token = token.clone();
                         let secret = expected.clone();
                         let trouble = last_trouble.clone();
+                        let transcoding = known_transcoding.clone();
                         tokio::spawn(async move {
-                            serve(stream, server, token, secret, trouble).await;
+                            serve(stream, server, token, secret, trouble, transcoding).await;
                         });
                     }
                 }
@@ -482,6 +497,7 @@ impl Relay {
                 stop,
                 quality: AtomicU8::new(0),
                 trouble,
+                transcoding,
             }),
         })
     }
@@ -500,6 +516,10 @@ impl Relay {
 
     pub fn trouble(&self) -> Option<Trouble> {
         *self.inner.trouble.locked()
+    }
+
+    pub fn transcoding(&self, id: &str) -> Option<String> {
+        self.inner.transcoding.locked().get(id).cloned()
     }
 
     pub fn set_quality(&self, quality: u8) {
@@ -525,7 +545,7 @@ impl Relay {
         crate::host::async_runtime::spawn(async move {
             let _ = crate::server::client()
                 .get(song)
-                .header("range", "bytes=0-0")
+                .header("range", PREPARE)
                 .send()
                 .await;
         });

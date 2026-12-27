@@ -1042,6 +1042,7 @@ pub(super) mod tests {
             up_next: Vec::new(),
             server_unreachable: false,
             songs_failed: false,
+            transcoding: None,
         }
     }
 

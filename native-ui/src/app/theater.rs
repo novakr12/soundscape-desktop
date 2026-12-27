@@ -189,6 +189,11 @@ impl App {
                 .on_press(Message::OpenSong(snapshot.track.clone())),
                 artist_album,
             ]
+            .push(snapshot.transcoding.as_ref().map(|transcoding| {
+                text(format!("Transcoding {transcoding}"))
+                    .size(12)
+                    .color(muted)
+            }))
             .spacing(4)
             .width(Fill),
             motion::pop(

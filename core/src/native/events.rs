@@ -255,6 +255,10 @@ impl Engine {
                 .collect(),
             server_unreachable,
             songs_failed: self.songs_failed,
+            transcoding: self
+                .relay
+                .transcoding(track.song_id.as_deref().unwrap_or(&track.track_id))
+                .filter(|_| path_on_disk(track).is_none()),
         };
         drop(queue);
         let mut shown = self.shown.locked();

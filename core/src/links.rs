@@ -3,7 +3,7 @@ use crate::host::AppHandle;
 use std::collections::HashMap;
 use url::Url;
 #[cfg(target_os = "linux")]
-use zbus::zvariant::Value;
+use zbus::Variant;
 
 pub use soundscape_protocol::same_window_script;
 
@@ -14,7 +14,7 @@ pub fn openable(target: &Url) -> bool {
 #[cfg(target_os = "linux")]
 async fn through_portal(target: &str) -> zbus::Result<()> {
     let connection = crate::bus::session().await?;
-    let options: HashMap<&str, Value<'_>> = HashMap::new();
+    let options: HashMap<&str, Variant<'_>> = HashMap::new();
     connection
         .call_method(
             Some("org.freedesktop.portal.Desktop"),

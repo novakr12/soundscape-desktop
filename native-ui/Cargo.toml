@@ -14,7 +14,6 @@ iced = { version = "0.14", default-features = false, features = [
   "image-without-codecs",
   "crisp",
   "fira-sans",
-  "linux-theme-detection",
   "x11",
   "wayland",
   "advanced",
@@ -39,8 +38,8 @@ features = ["dx12"]
 
 [target.'cfg(target_os = "linux")'.dependencies]
 libc = "0.2"
-zbus = { version = "5", default-features = false, features = ["tokio"] }
-ksni = { version = "0.3", default-features = false, features = ["tokio"] }
+zbus = { version = "6.9", default-features = false, features = ["proxy", "service", "tokio"] }
+ksni = { version = "0.4", default-features = false, features = ["tokio"] }
 
 [target.'cfg(target_os = "windows")'.build-dependencies]
 winresource = "0.1"

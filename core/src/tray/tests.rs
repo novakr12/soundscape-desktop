@@ -127,7 +127,7 @@ fn labels(items: &[MenuItem<super::SoundscapeTray>]) -> Vec<String> {
         .map(|item| match item {
             MenuItem::Standard(item) => item.label.clone(),
             MenuItem::Checkmark(item) => item.label.clone(),
-            MenuItem::SubMenu(item) => item.label.clone(),
+            MenuItem::Submenu(item) => item.label.clone(),
             MenuItem::Separator => "-".into(),
             MenuItem::RadioGroup(_) => "radio".into(),
         })
@@ -205,7 +205,7 @@ fn fills_the_submenus() {
         name: "Morning".into(),
         song_count: 3,
     };
-    let MenuItem::SubMenu(friends) = &friends_items(std::slice::from_ref(&friend))[0] else {
+    let MenuItem::Submenu(friends) = &friends_items(std::slice::from_ref(&friend))[0] else {
         panic!("friend submenu");
     };
     assert_eq!(

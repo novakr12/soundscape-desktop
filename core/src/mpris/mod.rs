@@ -15,9 +15,9 @@ use crate::scrobble::{Snapshot, Track};
 #[cfg(target_os = "linux")]
 use std::collections::HashMap;
 #[cfg(target_os = "linux")]
-use zbus::proxy::{Builder, CacheProperties};
+use zbus::OwnedVariant;
 #[cfg(target_os = "linux")]
-use zbus::zvariant::OwnedValue;
+use zbus::proxy::{Builder, CacheProperties};
 #[cfg(target_os = "linux")]
 use zbus::{Connection, Proxy};
 

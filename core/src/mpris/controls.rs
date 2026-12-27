@@ -156,11 +156,11 @@ pub async fn seek_to(bus: &str, position_ms: u64) -> zbus::Result<()> {
     let connection = session().await?;
     let player = proxy(&connection, bus, PLAYER).await?;
     let target = i64::try_from(position_ms.saturating_mul(1000)).unwrap_or(i64::MAX);
-    let metadata: HashMap<String, OwnedValue> =
+    let metadata: HashMap<String, OwnedVariant> =
         player.get_property("Metadata").await.unwrap_or_default();
     let track = metadata
         .get("mpris:trackid")
-        .and_then(|value| zbus::zvariant::OwnedObjectPath::try_from(value.clone()).ok());
+        .and_then(|value| zbus::OwnedObjectPath::try_from(value.clone()).ok());
     if let Some(track) = track
         && player
             .call_method("SetPosition", &(track, target))

@@ -55,7 +55,7 @@ impl ksni::Tray for NativeTray {
             StandardItem {
                 label: play_label.into(),
                 enabled: loaded,
-                activate: Box::new(|tray: &mut NativeTray| {
+                activate: Box::new(|tray: &mut NativeTray, _| {
                     let _ = tray.tx.send(DesktopAction::Toggle);
                 }),
                 ..Default::default()
@@ -64,7 +64,7 @@ impl ksni::Tray for NativeTray {
             StandardItem {
                 label: "Previous".into(),
                 enabled: self.summary.has_previous,
-                activate: Box::new(|tray: &mut NativeTray| {
+                activate: Box::new(|tray: &mut NativeTray, _| {
                     let _ = tray.tx.send(DesktopAction::Previous);
                 }),
                 ..Default::default()
@@ -73,7 +73,7 @@ impl ksni::Tray for NativeTray {
             StandardItem {
                 label: "Next".into(),
                 enabled: self.summary.has_next,
-                activate: Box::new(|tray: &mut NativeTray| {
+                activate: Box::new(|tray: &mut NativeTray, _| {
                     let _ = tray.tx.send(DesktopAction::Next);
                 }),
                 ..Default::default()
@@ -83,7 +83,7 @@ impl ksni::Tray for NativeTray {
                 label: love_label.into(),
                 enabled: loaded,
                 checked: loaded && self.summary.loved,
-                activate: Box::new(|tray: &mut NativeTray| {
+                activate: Box::new(|tray: &mut NativeTray, _| {
                     let _ = tray.tx.send(DesktopAction::ToggleLove);
                 }),
                 ..Default::default()
@@ -93,7 +93,7 @@ impl ksni::Tray for NativeTray {
             StandardItem {
                 label: "Show Soundscape".into(),
                 enabled: true,
-                activate: Box::new(|tray: &mut NativeTray| {
+                activate: Box::new(|tray: &mut NativeTray, _| {
                     let _ = tray.tx.send(DesktopAction::ShowWindow);
                 }),
                 ..Default::default()
@@ -102,7 +102,7 @@ impl ksni::Tray for NativeTray {
             StandardItem {
                 label: "Quit".into(),
                 enabled: true,
-                activate: Box::new(|tray: &mut NativeTray| {
+                activate: Box::new(|tray: &mut NativeTray, _| {
                     let _ = tray.tx.send(DesktopAction::Quit);
                 }),
                 ..Default::default()

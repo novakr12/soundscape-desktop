@@ -11,7 +11,7 @@ use tokio::sync::watch;
 #[cfg(target_os = "linux")]
 use zbus::Proxy;
 #[cfg(target_os = "linux")]
-use zbus::zvariant::{OwnedValue, Value};
+use zbus::{OwnedVariant, Variant};
 
 #[cfg(target_os = "linux")]
 const GNOME: (&str, &str) = ("org.gnome.desktop.interface", "font-name");
@@ -62,10 +62,10 @@ pub fn from_kdeglobals(text: &str) -> Option<String> {
 }
 
 #[cfg(target_os = "linux")]
-fn text(value: &Value) -> Option<String> {
+fn text(value: &Variant) -> Option<String> {
     match value {
-        Value::Str(text) => Some(text.as_str().to_string()),
-        Value::Value(inner) => text(inner),
+        Variant::Str(text) => Some(text.as_str().to_string()),
+        Variant::Variant(inner) => text(inner),
         _ => None,
     }
 }
@@ -73,13 +73,13 @@ fn text(value: &Value) -> Option<String> {
 #[cfg(target_os = "linux")]
 async fn read(proxy: &Proxy<'_>, (namespace, key): (&str, &str)) -> Option<String> {
     let current = match proxy
-        .call::<_, _, OwnedValue>("ReadOne", &(namespace, key))
+        .call::<_, _, OwnedVariant>("ReadOne", &(namespace, key))
         .await
     {
         Ok(value) => Ok(value),
         Err(_) => {
             proxy
-                .call::<_, _, OwnedValue>("Read", &(namespace, key))
+                .call::<_, _, OwnedVariant>("Read", &(namespace, key))
                 .await
         }
     };

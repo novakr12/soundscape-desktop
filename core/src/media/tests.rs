@@ -199,9 +199,7 @@ fn exposes_and_updates_mpris_volume_shuffle_and_loop_status() {
         };
         let handler = app_media_handler(app);
         let _served = zbus::connection::Builder::session()
-            .unwrap()
             .name(bus_name.as_str())
-            .unwrap()
             .serve_at(
                 PATH,
                 Root {
@@ -209,20 +207,15 @@ fn exposes_and_updates_mpris_volume_shuffle_and_loop_status() {
                     handler: handler.clone(),
                 },
             )
-            .unwrap()
             .serve_at(PATH, Player { handler, shared })
-            .unwrap()
             .build()
             .await
             .unwrap();
         let client = Connection::session().await.unwrap();
         let proxy = zbus::proxy::Builder::<zbus::Proxy>::new(&client)
             .destination(bus_name.as_str())
-            .unwrap()
             .path(PATH)
-            .unwrap()
             .interface("org.mpris.MediaPlayer2.Player")
-            .unwrap()
             .cache_properties(zbus::proxy::CacheProperties::No)
             .build()
             .await

@@ -72,7 +72,7 @@ pub async fn claim(show: Wanted) -> Claim {
         return Claim::First(Some(Guard(connection)));
     }
     match connection
-        .request_name_with_flags(IDENTIFIER, RequestNameFlags::DoNotQueue.into())
+        .request_name_with_flags(IDENTIFIER, RequestNameFlags::DO_NOT_QUEUE)
         .await
     {
         Ok(RequestNameReply::Exists | RequestNameReply::InQueue) | Err(zbus::Error::NameTaken) => {
@@ -119,7 +119,7 @@ pub async fn claim_named(bus_name: &'static str, path: &'static str, show: Wante
         return Claim::First(Some(Guard(connection)));
     }
     match connection
-        .request_name_with_flags(bus_name, RequestNameFlags::DoNotQueue.into())
+        .request_name_with_flags(bus_name, RequestNameFlags::DO_NOT_QUEUE)
         .await
     {
         Ok(RequestNameReply::Exists | RequestNameReply::InQueue) | Err(zbus::Error::NameTaken) => {

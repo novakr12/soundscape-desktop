@@ -4,13 +4,14 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 use tokio::sync::Mutex;
 use zbus::Connection;
-use zbus::zvariant::{DynamicType, OwnedObjectPath, OwnedValue, Value};
+use zbus::zvariant::DynamicType;
+use zbus::{OwnedObjectPath, OwnedVariant, Variant};
 
 const PORTAL: &str = "org.freedesktop.portal.Desktop";
 const PORTAL_WAIT: Duration = Duration::from_secs(120);
 
 pub enum PortalAnswer {
-    Given(u32, HashMap<String, OwnedValue>),
+    Given(u32, HashMap<String, OwnedVariant>),
     Closed,
     TimedOut,
 }
@@ -43,7 +44,7 @@ pub async fn ask_portal<B: serde::Serialize + DynamicType>(
     token_prefix: &str,
     (interface, method): (&str, &str),
     refused: &str,
-    body: impl FnOnce(Value<'static>) -> B,
+    body: impl FnOnce(Variant<'static>) -> B,
 ) -> Result<PortalAnswer, String> {
     static REQUEST_SEQ: AtomicU64 = AtomicU64::new(0);
     let failed = |error: zbus::Error| error.to_string();
@@ -68,7 +69,7 @@ pub async fn ask_portal<B: serde::Serialize + DynamicType>(
             "/org/freedesktop/portal/desktop",
             Some(interface),
             method,
-            &body(Value::from(token)),
+            &body(Variant::from(token)),
         )
         .await
         .map_err(|_| refused.to_string())?;

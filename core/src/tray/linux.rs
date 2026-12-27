@@ -7,7 +7,7 @@ use crate::friends::Friend;
 use crate::host::{AppHandle, Manager, async_runtime};
 use crate::music::Playlist;
 use crate::scrobbler::PlayerChoice;
-use ksni::menu::{CheckmarkItem, MenuItem, StandardItem, SubMenu};
+use ksni::menu::{CheckmarkItem, MenuItem, StandardItem, Submenu};
 use ksni::{Handle, Icon, ToolTip, TrayMethods};
 use std::sync::OnceLock;
 
@@ -84,7 +84,7 @@ fn item(label: impl Into<String>, id: &str, enabled: bool) -> MenuItem<Soundscap
     StandardItem {
         label: label.into(),
         enabled,
-        activate: Box::new(move |tray: &mut SoundscapeTray| handle(&tray.app, &id)),
+        activate: Box::new(move |tray: &mut SoundscapeTray, _| handle(&tray.app, &id)),
         ..Default::default()
     }
     .into()
@@ -110,7 +110,7 @@ fn check(
         label: label.into(),
         enabled,
         checked,
-        activate: Box::new(move |tray: &mut SoundscapeTray| handle(&tray.app, &id)),
+        activate: Box::new(move |tray: &mut SoundscapeTray, _| handle(&tray.app, &id)),
         ..Default::default()
     }
     .into()
@@ -120,7 +120,7 @@ fn submenu(
     label: impl Into<String>,
     items: Vec<MenuItem<SoundscapeTray>>,
 ) -> MenuItem<SoundscapeTray> {
-    SubMenu {
+    Submenu {
         label: label.into(),
         submenu: items,
         ..Default::default()

@@ -52,7 +52,7 @@ fn turns_loop_status_into_repeat_and_cycles_it_like_soundscape() {
 #[cfg(target_os = "linux")]
 use zbus::interface;
 #[cfg(target_os = "linux")]
-use zbus::zvariant::{Str, Value};
+use zbus::{Str, Variant};
 
 #[cfg(target_os = "linux")]
 struct FakeRoot;
@@ -78,17 +78,17 @@ impl FakePlayer {
     }
 
     #[zbus(property)]
-    fn metadata(&self) -> HashMap<String, OwnedValue> {
+    fn metadata(&self) -> HashMap<String, OwnedVariant> {
         let mut map = HashMap::new();
         map.insert(
             "xesam:title".into(),
-            OwnedValue::try_from(Value::from("Weird Fishes")).unwrap(),
+            OwnedVariant::try_from(Variant::from("Weird Fishes")).unwrap(),
         );
         map.insert(
             "xesam:artist".into(),
-            OwnedValue::try_from(Value::from(vec!["Radiohead"])).unwrap(),
+            OwnedVariant::try_from(Variant::from(vec!["Radiohead"])).unwrap(),
         );
-        map.insert("mpris:length".into(), OwnedValue::from(318_000_000i64));
+        map.insert("mpris:length".into(), OwnedVariant::from(318_000_000i64));
         map
     }
 
@@ -111,13 +111,9 @@ fn reads_a_running_player_from_the_session_bus() {
             std::process::id()
         );
         let _served = zbus::connection::Builder::session()
-            .unwrap()
             .name(name)
-            .unwrap()
             .serve_at(PATH, FakeRoot)
-            .unwrap()
             .serve_at(PATH, FakePlayer)
-            .unwrap()
             .build()
             .await
             .unwrap();
@@ -150,7 +146,7 @@ fn reads_a_running_player_from_the_session_bus() {
 }
 
 #[cfg(target_os = "linux")]
-fn owned(value: Value<'_>) -> OwnedValue {
+fn owned(value: Variant<'_>) -> OwnedVariant {
     value.try_to_owned().unwrap()
 }
 
@@ -203,16 +199,19 @@ fn reads_song_details_the_way_players_send_them() {
     let mut metadata = HashMap::new();
     metadata.insert(
         "xesam:title".to_string(),
-        owned(Value::from("Karma Police")),
+        owned(Variant::from("Karma Police")),
     );
     metadata.insert(
         "xesam:artist".to_string(),
-        owned(Value::from(vec!["Radiohead"])),
+        owned(Variant::from(vec!["Radiohead"])),
     );
-    metadata.insert("xesam:album".to_string(), owned(Value::from("OK Computer")));
+    metadata.insert(
+        "xesam:album".to_string(),
+        owned(Variant::from("OK Computer")),
+    );
     metadata.insert(
         "mpris:length".to_string(),
-        owned(Value::from(264_000_000i64)),
+        owned(Variant::from(264_000_000i64)),
     );
     assert_eq!(
         track_from(&metadata),
@@ -226,11 +225,11 @@ fn reads_song_details_the_way_players_send_them() {
 
     metadata.insert(
         "xesam:artist".to_string(),
-        owned(Value::from(vec!["Daft Punk", "Pharrell Williams"])),
+        owned(Variant::from(vec!["Daft Punk", "Pharrell Williams"])),
     );
     metadata.insert(
         "mpris:length".to_string(),
-        owned(Value::from(248_000_000u64)),
+        owned(Variant::from(248_000_000u64)),
     );
     let track = track_from(&metadata).unwrap();
     assert_eq!(track.artist, "Daft Punk, Pharrell Williams");
@@ -238,7 +237,7 @@ fn reads_song_details_the_way_players_send_them() {
 
     metadata.insert(
         "xesam:artist".to_string(),
-        owned(Value::Str(Str::from("Single String Artist"))),
+        owned(Variant::Str(Str::from("Single String Artist"))),
     );
     assert_eq!(
         track_from(&metadata).unwrap().artist,
@@ -248,7 +247,7 @@ fn reads_song_details_the_way_players_send_them() {
     let mut untagged = HashMap::new();
     untagged.insert(
         "xesam:url".to_string(),
-        owned(Value::from(
+        owned(Variant::from(
             "file:///home/me/Music/03%20-%20Air%20-%20Talisman.flac",
         )),
     );
@@ -259,7 +258,7 @@ fn reads_song_details_the_way_players_send_them() {
     );
     untagged.insert(
         "xesam:url".to_string(),
-        owned(Value::from("https://radio.example/stream")),
+        owned(Variant::from("https://radio.example/stream")),
     );
     assert_eq!(track_from(&untagged), None);
 
@@ -267,7 +266,7 @@ fn reads_song_details_the_way_players_send_them() {
     assert_eq!(track_from(&metadata).unwrap().artist, "");
     metadata.insert(
         "xesam:albumArtist".to_string(),
-        owned(Value::from(vec!["Various"])),
+        owned(Variant::from(vec!["Various"])),
     );
     assert_eq!(track_from(&metadata).unwrap().artist, "Various");
     metadata.remove("xesam:title");
@@ -379,11 +378,8 @@ fn a_player_that_never_answers_is_skipped() {
     }
     crate::host::async_runtime::block_on(async {
         let _served = zbus::connection::Builder::session()
-            .unwrap()
             .name("org.mpris.MediaPlayer2.soundscapehung")
-            .unwrap()
             .serve_at(PATH, HungPlayer)
-            .unwrap()
             .build()
             .await
             .unwrap();

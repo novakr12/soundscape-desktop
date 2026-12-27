@@ -15,9 +15,9 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use url::Url;
 #[cfg(target_os = "linux")]
-use zbus::zvariant::{OwnedValue, Value};
-#[cfg(target_os = "linux")]
 use zbus::{Connection, interface};
+#[cfg(target_os = "linux")]
+use zbus::{OwnedVariant, Variant};
 
 #[cfg(target_os = "linux")]
 pub const BUS_NAME: &str = "io.github.novakr12.SoundscapeDesktop.SearchProvider";
@@ -178,8 +178,8 @@ impl Search {
 }
 
 #[cfg(target_os = "linux")]
-fn text(value: &str) -> OwnedValue {
-    OwnedValue::try_from(Value::from(value.to_string())).expect("strings always convert")
+fn text(value: &str) -> OwnedVariant {
+    OwnedVariant::try_from(Variant::from(value.to_string())).expect("strings always convert")
 }
 
 #[cfg(target_os = "linux")]
@@ -210,7 +210,7 @@ impl Gnome {
             .collect()
     }
 
-    fn get_result_metas(&self, ids: Vec<String>) -> Vec<HashMap<String, OwnedValue>> {
+    fn get_result_metas(&self, ids: Vec<String>) -> Vec<HashMap<String, OwnedVariant>> {
         let known = self.0.found.locked();
         ids.iter()
             .filter_map(|id| known.get(id))
@@ -243,7 +243,7 @@ type Match = (
     String,
     i32,
     f64,
-    HashMap<String, OwnedValue>,
+    HashMap<String, OwnedVariant>,
 );
 
 #[cfg(target_os = "linux")]

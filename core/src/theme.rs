@@ -8,7 +8,7 @@ use tokio::sync::watch;
 #[cfg(target_os = "linux")]
 use zbus::Proxy;
 #[cfg(target_os = "linux")]
-use zbus::zvariant::{OwnedValue, Value};
+use zbus::{OwnedVariant, Variant};
 
 pub use soundscape_protocol::theme::{chosen_dark, from_scheme_dark};
 
@@ -53,10 +53,10 @@ fn state_lock() -> std::sync::MutexGuard<'static, ThemeState> {
 }
 
 #[cfg(target_os = "linux")]
-pub fn scheme(value: &Value) -> Option<u32> {
+pub fn scheme(value: &Variant) -> Option<u32> {
     match value {
-        Value::U32(scheme) => Some(*scheme),
-        Value::Value(inner) => scheme(inner),
+        Variant::U32(scheme) => Some(*scheme),
+        Variant::Variant(inner) => scheme(inner),
         _ => None,
     }
 }
@@ -64,13 +64,13 @@ pub fn scheme(value: &Value) -> Option<u32> {
 #[cfg(target_os = "linux")]
 async fn read(proxy: &Proxy<'_>) -> Option<bool> {
     let current = match proxy
-        .call::<_, _, OwnedValue>("ReadOne", &(NAMESPACE, KEY))
+        .call::<_, _, OwnedVariant>("ReadOne", &(NAMESPACE, KEY))
         .await
     {
         Ok(value) => Ok(value),
         Err(_) => {
             proxy
-                .call::<_, _, OwnedValue>("Read", &(NAMESPACE, KEY))
+                .call::<_, _, OwnedVariant>("Read", &(NAMESPACE, KEY))
                 .await
         }
     };
@@ -210,8 +210,9 @@ pub(crate) fn ensure_portal_watcher() {
                 return;
             };
             while let Some(change) = changes.next().await {
-                let Ok((namespace, key, value)) =
-                    change.body().deserialize::<(String, String, OwnedValue)>()
+                let Ok((namespace, key, value)) = change
+                    .body()
+                    .deserialize::<(String, String, OwnedVariant)>()
                 else {
                     continue;
                 };
@@ -302,9 +303,12 @@ mod tests {
         assert_eq!(chosen_dark(Some("auto")), None);
         #[cfg(target_os = "linux")]
         {
-            assert_eq!(scheme(&Value::U32(1)), Some(1));
-            assert_eq!(scheme(&Value::Value(Box::new(Value::U32(2)))), Some(2));
-            assert_eq!(scheme(&Value::from("dark")), None);
+            assert_eq!(scheme(&Variant::U32(1)), Some(1));
+            assert_eq!(
+                scheme(&Variant::Variant(Box::new(Variant::U32(2)))),
+                Some(2)
+            );
+            assert_eq!(scheme(&Variant::from("dark")), None);
         }
     }
 

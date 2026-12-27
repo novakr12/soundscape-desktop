@@ -32,9 +32,9 @@ use tokio::sync::Notify;
 #[cfg(target_os = "linux")]
 use zbus::object_server::SignalEmitter;
 #[cfg(target_os = "linux")]
-use zbus::zvariant::{ObjectPath, OwnedValue, Value};
-#[cfg(target_os = "linux")]
 use zbus::{Connection, interface};
+#[cfg(target_os = "linux")]
+use zbus::{ObjectPath, OwnedVariant, Variant};
 
 pub const BUS_NAME: &str = "org.mpris.MediaPlayer2.SoundscapeDesktop";
 #[cfg(target_os = "linux")]

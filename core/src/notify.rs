@@ -131,9 +131,9 @@ fn open(app: &AppHandle, click: Click) {
 async fn listen(app: AppHandle, connection: Connection) -> zbus::Result<()> {
     let rule = MatchRule::builder()
         .msg_type(Type::Signal)
-        .interface(NOTIFICATIONS)?
-        .member("ActionInvoked")?
-        .build();
+        .interface(NOTIFICATIONS)
+        .member("ActionInvoked")
+        .build()?;
     let mut stream = MessageStream::for_match_rule(rule, &connection, None).await?;
     while let Some(Ok(message)) = stream.next().await {
         let Ok((id, action)) = message.body().deserialize::<(u32, String)>() else {
@@ -174,10 +174,8 @@ async fn bus(app: &AppHandle) -> zbus::Result<Connection> {
 #[cfg(target_os = "linux")]
 async fn send(app: &AppHandle, title: &str, body: &str, click: Click) -> zbus::Result<()> {
     let connection = bus(app).await?;
-    let hints: HashMap<&str, zbus::zvariant::Value<'_>> = HashMap::from([(
-        "desktop-entry",
-        zbus::zvariant::Value::from(crate::host::APP_ID),
-    )]);
+    let hints: HashMap<&str, zbus::Variant<'_>> =
+        HashMap::from([("desktop-entry", zbus::Variant::from(crate::host::APP_ID))]);
     let reply = connection
         .call_method(
             Some(NOTIFICATIONS),

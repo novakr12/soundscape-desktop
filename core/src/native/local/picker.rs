@@ -1,17 +1,17 @@
 #[cfg(target_os = "linux")]
 pub async fn pick_local_directory() -> Result<Option<String>, String> {
     use std::collections::HashMap;
-    use zbus::zvariant::Value;
+    use zbus::Variant;
 
     let answer = crate::bus::ask_portal(
         "soundscape_dir",
         ("org.freedesktop.portal.FileChooser", "OpenFile"),
         "Couldn't open the system folder picker.",
         |token| {
-            let options: HashMap<&str, Value> = HashMap::from([
+            let options: HashMap<&str, Variant> = HashMap::from([
                 ("handle_token", token),
-                ("directory", Value::from(true)),
-                ("multiple", Value::from(false)),
+                ("directory", Variant::from(true)),
+                ("multiple", Variant::from(false)),
             ]);
             ("", "Choose a local music folder", options)
         },

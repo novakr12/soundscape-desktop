@@ -7,7 +7,7 @@ use std::fs;
 #[cfg(target_os = "linux")]
 use std::path::{Path, PathBuf};
 #[cfg(target_os = "linux")]
-use zbus::zvariant::Value;
+use zbus::Variant;
 
 pub const APP_ID: &str = "io.github.novakr12.SoundscapeDesktop";
 pub const BACKGROUND_FLAG: &str = "--background";
@@ -108,16 +108,16 @@ async fn ask_portal_for(command_name: &str, on: bool) -> Result<bool, String> {
         ("org.freedesktop.portal.Background", "RequestBackground"),
         "This desktop doesn't offer a way to start apps at login.",
         |token| {
-            let options: HashMap<&str, Value> = HashMap::from([
+            let options: HashMap<&str, Variant> = HashMap::from([
                 ("handle_token", token),
                 (
                     "reason",
-                    Value::from("Keep sending what you play to Soundscape after you log in."),
+                    Variant::from("Keep sending what you play to Soundscape after you log in."),
                 ),
-                ("autostart", Value::from(on)),
+                ("autostart", Variant::from(on)),
                 (
                     "commandline",
-                    Value::from(vec![command_name, BACKGROUND_FLAG]),
+                    Variant::from(vec![command_name, BACKGROUND_FLAG]),
                 ),
             ]);
             ("", options)

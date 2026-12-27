@@ -1,4 +1,6 @@
 use super::*;
+#[cfg(target_os = "linux")]
+use zbus::OwnedVariant;
 
 #[cfg(target_os = "linux")]
 pub(super) const PLAYER_WAIT: std::time::Duration = std::time::Duration::from_secs(1);
@@ -17,7 +19,7 @@ pub async fn control(bus: &str, method: &str) -> zbus::Result<()> {
 }
 
 #[cfg(target_os = "linux")]
-pub(super) fn text(value: &OwnedValue) -> Option<String> {
+pub(super) fn text(value: &OwnedVariant) -> Option<String> {
     String::try_from(value.clone())
         .ok()
         .map(|text| text.trim().to_string())
@@ -25,7 +27,7 @@ pub(super) fn text(value: &OwnedValue) -> Option<String> {
 }
 
 #[cfg(target_os = "linux")]
-pub(super) fn texts(value: &OwnedValue) -> Vec<String> {
+pub(super) fn texts(value: &OwnedVariant) -> Vec<String> {
     if let Ok(list) = Vec::<String>::try_from(value.clone()) {
         return list
             .into_iter()
@@ -37,7 +39,7 @@ pub(super) fn texts(value: &OwnedValue) -> Vec<String> {
 }
 
 #[cfg(target_os = "linux")]
-pub(super) fn micros(value: &OwnedValue) -> Option<u64> {
+pub(super) fn micros(value: &OwnedVariant) -> Option<u64> {
     if let Ok(number) = i64::try_from(value.clone()) {
         return u64::try_from(number).ok();
     }
@@ -51,7 +53,7 @@ pub(super) fn micros(value: &OwnedValue) -> Option<u64> {
 }
 
 #[cfg(target_os = "linux")]
-pub(super) fn file_name(value: &OwnedValue) -> Option<String> {
+pub(super) fn file_name(value: &OwnedVariant) -> Option<String> {
     let url = url::Url::parse(&text(value)?).ok()?;
     if url.scheme() != "file" {
         return None;
@@ -61,7 +63,7 @@ pub(super) fn file_name(value: &OwnedValue) -> Option<String> {
 }
 
 #[cfg(target_os = "linux")]
-pub fn track_from(metadata: &HashMap<String, OwnedValue>) -> Option<Track> {
+pub fn track_from(metadata: &HashMap<String, OwnedVariant>) -> Option<Track> {
     let title = metadata
         .get("xesam:title")
         .and_then(text)
@@ -92,9 +94,9 @@ pub(super) async fn proxy<'a>(
     interface: &'a str,
 ) -> zbus::Result<Proxy<'a>> {
     Builder::<Proxy>::new(connection)
-        .destination(name)?
-        .path(PATH)?
-        .interface(interface)?
+        .destination(name)
+        .path(PATH)
+        .interface(interface)
         .cache_properties(CacheProperties::No)
         .build()
         .await
@@ -104,7 +106,7 @@ pub(super) async fn proxy<'a>(
 pub(super) async fn read(connection: &Connection, name: &str, id: String) -> zbus::Result<Player> {
     let player = proxy(connection, name, PLAYER).await?;
     let status: String = player.get_property("PlaybackStatus").await?;
-    let metadata: HashMap<String, OwnedValue> =
+    let metadata: HashMap<String, OwnedVariant> =
         player.get_property("Metadata").await.unwrap_or_default();
     let position = player
         .get_property::<i64>("Position")

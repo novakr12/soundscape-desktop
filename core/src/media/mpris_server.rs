@@ -9,17 +9,17 @@ pub(super) fn micros(seconds: f64) -> i64 {
 }
 
 #[cfg(target_os = "linux")]
-pub(super) fn value(value: Value<'_>) -> OwnedValue {
-    OwnedValue::try_from(value).expect("plain values always convert")
+pub(super) fn value(value: Variant<'_>) -> OwnedVariant {
+    OwnedVariant::try_from(value).expect("plain values always convert")
 }
 
 #[cfg(target_os = "linux")]
-pub fn metadata(preview: Option<&Preview>) -> HashMap<String, OwnedValue> {
+pub fn metadata(preview: Option<&Preview>) -> HashMap<String, OwnedVariant> {
     let mut map = HashMap::new();
     let Some(preview) = preview else {
         map.insert(
             "mpris:trackid".into(),
-            value(Value::from(ObjectPath::from_static_str_unchecked(
+            value(Variant::from(ObjectPath::from_static_str_unchecked(
                 "/org/mpris/MediaPlayer2/TrackList/NoTrack",
             ))),
         );
@@ -27,24 +27,24 @@ pub fn metadata(preview: Option<&Preview>) -> HashMap<String, OwnedValue> {
     };
     map.insert(
         "mpris:trackid".into(),
-        value(Value::from(ObjectPath::from_static_str_unchecked(TRACK))),
+        value(Variant::from(ObjectPath::from_static_str_unchecked(TRACK))),
     );
     map.insert(
         "xesam:title".into(),
-        value(Value::from(preview.title.clone())),
+        value(Variant::from(preview.title.clone())),
     );
     map.insert(
         "xesam:artist".into(),
-        value(Value::from(vec![preview.artist.clone()])),
+        value(Variant::from(vec![preview.artist.clone()])),
     );
     if let Some(album) = &preview.album {
-        map.insert("xesam:album".into(), value(Value::from(album.clone())));
+        map.insert("xesam:album".into(), value(Variant::from(album.clone())));
     }
     if let Some(cover) = &preview.cover {
-        map.insert("mpris:artUrl".into(), value(Value::from(cover.clone())));
+        map.insert("mpris:artUrl".into(), value(Variant::from(cover.clone())));
     }
     if let Some(length) = preview.length {
-        map.insert("mpris:length".into(), value(Value::from(micros(length))));
+        map.insert("mpris:length".into(), value(Variant::from(micros(length))));
     }
     map
 }
@@ -212,7 +212,7 @@ impl Player {
         .into()
     }
     #[zbus(property)]
-    pub(super) fn metadata(&self) -> HashMap<String, OwnedValue> {
+    pub(super) fn metadata(&self) -> HashMap<String, OwnedVariant> {
         metadata(self.shared.preview().as_ref())
     }
     #[zbus(property)]

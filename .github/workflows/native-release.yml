@@ -281,3 +281,20 @@ jobs:
           printf '%s\n' "$COPR_CONFIG" > ~/.config/copr
           chmod 600 ~/.config/copr
           copr-cli build-package "$COPR_PROJECT" --name soundscape-native --nowait
+
+  packages:
+    name: Trigger shared APT & Arch repo rebuild (Native)
+    needs: [notes, publish]
+    if: ${{ (github.event_name == 'push' || inputs.publish == true) && vars.PACKAGES_REPO != '' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Dispatch packages-update
+        env:
+          GH_TOKEN: ${{ secrets.PACKAGES_DISPATCH_TOKEN }}
+          PACKAGES_REPO: ${{ vars.PACKAGES_REPO }}
+        run: |
+          gh api "repos/${PACKAGES_REPO}/dispatches" \
+            -f event_type=packages-update \
+            -f "client_payload[repo]=soundscape-native" \
+            -f "client_payload[version]=${GITHUB_REF_NAME#native-v}"

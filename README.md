@@ -50,8 +50,23 @@ flatpak install --user soundscape-desktop-<version>-x86_64.flatpak
 flatpak install --user soundscape-native-<version>-x86_64.flatpak
 ```
 
-- **Ubuntu / Debian (`.deb`)**: download `soundscape-desktop_<version>_amd64.deb` or `soundscape-native_<version>_amd64.deb` and run `sudo apt install ./<file>.deb`.
-- **Fedora (COPR) & Arch (AUR)**: see [`packaging/README.md`](packaging/README.md) for COPR and AUR (`soundscape-native`, `soundscape-desktop-bin`) setup and instructions.
+- **Debian / Ubuntu / Mint / Pop!_OS (APT)**:
+  ```bash
+  curl -fsSL https://novakr12.github.io/packages/pubkey.gpg | sudo gpg --dearmor -o /usr/share/keyrings/novakr12.gpg
+  echo "deb [signed-by=/usr/share/keyrings/novakr12.gpg] https://novakr12.github.io/packages/apt stable main" | sudo tee /etc/apt/sources.list.d/novakr12.list
+  sudo apt update && sudo apt install soundscape-desktop
+  # or: sudo apt install soundscape-native
+  ```
+- **Arch / CachyOS / EndeavourOS / Manjaro (pacman)**:
+  ```bash
+  curl -fsSL https://novakr12.github.io/packages/pubkey.gpg | sudo pacman-key --add -
+  sudo pacman-key --lsign-key "$(curl -fsSL https://novakr12.github.io/packages/pubkey.gpg | gpg --show-keys --with-colons | awk -F: '$1 == "fpr" { print $10; exit }')"
+  printf '\n[novakr12]\nServer = https://novakr12.github.io/packages/arch/$arch\n' | sudo tee -a /etc/pacman.conf
+  sudo pacman -Syu soundscape-desktop
+  # or: sudo pacman -Syu soundscape-native
+  ```
+- **NixOS / Nix (Flake)**: `nix run github:novakr12/soundscape-desktop` (or `nix run github:novakr12/soundscape-desktop#soundscape-native`)
+- **Fedora (COPR) & direct `.deb` downloads**: see [`packaging/README.md`](packaging/README.md) or [Releases](https://github.com/novakr12/soundscape-desktop/releases).
 - **Windows**: run `soundscape-desktop-<version>-x86_64-setup.exe` or `soundscape-native-<version>-x86_64-setup.exe`, or extract the matching `*-x86_64-portable.zip` archive.
 
 On first launch, enter your Soundscape server address, log in, and approve the connection. To match the Flatpak launcher icon to your accent color, download [`flatpak/icon-color.sh`](flatpak/icon-color.sh) and run `bash icon-color.sh <color|#rrggbb>` (`green` resets) — or use [`flatpak/icon-color-native.sh`](flatpak/icon-color-native.sh) for Soundscape Native.

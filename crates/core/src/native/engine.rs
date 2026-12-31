@@ -1,5 +1,7 @@
 use super::*;
 
+// GStreamer decoders can leave glibc holding freed arenas after track switches,
+// so hand unused heap pages back to the OS.
 pub(super) fn trim_heap() {
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
     unsafe {
@@ -7,6 +9,7 @@ pub(super) fn trim_heap() {
     }
 }
 
+// Previous playbin kept alive while it fades out during a crossfade.
 pub(super) struct Outgoing {
     pub(super) playbin: gst::Element,
     pub(super) equalizer_element: Option<gst::Element>,
@@ -16,6 +19,7 @@ pub(super) struct Outgoing {
     pub(super) length: Duration,
 }
 
+// Next playbin pre-buffered in Paused state so crossfades start without a gap.
 pub(super) struct Standby {
     pub(super) index: usize,
     pub(super) track_id: String,

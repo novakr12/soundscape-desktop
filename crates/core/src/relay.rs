@@ -26,6 +26,8 @@ pub enum Trouble {
 type LastTrouble = Arc<Mutex<Option<Trouble>>>;
 type Transcoding = Arc<Mutex<HashMap<String, String>>>;
 
+// Local loopback proxy that attaches auth headers when streaming audio to GStreamer,
+// keeping the server token out of playbin URIs. Each run uses a random per-process secret.
 #[derive(Clone, Debug)]
 pub struct Relay {
     inner: Arc<RelayInner>,
@@ -123,6 +125,7 @@ pub struct Asked {
     pub range: Option<String>,
 }
 
+// 0 means original quality; 160 and 128 are kbps transcode caps.
 pub const SOUND_QUALITIES: [u8; 3] = [0, 160, 128];
 
 pub fn known_quality(quality: u8) -> u8 {

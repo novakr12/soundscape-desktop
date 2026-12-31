@@ -16,6 +16,7 @@ pub const KEEP_WINDOW_SECONDS: i64 = 60;
 pub const KEEP_WINDOW_ALWAYS: i64 = -1;
 pub const KEEP_WINDOW_CHOICES: [i64; 5] = [0, 60, 300, 900, KEEP_WINDOW_ALWAYS];
 
+// Recover the guard if another thread panicked while holding the lock instead of cascading panics.
 pub trait Locked<T> {
     fn locked(&self) -> MutexGuard<'_, T>;
 }
@@ -39,6 +40,7 @@ pub const VERSION: &str = match option_env!("SOUNDSCAPE_VERSION") {
     _ => env!("CARGO_PKG_VERSION"),
 };
 
+// Injected into the webview so target="_blank" links and window.open stay in the main window.
 pub fn same_window_script() -> String {
     let version = serde_json::to_string(VERSION).unwrap_or_else(|_| "\"0.0.0\"".into());
     format!(

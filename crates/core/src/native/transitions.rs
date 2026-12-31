@@ -57,6 +57,8 @@ impl Engine {
         }
     }
 
+    // Preload a paused playbin at zero volume shortly before the crossfade point
+    // so the next track can start right away without waiting on the network.
     pub(super) fn prepare_standby(&mut self) {
         self.poll_standby();
         let Some((next, track, uri, length)) = self.planned_crossfade_target() else {
@@ -93,6 +95,8 @@ impl Engine {
         });
     }
 
+    // Swap the preloaded standby playbin into the active slot and move the current
+    // one to outgoing so it can finish fading out.
     pub(super) fn promote_standby_for(
         &mut self,
         target: usize,

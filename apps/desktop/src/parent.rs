@@ -44,6 +44,8 @@ fn watch_appearance(host: WindowHost) {
     });
 }
 
+// Each spawned soundscape-window gets a generation id so exit events from an old process
+// can't clear state belonging to a newer one.
 struct Window {
     input: ChildStdin,
     process: Child,
@@ -114,6 +116,7 @@ impl WindowHost {
             .and_then(soundscape_core::native_link::script_for)
     }
 
+    // open_lock serializes launches so rapid tray or shortcut clicks don't spawn two windows.
     fn open(&self, url: Option<Url>) {
         let _opening = self.open_lock.locked();
         if self.running_window() {

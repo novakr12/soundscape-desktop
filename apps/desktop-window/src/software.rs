@@ -31,6 +31,8 @@ pub fn starting_marker(storage: &Path) -> PathBuf {
     storage.join(STARTING)
 }
 
+// Drop a "starting" marker before WebKit boots and remove it once the window settles.
+// If the marker is still there next launch, the last start crashed, so flip CPU rendering.
 pub fn guard(storage: Option<&Path>, cpu_rendering: bool, save: impl FnOnce(bool)) -> bool {
     let Some(dir) = storage else {
         return cpu_rendering;
@@ -75,6 +77,8 @@ fn nvidia_gpu_bound() -> bool {
     }
 }
 
+// In GPU mode, turn off WebKit's 60fps vblank timer and force GTK's GL renderer on NVIDIA
+// to avoid Vulkan/Wayland hangs. Never override variables the user already set.
 pub fn to_set_for(
     cpu_rendering: bool,
     nvidia: bool,

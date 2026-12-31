@@ -73,6 +73,8 @@ fn desktop_turn(dir: &Path) -> PathBuf {
     dir.join("counting")
 }
 
+// Shared file lock between soundscape-desktop and soundscape-native so both apps
+// don't double-scrobble the same MPRIS/SMTC player.
 pub fn desktop_counts(dir: &Path) -> bool {
     try_lock_beside(&desktop_turn(dir)).is_err()
 }
@@ -104,6 +106,7 @@ pub async fn flush_queue(dir: &Path, server: &Url, token: &str) -> Result<usize,
         }
         match submit::listens(server, token, &batch).await {
             Ok(()) => sent += batch.len(),
+            // Drop malformed 400 batches instead of retrying them forever.
             Err(Failure::Refused(400)) => {}
             Err(Failure::Refused(status)) => return Err(Failure::Refused(status)),
             Err(Failure::SignedOut) => return Err(Failure::SignedOut),

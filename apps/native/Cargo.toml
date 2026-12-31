@@ -18,8 +18,8 @@ iced = { version = "0.14", default-features = false, features = [
   "wayland",
   "advanced",
 ] }
-soundscape-core = { path = "../core" }
-soundscape-protocol = { path = "../protocol" }
+soundscape-core = { path = "../../crates/core" }
+soundscape-protocol = { path = "../../crates/protocol" }
 tokio = { version = "1", features = ["rt-multi-thread", "time", "sync"] }
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 serde = { version = "1", features = ["derive"] }

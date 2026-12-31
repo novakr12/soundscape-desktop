@@ -279,7 +279,7 @@ mod windows_toast {
         RegSetValueExW,
     };
 
-    const TOAST_ICON_PNG: &[u8] = include_bytes!("../../icons/128x128.png");
+    const TOAST_ICON_PNG: &[u8] = include_bytes!("../../../icons/128x128.png");
     static REGISTERED: OnceLock<()> = OnceLock::new();
     static ACTIVE_TOASTS: Mutex<VecDeque<ToastNotification>> = Mutex::new(VecDeque::new());
 

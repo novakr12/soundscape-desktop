@@ -44,8 +44,8 @@ pub const CONNECT: &str = "connect-app";
 pub const SETTINGS: &str = "settings";
 pub const QUIT: &str = "quit";
 
-pub(super) const SMALL_ICON: &[u8] = include_bytes!("../../../icons/32x32.png");
-pub(super) const LARGE_ICON: &[u8] = include_bytes!("../../../icons/128x128.png");
+pub(super) const SMALL_ICON: &[u8] = include_bytes!("../../../../icons/32x32.png");
+pub(super) const LARGE_ICON: &[u8] = include_bytes!("../../../../icons/128x128.png");
 
 pub fn escape_mnemonic(text: &str) -> String {
     text.replace('&', "&&")

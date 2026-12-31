@@ -18,7 +18,7 @@ use wry::{
     WebViewBuilder, WebViewBuilderExtWindows, WebViewExtWindows,
 };
 
-const ICON_PNG: &[u8] = include_bytes!("../../icons/128x128.png");
+const ICON_PNG: &[u8] = include_bytes!("../../../icons/128x128.png");
 const POLL_EVERY: Duration = Duration::from_millis(400);
 const REVEAL_LIMIT: Duration = Duration::from_secs(1);
 const ANSWER_LIMIT: Duration = Duration::from_secs(5);

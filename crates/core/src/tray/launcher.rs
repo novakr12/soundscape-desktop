@@ -5,7 +5,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-const ICON_SVG: &str = include_str!("../../../icons/icon.svg");
+const ICON_SVG: &str = include_str!("../../../../icons/icon.svg");
 pub(super) const OVERRIDE_MARKER: &str = "X-Soundscape-Icon-Override=true";
 
 static LAUNCHER_LOCK: Mutex<()> = Mutex::new(());

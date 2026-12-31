@@ -20,8 +20,8 @@
             pkgs = import nixpkgs { inherit system; };
           }
         );
-      desktopCargo = builtins.fromTOML (builtins.readFile ./Cargo.toml);
-      nativeCargo = builtins.fromTOML (builtins.readFile ./native-ui/Cargo.toml);
+      desktopCargo = builtins.fromTOML (builtins.readFile ./apps/desktop/Cargo.toml);
+      nativeCargo = builtins.fromTOML (builtins.readFile ./apps/native/Cargo.toml);
     in
     {
       packages = forAllSystems (

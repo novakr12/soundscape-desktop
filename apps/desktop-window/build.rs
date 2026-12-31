@@ -27,7 +27,7 @@ fn main() {
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
         println!("cargo:rerun-if-env-changed=SOUNDSCAPE_VERSION");
         let mut res = winresource::WindowsResource::new();
-        res.set_icon("icons/icon.ico");
+        res.set_icon("../../icons/icon.ico");
         if let Some(version) = std::env::var("SOUNDSCAPE_VERSION")
             .ok()
             .map(|v| v.trim().to_string())

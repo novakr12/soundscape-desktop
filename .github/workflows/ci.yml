@@ -61,8 +61,8 @@ jobs:
       - run: cargo build --workspace --release --locked
       - name: Verify Debian (.deb) and tarball packaging
         run: |
-          version="$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["package"]["version"])')"
-          native_version="$(python3 -c 'import tomllib; print(tomllib.load(open("native-ui/Cargo.toml", "rb"))["package"]["version"])')"
+          version="$(python3 -c 'import tomllib; print(tomllib.load(open("apps/desktop/Cargo.toml", "rb"))["package"]["version"])')"
+          native_version="$(python3 -c 'import tomllib; print(tomllib.load(open("apps/native/Cargo.toml", "rb"))["package"]["version"])')"
           bash packaging/deb/build-deb.sh desktop "$version" target/release dist/linux
           bash packaging/deb/build-deb.sh native "$native_version" target/release dist/linux
           bash packaging/linux/build-tarball.sh desktop "$version" target/release dist/linux
@@ -97,8 +97,8 @@ jobs:
           bash -n scripts/check-native-window.sh flatpak/install-native-local.sh flatpak/icon-color.sh flatpak/icon-color-native.sh \
             packaging/linux/stage-files.sh packaging/deb/build-deb.sh packaging/linux/build-tarball.sh \
             packaging/rpm/build-srpm.sh packaging/aur/update-aur.sh
-          version="$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["package"]["version"])')"
-          native_version="$(python3 -c 'import tomllib; print(tomllib.load(open("native-ui/Cargo.toml", "rb"))["package"]["version"])')"
+          version="$(python3 -c 'import tomllib; print(tomllib.load(open("apps/desktop/Cargo.toml", "rb"))["package"]["version"])')"
+          native_version="$(python3 -c 'import tomllib; print(tomllib.load(open("apps/native/Cargo.toml", "rb"))["package"]["version"])')"
           python3 flatpak/release-notes.py "v$version" > /dev/null
           python3 flatpak/release-notes.py "native-v$native_version" > /dev/null
           grep -Eq "^Version:[[:space:]]+${version}$" packaging/rpm/soundscape-desktop.spec

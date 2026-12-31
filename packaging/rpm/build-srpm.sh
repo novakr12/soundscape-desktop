@@ -24,11 +24,11 @@ spec_abs="$(cd "$(dirname "$spec_path")" && pwd)/$(basename "$spec_path")"
 case "$(basename "$spec_abs")" in
   soundscape-native.spec)
     pkg_name="soundscape-native"
-    manifest="$repo_root/native-ui/Cargo.toml"
+    manifest="$repo_root/apps/native/Cargo.toml"
     ;;
   soundscape-desktop.spec)
     pkg_name="soundscape-desktop"
-    manifest="$repo_root/Cargo.toml"
+    manifest="$repo_root/apps/desktop/Cargo.toml"
     ;;
   *)
     echo "Unsupported spec: $spec_abs" >&2

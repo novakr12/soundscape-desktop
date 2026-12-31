@@ -364,7 +364,7 @@ impl App {
 }
 
 const LOGO_SIZE: f32 = 24.0;
-const LOGO_SVG: &str = include_str!("../../../icons/icon.svg");
+const LOGO_SVG: &str = include_str!("../../../../icons/icon.svg");
 const LOGO_GREENS: [&str; 2] = ["05B851", "00FF66"];
 
 pub(super) fn brand_logo(accent: Option<u32>, scale_factor: f32) -> Option<image::Handle> {

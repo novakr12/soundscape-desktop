@@ -7,12 +7,12 @@ ROOT = Path(__file__).resolve().parent.parent
 METAINFO = ROOT / "flatpak" / "io.github.novakr12.SoundscapeDesktop.metainfo.xml"
 NATIVE_METAINFO = ROOT / "flatpak" / "io.github.novakr12.SoundscapeNative.metainfo.xml"
 DESKTOP_MANIFESTS = (
-    "Cargo.toml",
-    "core/Cargo.toml",
-    "protocol/Cargo.toml",
-    "window/Cargo.toml",
+    "apps/desktop/Cargo.toml",
+    "crates/core/Cargo.toml",
+    "crates/protocol/Cargo.toml",
+    "apps/desktop-window/Cargo.toml",
 )
-NATIVE_MANIFESTS = ("native-ui/Cargo.toml",)
+NATIVE_MANIFESTS = ("apps/native/Cargo.toml",)
 
 
 def text(element):

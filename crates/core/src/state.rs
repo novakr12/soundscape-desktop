@@ -9,6 +9,8 @@ use url::Url;
 pub struct AppState {
     pub(crate) dir: PathBuf,
     pub(crate) config: Arc<Mutex<Config>>,
+    // The page is tied to the player it started with, so a changed setting waits for a restart.
+    pub(crate) native_player: bool,
     pub(crate) signed_out: AtomicBool,
     pub(crate) in_keyring: Arc<AtomicBool>,
     pub(crate) keyring_lock: Arc<tokio::sync::Mutex<()>>,
@@ -30,6 +32,7 @@ impl AppState {
     pub fn new(dir: PathBuf, config: Config) -> AppState {
         AppState {
             dir,
+            native_player: config.native_player,
             config: Arc::new(Mutex::new(config)),
             signed_out: AtomicBool::new(false),
             in_keyring: Arc::new(AtomicBool::new(false)),
@@ -55,6 +58,21 @@ impl AppState {
 
     pub fn use_keyring(&self, on: bool) {
         self.in_keyring.store(on, Ordering::Relaxed);
+    }
+
+    pub fn uses_keyring(&self) -> bool {
+        self.in_keyring.load(Ordering::Relaxed)
+    }
+
+    pub fn clear_keyring(&self) {
+        let shared_config = self.config.clone();
+        let keyring_lock = self.keyring_lock.clone();
+        crate::host::async_runtime::spawn(async move {
+            let _guard = keyring_lock.lock().await;
+            if shared_config.locked().token.is_none() {
+                let _ = crate::keyring::write(None).await;
+            }
+        });
     }
 
     pub fn update(&self, change: impl FnOnce(&mut Config)) -> Config {

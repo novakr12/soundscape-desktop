@@ -219,9 +219,24 @@ pub fn ask_again() -> LateLogin {
     Box::pin(keep_asking(None, read, RETRY))
 }
 
-pub async fn settle(dir: &Path, mut config: Config) -> (Config, bool, Option<LateLogin>) {
+pub async fn settle(dir: &Path, config: Config) -> (Config, bool, Option<LateLogin>) {
+    settle_with(dir, config, read, write, WAIT, RETRY).await
+}
+
+async fn settle_with<RF, WF>(
+    dir: &Path,
+    mut config: Config,
+    read_keyring: impl Fn() -> RF + Send + 'static,
+    write_keyring: impl Fn(Option<String>) -> WF,
+    wait: Duration,
+    retry: Duration,
+) -> (Config, bool, Option<LateLogin>)
+where
+    RF: Future<Output = Answer> + Send + 'static,
+    WF: Future<Output = Result<(), String>>,
+{
     if let Some(token) = config.token.clone() {
-        let in_keyring = match write(Some(token)).await {
+        let in_keyring = match write_keyring(Some(token)).await {
             Ok(()) => {
                 save(&config, dir, true);
                 true
@@ -234,32 +249,41 @@ pub async fn settle(dir: &Path, mut config: Config) -> (Config, bool, Option<Lat
         return (config, in_keyring, None);
     }
     let signed_in = config.account().is_some();
-    let mut asked = async_runtime::spawn(read());
-    let answer = match tokio::time::timeout(WAIT, &mut asked).await {
+    let mut asked = async_runtime::spawn(read_keyring());
+    let answer = match tokio::time::timeout(wait, &mut asked).await {
         Ok(answer) => answer.unwrap_or_else(|error| Err(Trouble::Other(error.to_string()))),
         Err(_) => {
             eprintln!("The keyring didn't answer yet.");
-            let late: LateLogin = Box::pin(keep_asking(Some(asked), read, RETRY));
-            return (config, false, signed_in.then_some(late));
+            if !signed_in {
+                asked.abort();
+                return (config, false, None);
+            }
+            let late: LateLogin = Box::pin(keep_asking(Some(asked), read_keyring, retry));
+            return (config, false, Some(late));
         }
     };
     match answer {
         Ok(token) => {
-            config.token = token;
+            if signed_in {
+                config.token = token;
+            } else if token.is_some() {
+                let _ = write_keyring(None).await;
+            }
             (config, true, None)
         }
         Err(trouble) => {
-            let late: LateLogin = match &trouble {
+            let late = signed_in.then(|| match &trouble {
                 Trouble::Cancelled => {
                     Box::pin(std::future::ready(Err(Trouble::Cancelled.into_message())))
+                        as LateLogin
                 }
-                Trouble::Other(_) => ask_again(),
-            };
+                Trouble::Other(_) => Box::pin(keep_asking(None, read_keyring, retry)) as LateLogin,
+            });
             eprintln!(
                 "No keyring, keeping the login in the settings file: {}",
                 trouble.into_message()
             );
-            (config, false, signed_in.then_some(late))
+            (config, false, late)
         }
     }
 }
@@ -267,6 +291,7 @@ pub async fn settle(dir: &Path, mut config: Config) -> (Config, bool, Option<Lat
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Mutex;
     use std::sync::atomic::{AtomicU32, Ordering};
 
     #[test]
@@ -302,5 +327,61 @@ mod tests {
         assert_eq!(for_disk(&config, true).token, None);
         assert_eq!(for_disk(&config, true).server, config.server);
         assert_eq!(for_disk(&config, false).token.as_deref(), Some("secret"));
+    }
+
+    #[test]
+    fn signed_out_config_clears_stale_keyring_token_instead_of_signing_back_in() {
+        let dir =
+            std::env::temp_dir().join(format!("soundscape-keyring-test-{}", std::process::id()));
+        let writes: Mutex<Vec<Option<String>>> = Mutex::new(Vec::new());
+
+        // Signed-out config (server kept, user cleared) must not adopt stale token T1.
+        let signed_out = Config {
+            server: Some("https://music.example.com/".into()),
+            user: None,
+            token: None,
+            ..Config::default()
+        };
+        let (config, in_keyring, late) = async_runtime::block_on(settle_with(
+            &dir,
+            signed_out,
+            || std::future::ready(Ok(Some("stale-token".into()))),
+            |token| {
+                writes.lock().unwrap().push(token);
+                std::future::ready(Ok(()))
+            },
+            Duration::from_secs(1),
+            Duration::from_millis(10),
+        ));
+        assert_eq!(config.token, None);
+        assert!(!config.connected());
+        assert!(in_keyring);
+        assert!(late.is_none());
+        assert_eq!(*writes.lock().unwrap(), vec![None]);
+
+        // Signed-in config (both server and user present) adopts the keyring token.
+        writes.lock().unwrap().clear();
+        let signed_in = Config {
+            server: Some("https://music.example.com/".into()),
+            user: Some("alice".into()),
+            token: None,
+            ..Config::default()
+        };
+        let (config, in_keyring, late) = async_runtime::block_on(settle_with(
+            &dir,
+            signed_in,
+            || std::future::ready(Ok(Some("fresh-token".into()))),
+            |token| {
+                writes.lock().unwrap().push(token);
+                std::future::ready(Ok(()))
+            },
+            Duration::from_secs(1),
+            Duration::from_millis(10),
+        ));
+        assert_eq!(config.token.as_deref(), Some("fresh-token"));
+        assert!(config.connected());
+        assert!(in_keyring);
+        assert!(late.is_none());
+        assert!(writes.lock().unwrap().is_empty());
     }
 }

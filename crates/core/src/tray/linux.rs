@@ -1,6 +1,6 @@
 use super::{
     CONNECT, FIX, FIX_TEXT, LARGE_ICON, LOVE, MINI, MUSIC_OPEN, OPEN, PAUSE, QUIT, SCROBBLING,
-    SETTINGS, SKIP, SMALL_ICON, UPDATE, View, handle, picture, short, view,
+    SETTINGS, SKIP, SMALL_ICON, UPDATE, View, escape_dbus_menu, handle, picture, short, view,
 };
 use crate::AppState;
 use crate::friends::Friend;
@@ -82,7 +82,7 @@ pub fn recolor(accent: Option<u32>) {
 fn item(label: impl Into<String>, id: &str, enabled: bool) -> MenuItem<SoundscapeTray> {
     let id = id.to_string();
     StandardItem {
-        label: label.into(),
+        label: escape_dbus_menu(&label.into()),
         enabled,
         activate: Box::new(move |tray: &mut SoundscapeTray, _| handle(&tray.app, &id)),
         ..Default::default()
@@ -92,7 +92,7 @@ fn item(label: impl Into<String>, id: &str, enabled: bool) -> MenuItem<Soundscap
 
 fn note(label: impl Into<String>) -> MenuItem<SoundscapeTray> {
     StandardItem {
-        label: label.into(),
+        label: escape_dbus_menu(&label.into()),
         enabled: false,
         ..Default::default()
     }
@@ -107,7 +107,7 @@ fn check(
 ) -> MenuItem<SoundscapeTray> {
     let id = id.to_string();
     CheckmarkItem {
-        label: label.into(),
+        label: escape_dbus_menu(&label.into()),
         enabled,
         checked,
         activate: Box::new(move |tray: &mut SoundscapeTray, _| handle(&tray.app, &id)),
@@ -121,7 +121,7 @@ fn submenu(
     items: Vec<MenuItem<SoundscapeTray>>,
 ) -> MenuItem<SoundscapeTray> {
     Submenu {
-        label: label.into(),
+        label: escape_dbus_menu(&label.into()),
         submenu: items,
         ..Default::default()
     }

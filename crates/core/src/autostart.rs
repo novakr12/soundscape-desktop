@@ -140,14 +140,56 @@ async fn ask_portal_for(command_name: &str, on: bool) -> Result<bool, String> {
 }
 
 #[cfg(target_os = "linux")]
+pub fn resolve_executable_with(
+    exe: &Path,
+    command_name: &str,
+    exists: impl Fn(&Path) -> bool,
+) -> String {
+    let text = exe.to_string_lossy();
+    // On Linux, replacing a running package binary appends " (deleted)" to /proc/self/exe.
+    let cleaned = match text.strip_suffix(" (deleted)") {
+        Some(stripped) if exists(Path::new(stripped)) => stripped,
+        _ => text.as_ref(),
+    };
+    let path = Path::new(cleaned);
+    let file_name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+    // Nix wrapProgram renames binaries to .<name>-wrapped under /nix/store; resolve via PATH.
+    let is_nix_wrapped = (file_name.starts_with('.') && file_name.ends_with("-wrapped"))
+        || path.starts_with("/nix/store");
+    if is_nix_wrapped && !command_name.is_empty() {
+        return command_name.to_string();
+    }
+    cleaned.to_string()
+}
+
+#[cfg(target_os = "linux")]
+pub fn resolve_executable(exe: &Path, command_name: &str) -> String {
+    resolve_executable_with(exe, command_name, Path::exists)
+}
+
+#[cfg(target_os = "linux")]
+pub fn is_enabled_for(app_id: &str) -> Option<bool> {
+    if in_flatpak() {
+        return None;
+    }
+    let home = config_home()?;
+    Some(entry_path_for(&home, app_id).exists())
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn is_enabled_for(_app_id: &str) -> Option<bool> {
+    None
+}
+
+#[cfg(target_os = "linux")]
 pub async fn set_for(app_id: &str, command_name: &str, on: bool) -> Result<bool, String> {
     if in_flatpak() {
         return ask_portal_for(command_name, on).await;
     }
     let home = config_home().ok_or("Couldn't find your settings folder.")?;
     let executable = std::env::current_exe().map_err(|error| error.to_string())?;
-    set_file_for(&home, app_id, &executable.to_string_lossy(), on)
-        .map_err(|error| error.to_string())?;
+    let exec = resolve_executable(&executable, command_name);
+    set_file_for(&home, app_id, &exec, on).map_err(|error| error.to_string())?;
     Ok(true)
 }
 
@@ -314,5 +356,42 @@ mod tests {
         assert!(!entry_path(&home).exists());
         set_file(&home, "/usr/bin/soundscape-desktop", false).unwrap();
         let _ = fs::remove_dir_all(&home);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn resolves_nix_wrappers_and_deleted_upgraded_binaries() {
+        assert_eq!(
+            resolve_executable_with(
+                Path::new("/nix/store/abc-soundscape/bin/.soundscape-native-wrapped"),
+                "soundscape-native",
+                |_| false
+            ),
+            "soundscape-native"
+        );
+        assert_eq!(
+            resolve_executable_with(
+                Path::new("/nix/store/abc-soundscape/bin/soundscape-desktop"),
+                "soundscape-desktop",
+                |_| true
+            ),
+            "soundscape-desktop"
+        );
+        assert_eq!(
+            resolve_executable_with(
+                Path::new("/usr/bin/soundscape-desktop (deleted)"),
+                "soundscape-desktop",
+                |p| p == Path::new("/usr/bin/soundscape-desktop")
+            ),
+            "/usr/bin/soundscape-desktop"
+        );
+        assert_eq!(
+            resolve_executable_with(
+                Path::new("/usr/bin/soundscape-desktop"),
+                "soundscape-desktop",
+                |_| true
+            ),
+            "/usr/bin/soundscape-desktop"
+        );
     }
 }

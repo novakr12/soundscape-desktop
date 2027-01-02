@@ -1,6 +1,6 @@
 use super::{
-    CONNECT, FIX, FIX_TEXT, LOVE, MINI, MUSIC_OPEN, OPEN, PAUSE, QUIT, SCROBBLING, SETTINGS, SKIP,
-    SMALL_ICON, UPDATE, View, escape_mnemonic, handle, picture, short, view,
+    CONNECT, FIX, FIX_TEXT, LOVE, MINI, MUSIC_OPEN, OPEN, PAUSE, PendingTray, QUIT, SCROBBLING,
+    SETTINGS, SKIP, SMALL_ICON, UPDATE, View, escape_mnemonic, handle, picture, short, view,
 };
 use crate::AppState;
 use crate::host::{AppHandle, Manager};
@@ -15,15 +15,8 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 
 const WM_TRAY_UPDATE: u32 = WM_APP + 1;
 
-struct TrayState {
-    view: View,
-    accent: Option<u32>,
-    view_dirty: bool,
-    icon_dirty: bool,
-}
-
 static THREAD_ID: OnceLock<u32> = OnceLock::new();
-static STATE: OnceLock<Arc<Mutex<TrayState>>> = OnceLock::new();
+static STATE: OnceLock<Arc<Mutex<PendingTray>>> = OnceLock::new();
 
 fn tray_icon(accent: Option<u32>) -> Option<Icon> {
     let shown = picture(SMALL_ICON, accent)?;
@@ -148,19 +141,8 @@ fn win_tooltip(text: &str) -> String {
     text.chars().take(127).collect()
 }
 
-fn apply_updates(tray: &tray_icon::TrayIcon, shared: &Mutex<TrayState>) {
-    let (view, accent) = {
-        let mut state = shared.locked();
-        let view = state.view_dirty.then(|| {
-            state.view_dirty = false;
-            state.view.clone()
-        });
-        let accent = state.icon_dirty.then(|| {
-            state.icon_dirty = false;
-            state.accent
-        });
-        (view, accent)
-    };
+fn apply_updates(tray: &tray_icon::TrayIcon, shared: &Mutex<PendingTray>) {
+    let (view, accent) = shared.locked().take_dirty();
     if let Some(view) = view {
         tray.set_menu(Some(Box::new(build_menu(&view))));
         let _ = tray.set_tooltip(Some(win_tooltip(&view.tooltip)));
@@ -177,12 +159,10 @@ pub fn create(app: &AppHandle) {
     let initial_accent = app.state::<AppState>().config().icon_accent;
     let shared = STATE
         .get_or_init(|| {
-            Arc::new(Mutex::new(TrayState {
-                view: initial_view.clone(),
-                accent: initial_accent,
-                view_dirty: false,
-                icon_dirty: false,
-            }))
+            Arc::new(Mutex::new(PendingTray::new(
+                initial_view.clone(),
+                initial_accent,
+            )))
         })
         .clone();
 
@@ -211,10 +191,7 @@ pub fn create(app: &AppHandle) {
     let _ = std::thread::Builder::new()
         .name("soundscape-tray".into())
         .spawn(move || {
-            let (first_view, first_accent) = {
-                let state = shared.locked();
-                (state.view.clone(), state.accent)
-            };
+            let (first_view, first_accent) = shared.locked().snapshot();
             let mut builder = TrayIconBuilder::new()
                 .with_id("soundscape-desktop")
                 .with_menu(Box::new(build_menu(&first_view)))
@@ -237,13 +214,15 @@ pub fn create(app: &AppHandle) {
 
             let mut msg: MSG = unsafe { std::mem::zeroed() };
             while unsafe { GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) } > 0 {
-                if msg.message == WM_TRAY_UPDATE {
-                    apply_updates(&tray, &shared);
+                if msg.message != WM_TRAY_UPDATE {
+                    unsafe {
+                        TranslateMessage(&msg);
+                        DispatchMessageW(&msg);
+                    }
                 }
-                unsafe {
-                    TranslateMessage(&msg);
-                    DispatchMessageW(&msg);
-                }
+                // Apply pending updates after every dispatched message so updates arriving while
+                // TrackPopupMenu's modal loop discards PostThreadMessageW are never lost.
+                apply_updates(&tray, &shared);
             }
         });
 }
@@ -255,11 +234,9 @@ pub fn refresh(app: &AppHandle) {
     let fresh = view(app);
     {
         let mut state = shared.locked();
-        if state.view == fresh {
+        if !state.mark_view(fresh) {
             return;
         }
-        state.view = fresh;
-        state.view_dirty = true;
     }
     if let Some(&tid) = THREAD_ID.get() {
         unsafe {
@@ -280,11 +257,7 @@ pub fn recolor(accent: Option<u32>) {
     let Some(shared) = STATE.get() else {
         return;
     };
-    {
-        let mut state = shared.locked();
-        state.accent = accent;
-        state.icon_dirty = true;
-    }
+    shared.locked().mark_accent(accent);
     if let Some(&tid) = THREAD_ID.get() {
         unsafe {
             PostThreadMessageW(tid, WM_TRAY_UPDATE, 0, 0);

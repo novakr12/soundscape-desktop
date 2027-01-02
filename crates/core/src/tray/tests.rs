@@ -335,13 +335,20 @@ fn syncs_and_resets_launcher_icon_in_temp_tree() {
     assert!(!override_desktop.exists());
     assert!(!icon_dir.exists());
 
-    // Resetting does NOT remove a user-authored desktop entry lacking our marker/icon_dir.
+    // Applying an accent does NOT overwrite a user-authored desktop entry.
     fs::create_dir_all(override_desktop.parent().unwrap()).unwrap();
-    fs::write(
-        &override_desktop,
-        "[Desktop Entry]\nType=Application\nExec=custom-soundscape\nIcon=custom\n",
-    )
-    .unwrap();
+    let custom_entry = "[Desktop Entry]\nType=Application\nExec=custom-soundscape\nIcon=custom\n";
+    fs::write(&override_desktop, custom_entry).unwrap();
+    assert!(!sync_launcher_icon_in(
+        &data_home,
+        std::slice::from_ref(&sys_share),
+        app_id,
+        dir_name,
+        Some(0x3b82f6)
+    ));
+    assert_eq!(fs::read_to_string(&override_desktop).unwrap(), custom_entry);
+
+    // Resetting does NOT remove a user-authored desktop entry lacking our marker/icon_dir.
     assert!(!sync_launcher_icon_in(
         &data_home,
         std::slice::from_ref(&sys_share),
@@ -352,4 +359,66 @@ fn syncs_and_resets_launcher_icon_in_temp_tree() {
     assert!(override_desktop.exists());
 
     let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn escapes_underscores_for_linux_dbus_menus() {
+    assert_eq!(super::escape_dbus_menu("dj_anna"), "dj__anna");
+    assert_eq!(
+        super::escape_dbus_menu("Simon & Garfunkel"),
+        "Simon & Garfunkel"
+    );
+    #[cfg(target_os = "linux")]
+    {
+        let friend = Friend {
+            user: "dj_anna".into(),
+            title: "my_song".into(),
+            artist: "Simon & Garfunkel".into(),
+            url: String::new(),
+            track_id: None,
+        };
+        let MenuItem::Submenu(sub) = &friends_items(std::slice::from_ref(&friend))[0] else {
+            panic!("friend submenu");
+        };
+        assert!(sub.label.contains("dj__anna"));
+        assert!(sub.label.contains("my__song"));
+        assert!(sub.label.contains("Simon & Garfunkel"));
+    }
+}
+
+#[test]
+fn pending_tray_retries_dirty_view_and_flushes_after_modal_menu() {
+    let sample_view = |listening: &str| View {
+        tooltip: listening.into(),
+        listening: listening.into(),
+        today: None,
+        actions: song_actions(&Status::default(), None, false),
+        status: String::new(),
+        can_connect: false,
+        scrobbling: true,
+        pause: String::new(),
+        can_pause: false,
+        players: Vec::new(),
+        friends: Vec::new(),
+        playlists: Vec::new(),
+        update: None,
+    };
+
+    let mut pending = super::PendingTray::new(sample_view("Song A"), None);
+    assert!(!pending.mark_view(sample_view("Song A")));
+    assert_eq!(pending.take_dirty(), (None, None));
+
+    // A song change while the tray menu is open marks the view dirty.
+    assert!(pending.mark_view(sample_view("Song B")));
+    // A subsequent refresh with the same view still requests a wake until applied.
+    assert!(pending.mark_view(sample_view("Song B")));
+    pending.mark_accent(Some(0x336699));
+
+    // Flushing after DispatchMessageW returns applies both pending view and accent.
+    assert_eq!(
+        pending.take_dirty(),
+        (Some(sample_view("Song B")), Some(Some(0x336699)))
+    );
+    assert!(!pending.mark_view(sample_view("Song B")));
+    assert_eq!(pending.take_dirty(), (None, None));
 }

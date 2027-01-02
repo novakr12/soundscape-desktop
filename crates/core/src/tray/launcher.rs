@@ -131,6 +131,16 @@ pub(super) fn sync_launcher_icon_in(
         return changed;
     };
 
+    if launcher_path.exists() {
+        let owned = fs::read_to_string(&launcher_path).is_ok_and(|existing| {
+            let icon_dir_str = icon_dir.to_string_lossy();
+            existing.contains(OVERRIDE_MARKER) || existing.contains(icon_dir_str.as_ref())
+        });
+        if !owned {
+            return false;
+        }
+    }
+
     let svg_path = icon_dir.join(format!("{dir_name}-{hex:06x}.svg"));
     let svg_content = tinted_svg(hex);
     let desktop_content = rewrite_desktop_entry(&system_desktop, &svg_path);
@@ -205,7 +215,7 @@ fn sync_launcher_icon_locked(app_id: &str, dir_name: &str, accent: Option<u32>) 
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
-            .spawn();
+            .status();
     }
 }
 

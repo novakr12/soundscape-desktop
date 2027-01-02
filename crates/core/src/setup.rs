@@ -1,5 +1,6 @@
 use crate::host::{AppHandle, Manager, async_runtime};
 use crate::{AppState, MAIN, server};
+use soundscape_protocol::Locked;
 use url::Url;
 
 pub use soundscape_protocol::SETUP_HOST;
@@ -21,6 +22,14 @@ pub async fn connect(app: &AppHandle, address: &str) -> Result<Url, String> {
         && previous.connected()
         && !state.signed_out();
     if !same {
+        let server_changed = previous.server.as_deref() != Some(server.as_str());
+        if server_changed {
+            state.native.locked().take();
+            crate::native_link::clear_saved(app);
+        } else {
+            crate::native_link::save_now(app);
+            state.native.locked().take();
+        }
         let config = state.update(|config| {
             config.server = Some(server.to_string());
             config.user = None;

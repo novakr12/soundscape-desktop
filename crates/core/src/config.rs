@@ -58,6 +58,8 @@ pub struct Config {
     pub notifications: bool,
     #[serde(default, skip_serializing_if = "is_false")]
     pub autostart: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub native_autostart: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_notification: Option<i64>,
     #[serde(default = "yes", skip_serializing_if = "is_true")]
@@ -206,6 +208,7 @@ impl Default for Config {
             told_about_background: false,
             notifications: true,
             autostart: false,
+            native_autostart: false,
             last_notification: None,
             weekly_recap: true,
             last_recap: None,

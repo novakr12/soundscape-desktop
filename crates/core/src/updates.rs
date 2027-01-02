@@ -1,8 +1,49 @@
 use crate::AppState;
 use crate::host::{AppHandle, Manager};
 use serde::Deserialize;
+use std::path::PathBuf;
+use std::sync::Mutex;
 use std::time::Duration;
 use url::Url;
+
+pub const INSTALLER_ARGS: &[&str] = &[
+    "/SILENT",
+    "/SUPPRESSMSGBOXES",
+    "/NORESTART",
+    "/CLOSEAPPLICATIONS",
+    "/RELAUNCH=1",
+];
+
+static PENDING_INSTALLER: Mutex<Option<PathBuf>> = Mutex::new(None);
+
+pub fn stage_installer(path: PathBuf) {
+    if let Ok(mut guard) = PENDING_INSTALLER.lock() {
+        *guard = Some(path);
+    }
+}
+
+pub fn take_pending_installer() -> Option<PathBuf> {
+    PENDING_INSTALLER
+        .lock()
+        .ok()
+        .and_then(|mut guard| guard.take())
+}
+
+/// Spawns a staged Windows update installer after shutdown and single-instance mutex release.
+pub fn run_pending_installer() {
+    let Some(path) = take_pending_installer() else {
+        return;
+    };
+    if let Err(error) = std::process::Command::new(&path)
+        .args(INSTALLER_ARGS)
+        .spawn()
+    {
+        eprintln!(
+            "Couldn't start the Soundscape installer ({}): {error}",
+            path.display()
+        );
+    }
+}
 
 const EVERY: Duration = Duration::from_secs(24 * 60 * 60);
 const FIRST: Duration = Duration::from_secs(2 * 60);
@@ -418,7 +459,6 @@ mod windows_updater {
     use super::*;
     use sha2::{Digest, Sha256};
     use std::io::Write;
-    use std::path::PathBuf;
     use std::sync::atomic::{AtomicBool, Ordering};
 
     const MAX_SUMS_BYTES: u64 = 64 * 1024;
@@ -565,7 +605,7 @@ mod windows_updater {
             hasher.update(&chunk);
             file.write_all(&chunk).map_err(|error| error.to_string())?;
         }
-        file.flush().map_err(|error| error.to_string())?;
+        file.sync_all().map_err(|error| error.to_string())?;
         drop(file);
 
         let actual: String = hasher
@@ -584,16 +624,8 @@ mod windows_updater {
             return Err(error.to_string());
         }
 
-        std::process::Command::new(final_path)
-            .args([
-                "/SILENT",
-                "/SUPPRESSMSGBOXES",
-                "/NORESTART",
-                "/CLOSEAPPLICATIONS",
-                "/RELAUNCH=1",
-            ])
-            .spawn()
-            .map_err(|error| error.to_string())?;
+        // Stage the installer so main() spawns it only after shutdown and mutex release.
+        stage_installer(final_path);
         app.exit(0);
         Ok(())
     }
@@ -608,10 +640,13 @@ mod windows_updater {
         }
         let app = app.clone();
         crate::host::async_runtime::spawn(async move {
-            let _guard = UpdatingGuard;
-            if let Err(error) = download_and_install(app.clone()).await {
-                eprintln!("Couldn't install the Soundscape update: {error}");
-                open_release_page(&app);
+            let guard = UpdatingGuard;
+            match download_and_install(app.clone()).await {
+                Ok(()) => std::mem::forget(guard),
+                Err(error) => {
+                    eprintln!("Couldn't install the Soundscape update: {error}");
+                    open_release_page(&app);
+                }
             }
         });
     }
@@ -865,5 +900,16 @@ mod tests {
                 .map(|(r, v)| (r.tag_name, v)),
             Some(("native-v0.1.2".into(), "0.1.2".into()))
         );
+    }
+
+    #[test]
+    fn stages_and_takes_pending_installer_once() {
+        let _ = take_pending_installer();
+        let path = PathBuf::from("soundscape-desktop-1.0.0-x86_64-setup.exe");
+        stage_installer(path.clone());
+        assert_eq!(take_pending_installer(), Some(path));
+        assert_eq!(take_pending_installer(), None);
+        assert!(INSTALLER_ARGS.contains(&"/SILENT"));
+        assert!(INSTALLER_ARGS.contains(&"/RELAUNCH=1"));
     }
 }

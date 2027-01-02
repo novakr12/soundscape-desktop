@@ -51,6 +51,10 @@ pub fn escape_mnemonic(text: &str) -> String {
     text.replace('&', "&&")
 }
 
+pub fn escape_dbus_menu(text: &str) -> String {
+    text.replace('_', "__")
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SongActions {
     pub love_text: &'static str,
@@ -158,6 +162,57 @@ pub struct View {
     pub friends: Vec<Friend>,
     pub playlists: Vec<Playlist>,
     pub update: Option<String>,
+}
+
+#[cfg(any(target_os = "windows", test))]
+pub(super) struct PendingTray {
+    view: View,
+    accent: Option<u32>,
+    view_dirty: bool,
+    icon_dirty: bool,
+}
+
+#[cfg(any(target_os = "windows", test))]
+impl PendingTray {
+    pub(super) fn new(view: View, accent: Option<u32>) -> Self {
+        Self {
+            view,
+            accent,
+            view_dirty: false,
+            icon_dirty: false,
+        }
+    }
+
+    #[cfg(target_os = "windows")]
+    pub(super) fn snapshot(&self) -> (View, Option<u32>) {
+        (self.view.clone(), self.accent)
+    }
+
+    pub(super) fn mark_view(&mut self, fresh: View) -> bool {
+        if self.view == fresh {
+            return self.view_dirty;
+        }
+        self.view = fresh;
+        self.view_dirty = true;
+        true
+    }
+
+    pub(super) fn mark_accent(&mut self, accent: Option<u32>) {
+        self.accent = accent;
+        self.icon_dirty = true;
+    }
+
+    pub(super) fn take_dirty(&mut self) -> (Option<View>, Option<Option<u32>>) {
+        let view = self.view_dirty.then(|| {
+            self.view_dirty = false;
+            self.view.clone()
+        });
+        let accent = self.icon_dirty.then(|| {
+            self.icon_dirty = false;
+            self.accent
+        });
+        (view, accent)
+    }
 }
 
 pub fn view(app: &AppHandle) -> View {

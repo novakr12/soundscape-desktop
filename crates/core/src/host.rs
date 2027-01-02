@@ -53,6 +53,43 @@ pub trait Host: Send + Sync {
     fn fullscreen(&self, _on: Option<bool>) {}
 }
 
+#[cfg(test)]
+pub(crate) struct NoHost;
+
+#[cfg(test)]
+impl Host for NoHost {
+    fn exists(&self, _: &str) -> bool {
+        false
+    }
+    fn eval(&self, _: &str, _: String) {}
+    fn evaluate(&self, _: &str, _: String, reply: Reply) {
+        reply(None);
+    }
+    fn show(&self, _: &str) {}
+    fn hide(&self, _: &str) {}
+    fn focus(&self, _: &str) {}
+    fn close(&self, _: &str) {}
+    fn is_visible(&self, _: &str) -> bool {
+        false
+    }
+    fn url(&self, _: &str) -> Option<Url> {
+        None
+    }
+    fn navigate(&self, _: &str, _: Url) {}
+    fn open_window(&self, _: &str, _: &str, _: &WindowOptions) -> Result<()> {
+        Ok(())
+    }
+    fn run_on_main(&self, _: Box<dyn FnOnce() + Send>) {}
+    fn smooth_scrolling(&self, _: bool) {}
+    fn running(&self) -> Running {
+        Running::default()
+    }
+    fn restart(&self) {}
+    fn exit(&self, _: i32) {}
+    fn mini_view(&self, _: &crate::mini::MiniView) {}
+    fn mini_problem(&self, _: &str) {}
+}
+
 pub mod async_runtime {
     use super::*;
 

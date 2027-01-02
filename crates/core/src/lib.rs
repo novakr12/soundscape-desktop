@@ -59,7 +59,11 @@ pub fn launch(host: Box<dyn Host>, dir: PathBuf) -> AppHandle {
     let app = AppHandle::new(host);
     let (config, in_keyring, late_login) =
         async_runtime::block_on(keyring::settle(&dir, Config::load(&dir)));
-    native_link::init(config.volume, config.equalizer);
+    native_link::init(
+        config.volume,
+        config.equalizer,
+        config.icon_accent.is_some(),
+    );
     theme::set_preference(config.theme.as_deref());
     let state = AppState::new(dir.clone(), config);
     state.use_keyring(in_keyring);
@@ -95,13 +99,20 @@ pub fn launch(host: Box<dyn Host>, dir: PathBuf) -> AppHandle {
 fn keyring_opened(app: &AppHandle, token: Option<String>) {
     let state = app.state::<AppState>();
     let config = state.config();
-    if config.token.is_some() || config.account().is_none() {
+    if config.account().is_none() {
+        if token.is_some() {
+            state.clear_keyring();
+        }
+        return;
+    }
+    if config.token.is_some() {
         return;
     }
     state.use_keyring(true);
     let Some(token) = token else { return };
     state.update(|config| config.token = Some(token));
     state.set_signed_out(false);
+    native_link::restore(app);
     tray::refresh(app);
     if let Some(home) = state.server() {
         app.host().navigate(MAIN, home);
@@ -198,6 +209,7 @@ pub fn connect_app(app: &AppHandle) {
 pub fn sign_out(app: &AppHandle) {
     let state = app.state::<AppState>();
     let previous = state.config();
+    let had_keyring_token = state.uses_keyring() && previous.token.is_some();
     state.native.locked().take();
     native_link::clear_saved(app);
     let config = state.update(|config| {
@@ -205,6 +217,9 @@ pub fn sign_out(app: &AppHandle) {
         config.user = None;
         config.last_notification = None;
     });
+    if !had_keyring_token {
+        state.clear_keyring();
+    }
     queue::change_account(&state.dir, &previous, &config);
     state.set_signed_out(false);
     let _ = open_setup(app);
@@ -263,6 +278,10 @@ pub fn connected_through(app: &AppHandle, target: &Url) -> bool {
         return false;
     };
     let previous = state.config();
+    let different_user = previous
+        .user
+        .as_deref()
+        .is_some_and(|old_user| old_user != user);
     let config = state.update(|config| {
         config.token = Some(token);
         config.user = Some(user);
@@ -270,6 +289,16 @@ pub fn connected_through(app: &AppHandle, target: &Url) -> bool {
     });
     queue::change_account(&state.dir, &previous, &config);
     state.set_signed_out(false);
+    if different_user {
+        state.native.locked().take();
+        native_link::clear_saved(app);
+    } else {
+        // Save any active queue under this server, drop the old player holding the old token,
+        // then restore so the built-in player starts fresh with the new token.
+        native_link::save_now(app);
+        state.native.locked().take();
+        native_link::restore(app);
+    }
     let app = app.clone();
     async_runtime::spawn(async move {
         notify::check(&app).await;

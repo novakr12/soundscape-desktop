@@ -101,6 +101,13 @@ pub fn gain_level(gain: Option<&Gain>, by_album: bool) -> f64 {
     (level * 1000.0).round() / 1000.0
 }
 
+/// Level to send along when handing a track to another device, if it needs turning down.
+pub fn handed_level(tracks: &[Track], at: usize, levelling: bool) -> Option<f64> {
+    let gain = tracks.get(at)?.gain.as_ref();
+    let level = gain_level(gain, playing_an_album(tracks, at));
+    (levelling && level > 0.0 && level < 1.0).then_some(level)
+}
+
 fn normalized_album(value: Option<&str>) -> Option<String> {
     let text = value?.trim();
     if text.is_empty() {

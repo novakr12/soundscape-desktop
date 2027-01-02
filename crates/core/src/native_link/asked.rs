@@ -16,6 +16,7 @@ pub enum Asked {
         volume: f64,
     },
     Take {
+        #[serde(deserialize_with = "handed_tracks")]
         tracks: Vec<Track>,
         position: usize,
         #[serde(default)]
@@ -27,6 +28,7 @@ pub enum Asked {
         to: String,
     },
     Enqueue {
+        #[serde(deserialize_with = "handed_track")]
         track: Box<Track>,
         #[serde(default)]
         next: bool,
@@ -73,6 +75,30 @@ pub enum Asked {
     },
 }
 
+#[derive(Deserialize)]
+struct Handed {
+    #[serde(flatten)]
+    track: Track,
+    #[serde(default)]
+    level: Option<f64>,
+}
+
+impl Handed {
+    fn into_track(self) -> Track {
+        let gain = self.track.gain.or(self.level.and_then(Gain::from_level));
+        Track { gain, ..self.track }
+    }
+}
+
+fn handed_track<'de, D: serde::Deserializer<'de>>(found: D) -> Result<Box<Track>, D::Error> {
+    Ok(Box::new(Handed::deserialize(found)?.into_track()))
+}
+
+fn handed_tracks<'de, D: serde::Deserializer<'de>>(found: D) -> Result<Vec<Track>, D::Error> {
+    let tracks = Vec::<Handed>::deserialize(found)?;
+    Ok(tracks.into_iter().map(Handed::into_track).collect())
+}
+
 pub fn asked(message: &str) -> Option<Asked> {
     serde_json::from_str(message.strip_prefix(ASKED)?).ok()
 }
@@ -100,6 +126,9 @@ pub fn preview(app: &AppHandle) -> Option<Preview> {
 }
 
 pub fn control(app: &AppHandle, action: &str, seconds: f64) -> bool {
+    if action == "shuffle" {
+        return set_shuffle(app, !SHUFFLE.load(Ordering::Relaxed));
+    }
     let Some(command) = native::command_for(action, seconds) else {
         return false;
     };
@@ -113,7 +142,12 @@ pub fn control(app: &AppHandle, action: &str, seconds: f64) -> bool {
 pub fn wanted(app: &AppHandle) -> bool {
     let state = app.state::<AppState>();
     let config = state.config();
-    config.native_player && config.connected() && !state.signed_out()
+    state.native_player && config.connected() && !state.signed_out()
+}
+
+/// A player that is still playing stays in charge, even once the server signed the app out.
+pub(super) fn in_use(app: &AppHandle) -> bool {
+    active(app) || wanted(app)
 }
 
 pub fn heard(app: &AppHandle, message: &str) -> bool {
@@ -136,7 +170,7 @@ pub fn from_page(app: &AppHandle, asked: Asked) {
 }
 
 pub(super) fn handle_asked(app: &AppHandle, asked: Asked, sync_page: bool) {
-    if !wanted(app) {
+    if !in_use(app) {
         return;
     }
     let send = |command: Command| {

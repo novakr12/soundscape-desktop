@@ -74,10 +74,11 @@ impl EventReader {
 }
 
 pub(super) async fn listen_once(app: &AppHandle) {
-    let Some((server, token)) = crate::server::credentials(app) else {
+    let Some(login) = crate::server::credentials(app) else {
         return;
     };
-    let Ok(address) = crate::server::address(&server, "/api/devices/live") else {
+    let (server, token) = &login;
+    let Ok(address) = crate::server::address(server, "/api/devices/live") else {
         return;
     };
     let Ok(mut response) = crate::server::client()
@@ -95,10 +96,17 @@ pub(super) async fn listen_once(app: &AppHandle) {
     take_commands(app).await;
     let id = device_id(app);
     let mut reader = EventReader::default();
-    while let Ok(Some(chunk)) = response.chunk().await {
-        if !wanted(app) {
+    loop {
+        // The server keeps a stream open for the login it started with, so check between chunks too.
+        let received = tokio::time::timeout(RETRY_AFTER, response.chunk()).await;
+        if crate::server::credentials(app).as_ref() != Some(&login) {
             return;
         }
+        let chunk = match received {
+            Err(_) => continue,
+            Ok(Ok(Some(chunk))) => chunk,
+            Ok(_) => return,
+        };
         for (event, data) in reader.feed_bytes(&chunk) {
             if command_for_me(&event, &data, &id) {
                 take_commands(app).await;

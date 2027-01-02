@@ -121,6 +121,7 @@ pub fn scan_local_dirs(dirs: &[String]) -> LocalScanResult {
             for sub in subdirs.into_iter().rev() {
                 stack.push(sub);
             }
+            let last_number = last_track_number(&files);
             for file in files {
                 if result.tracks.len() >= MAX_SCAN_FILES {
                     break;
@@ -136,7 +137,7 @@ pub fn scan_local_dirs(dirs: &[String]) -> LocalScanResult {
                     .clone();
                 result
                     .tracks
-                    .push(build_local_track(&file, raw_dir, folder_cover));
+                    .push(build_local_track(&file, raw_dir, folder_cover, last_number));
             }
         }
         let added = result.tracks.len() - before;
@@ -247,9 +248,9 @@ fn find_folder_cover(dir: &Path) -> Option<String> {
         .map(|(_, path)| format!("{LOCAL_COVER_FILE_PREFIX}{}", path.to_string_lossy()))
 }
 
-fn parse_filename_fallback(stem: &str) -> (Option<u32>, Option<String>, String) {
+fn parse_filename_fallback(stem: &str, last_number: u32) -> (Option<u32>, Option<String>, String) {
     let trimmed = stem.trim();
-    let (track_num, rest) = strip_leading_track_number(trimmed);
+    let (track_num, rest) = strip_leading_track_number(trimmed, last_number);
     if let Some((artist, title)) = rest.split_once(" - ") {
         let a = artist.trim();
         let t = title.trim();
@@ -260,7 +261,39 @@ fn parse_filename_fallback(stem: &str) -> (Option<u32>, Option<String>, String) 
     (track_num, None, rest.to_string())
 }
 
-fn strip_leading_track_number(input: &str) -> (Option<u32>, &str) {
+/// The number of a name like "01 Title", with nothing but a space after two or three digits.
+fn bare_number(stem: &str) -> Option<u32> {
+    let (digits, rest) = stem.trim().split_once(' ')?;
+    let numbered = matches!(digits.len(), 2 | 3)
+        && digits.bytes().all(|byte| byte.is_ascii_digit())
+        && !rest.starts_with("- ");
+    numbered.then(|| digits.parse().ok()).flatten()
+}
+
+/// How far the folder counts on from its padded names: 12 for "01 Title" to "12 Title".
+fn last_track_number(files: &[PathBuf]) -> u32 {
+    let (mut numbers, mut last) = (HashSet::new(), None);
+    for stem in files.iter().filter_map(|file| file.file_stem()) {
+        let stem = stem.to_string_lossy();
+        if let Some(number) = bare_number(&stem) {
+            numbers.insert(number);
+            if stem.trim().starts_with('0') {
+                last = last.max(Some(number));
+            }
+        }
+    }
+    let Some(mut last) = last else {
+        return 0;
+    };
+    while numbers.contains(&(last + 1)) {
+        last += 1;
+    }
+    last
+}
+
+// "50 Cent" is a name and "12 Title" may be a track, so an unpadded bare number only counts
+// when the folder's padded numbers run on to it.
+fn strip_leading_track_number(input: &str, last_number: u32) -> (Option<u32>, &str) {
     let bytes = input.as_bytes();
     let mut digits = 0;
     while digits < bytes.len() && digits < 3 && bytes[digits].is_ascii_digit() {
@@ -271,6 +304,12 @@ fn strip_leading_track_number(input: &str) -> (Option<u32>, &str) {
     }
     let after = &input[digits..];
     for sep in [" - ", ". ", " "] {
+        if sep == " "
+            && !input.starts_with('0')
+            && bare_number(input).is_none_or(|number| number > last_number)
+        {
+            break;
+        }
         if let Some(rest) = after.strip_prefix(sep) {
             let trimmed = rest.trim();
             if !trimmed.is_empty()
@@ -283,7 +322,12 @@ fn strip_leading_track_number(input: &str) -> (Option<u32>, &str) {
     (None, input)
 }
 
-fn build_local_track(path: &Path, folder: &str, folder_cover: Option<String>) -> LocalTrack {
+fn build_local_track(
+    path: &Path,
+    folder: &str,
+    folder_cover: Option<String>,
+    last_number: u32,
+) -> LocalTrack {
     let path_str = path.to_string_lossy().into_owned();
     let file_name = path
         .file_name()
@@ -295,7 +339,8 @@ fn build_local_track(path: &Path, folder: &str, folder_cover: Option<String>) ->
         .unwrap_or_else(|| file_name.clone());
 
     let meta = read_audio_meta(path);
-    let (fallback_track_num, fallback_artist, fallback_title) = parse_filename_fallback(&stem);
+    let (fallback_track_num, fallback_artist, fallback_title) =
+        parse_filename_fallback(&stem, last_number);
 
     let title = meta
         .title
@@ -510,17 +555,77 @@ mod local_tests {
     #[test]
     fn parses_filename_fallbacks_cleanly() {
         assert_eq!(
-            parse_filename_fallback("01 - Blue Monday"),
+            parse_filename_fallback("01 - Blue Monday", 0),
             (Some(1), None, "Blue Monday".into())
         );
         assert_eq!(
-            parse_filename_fallback("01 - New Order - Blue Monday"),
+            parse_filename_fallback("01 - New Order - Blue Monday", 0),
             (Some(1), Some("New Order".into()), "Blue Monday".into())
         );
         assert_eq!(
-            parse_filename_fallback("04. Track Four"),
+            parse_filename_fallback("04. Track Four", 0),
             (Some(4), None, "Track Four".into())
         );
+        assert_eq!(
+            parse_filename_fallback("50 Cent - In Da Club", 0),
+            (None, Some("50 Cent".into()), "In Da Club".into())
+        );
+        assert_eq!(
+            parse_filename_fallback("99 Problems", 0),
+            (None, None, "99 Problems".into())
+        );
+        assert_eq!(bare_number("01 Intro"), Some(1));
+        assert_eq!(bare_number("01 - Intro"), None);
+        assert_eq!(bare_number("3 Doors Down - Kryptonite"), None);
+        assert_eq!(
+            parse_filename_fallback("12 Outro", 12),
+            (Some(12), None, "Outro".into())
+        );
+    }
+
+    #[test]
+    fn a_numbered_song_in_a_mixed_folder_leaves_names_with_numbers_alone() {
+        let root = temp_dir("numbers");
+        let names = |folder: &str, files: &[&str]| {
+            let dir = root.join(folder);
+            fs::create_dir_all(&dir).unwrap();
+            for file in files {
+                write_wav(&dir.join(format!("{file}.wav")), 8_000, 8);
+            }
+            let scan = scan_local_dirs(&[dir.to_string_lossy().into_owned()]);
+            let named = scan.tracks.into_iter().map(|found| {
+                let Track { artist, title, .. } = found.track;
+                (found.track_number, artist, title)
+            });
+            named.collect::<Vec<_>>()
+        };
+        let found = |number, artist: &str, title: &str| (number, artist.into(), title.into());
+        assert_eq!(
+            names(
+                "mixed",
+                &[
+                    "01 Intro",
+                    "3 Doors Down - Kryptonite",
+                    "50 Cent - In Da Club",
+                    "99 Problems",
+                ]
+            ),
+            [
+                found(Some(1), "Unknown Artist", "Intro"),
+                found(None, "Unknown Artist", "99 Problems"),
+                found(None, "50 Cent", "In Da Club"),
+                found(None, "3 Doors Down", "Kryptonite"),
+            ]
+        );
+        assert_eq!(
+            names("album", &["09 Nine", "10 Ten", "11 Eleven"]),
+            [
+                found(Some(9), "Unknown Artist", "Nine"),
+                found(Some(10), "Unknown Artist", "Ten"),
+                found(Some(11), "Unknown Artist", "Eleven"),
+            ]
+        );
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
@@ -686,6 +791,54 @@ mod local_tests {
         let meta = read_audio_meta(&path);
         assert_eq!(meta.title.as_deref(), Some("Old"));
         assert!(!meta.has_picture);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn reads_unsynchronised_id3_tags() {
+        let root = temp_dir("id3-unsync");
+        let cover = b"\xFF\xD8\xFF\xE0picture\xFF\x00end".to_vec();
+        let mut picture = b"\0image/jpeg\0\x03\0".to_vec();
+        picture.extend_from_slice(&cover);
+        let title = b"\x01\xFF\xFEH\0i\0".to_vec();
+        let stuffed = |data: &[u8]| {
+            let mut out = Vec::new();
+            for (at, &byte) in data.iter().enumerate() {
+                out.push(byte);
+                let next = data.get(at + 1).copied().unwrap_or(0);
+                if byte == 0xFF && (next == 0 || next >= 0xE0) {
+                    out.push(0);
+                }
+            }
+            out
+        };
+        // (version, header flags, frame flags)
+        for (version, flags, frame_flags) in [(3, 0x80, 0), (4, 0x80, 3), (4, 0, 2), (3, 0, 0)] {
+            let mut frames = Vec::new();
+            for (id, payload) in [(b"TIT2", &title), (b"APIC", &picture)] {
+                let mut body = if version == 4 {
+                    stuffed(payload)
+                } else {
+                    payload.clone()
+                };
+                if frame_flags & 1 != 0 {
+                    body.splice(0..0, [0, 0, 0, payload.len() as u8]);
+                }
+                frames.extend_from_slice(id);
+                frames.extend_from_slice(&[0, 0, 0, body.len() as u8, 0, frame_flags]);
+                frames.extend_from_slice(&body);
+            }
+            if version == 3 && flags == 0x80 {
+                frames = stuffed(&frames);
+            }
+            let mut mp3 = vec![b'I', b'D', b'3', version, 0, flags, 0, 0, 0];
+            mp3.push(frames.len() as u8);
+            mp3.extend_from_slice(&frames);
+            let path = root.join("song.mp3");
+            fs::write(&path, mp3).unwrap();
+            assert_eq!(read_audio_meta(&path).title.as_deref(), Some("Hi"));
+            assert_eq!(read_embedded_cover(&path), Some(cover.clone()));
+        }
         let _ = fs::remove_dir_all(&root);
     }
 

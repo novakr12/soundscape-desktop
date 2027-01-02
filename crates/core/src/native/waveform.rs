@@ -129,6 +129,42 @@ pub fn resample_peaks(peaks: &[u8], target_count: usize) -> Vec<u8> {
     out
 }
 
+struct Collected {
+    samples: Vec<f32>,
+    most: usize,
+    every: usize,
+    seen: usize,
+}
+
+impl Collected {
+    fn new(most: usize) -> Collected {
+        Collected {
+            samples: Vec::new(),
+            most,
+            every: 1,
+            seen: 0,
+        }
+    }
+
+    // Long audio is thinned out evenly when it fills up, so the samples always span all of it.
+    fn push(&mut self, sample: f32) {
+        if self.seen.is_multiple_of(self.every) {
+            if self.samples.len() >= self.most {
+                let mut at = 0;
+                self.samples.retain(|_| {
+                    at += 1;
+                    at % 2 == 1
+                });
+                self.every *= 2;
+            }
+            if self.seen.is_multiple_of(self.every) {
+                self.samples.push(sample);
+            }
+        }
+        self.seen += 1;
+    }
+}
+
 pub fn decode_audio_peaks(audio_bytes: Vec<u8>, cancel: Arc<AtomicBool>) -> Option<Vec<u8>> {
     if audio_bytes.is_empty() || cancel.load(Ordering::Relaxed) {
         return None;
@@ -248,7 +284,7 @@ pub fn decode_audio_peaks(audio_bytes: Vec<u8>, cancel: Arc<AtomicBool>) -> Opti
         }
     });
 
-    let samples: Arc<Mutex<Vec<f32>>> = Arc::new(Mutex::new(Vec::new()));
+    let samples = Arc::new(Mutex::new(Collected::new(MAX_DECODE_SAMPLES)));
     let sink_pad = sink.static_pad("sink")?;
     {
         let samples = Arc::clone(&samples);
@@ -261,11 +297,8 @@ pub fn decode_audio_peaks(audio_bytes: Vec<u8>, cancel: Arc<AtomicBool>) -> Opti
                 && let Ok(map) = buf.map_readable()
             {
                 let mut guard = samples.locked();
-                if guard.len() < MAX_DECODE_SAMPLES {
-                    let room = MAX_DECODE_SAMPLES - guard.len();
-                    for &chunk in map.as_chunks::<4>().0.iter().take(room) {
-                        guard.push(f32::from_le_bytes(chunk));
-                    }
+                for &chunk in map.as_chunks::<4>().0 {
+                    guard.push(f32::from_le_bytes(chunk));
                 }
             }
             gst::PadProbeReturn::Ok
@@ -305,7 +338,7 @@ pub fn decode_audio_peaks(audio_bytes: Vec<u8>, cancel: Arc<AtomicBool>) -> Opti
 
     let extracted = {
         let guard = samples.locked();
-        extract_peaks(&guard, WAVEFORM_BARS)
+        extract_peaks(&guard.samples, WAVEFORM_BARS)
     };
     valid_peaks(&extracted).then_some(extracted)
 }
@@ -407,6 +440,15 @@ mod waveform_tests {
             second_half_avg > first_half_avg,
             "decoded second half ({second_half_avg}) should exceed first ({first_half_avg})"
         );
+    }
+
+    #[test]
+    fn long_audio_is_thinned_out_instead_of_cut_off() {
+        let mut collected = Collected::new(8);
+        for at in 0..100 {
+            collected.push(at as f32);
+        }
+        assert_eq!(collected.samples, [0.0, 16.0, 32.0, 48.0, 64.0, 80.0, 96.0]);
     }
 
     #[test]

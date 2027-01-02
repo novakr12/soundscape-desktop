@@ -1,4 +1,5 @@
 use super::{MAX_COVER_BYTES, MAX_TAG_BYTES, OGG_TAIL_BYTES};
+use std::borrow::Cow;
 use std::fs::File;
 use std::io::{BufReader, Read, Seek, SeekFrom};
 use std::path::Path;
@@ -225,6 +226,24 @@ fn synchsafe_u32(bytes: [u8; 4]) -> usize {
         | usize::from(bytes[3] & 0x7F)
 }
 
+// Taggers insert a zero after every 0xFF so that players don't mistake tags for sound.
+fn undo_unsynchronisation(data: &[u8]) -> Cow<'_, [u8]> {
+    // Such a pair can't be in unsynchronised data, so the flag is wrong.
+    if data
+        .windows(2)
+        .any(|pair| pair[0] == 0xFF && pair[1] >= 0xE0)
+    {
+        return Cow::Borrowed(data);
+    }
+    let mut after_ff = false;
+    let kept = data.iter().copied().filter(|&byte| {
+        let inserted = after_ff && byte == 0;
+        after_ff = byte == 0xFF;
+        !inserted
+    });
+    Cow::Owned(kept.collect())
+}
+
 fn parse_id3(file: &mut File, meta: &mut AudioMeta, want_picture: bool) -> Option<Vec<u8>> {
     let mut header = [0_u8; 10];
     file.read_exact(&mut header).ok()?;
@@ -246,6 +265,10 @@ fn parse_id3(file: &mut File, meta: &mut AudioMeta, want_picture: bool) -> Optio
     let mut data = vec![0_u8; read_len];
     let actual = file.read(&mut data).ok()?;
     data.truncate(actual);
+    let unsynchronised = (flags & 0x80) != 0;
+    if unsynchronised && version != 4 {
+        data = undo_unsynchronisation(&data).into_owned();
+    }
 
     let mut off = 0;
     if (flags & 0x40) != 0 && off + 4 <= data.len() {
@@ -297,6 +320,7 @@ fn parse_id3(file: &mut File, meta: &mut AudioMeta, want_picture: bool) -> Optio
             break;
         }
         let raw_size = [data[off + 4], data[off + 5], data[off + 6], data[off + 7]];
+        let frame_flags = if version == 4 { data[off + 9] } else { 0 };
         let size = if version == 4 {
             synchsafe_u32(raw_size)
         } else {
@@ -306,7 +330,14 @@ fn parse_id3(file: &mut File, meta: &mut AudioMeta, want_picture: bool) -> Optio
         if size == 0 || off + size > data.len() {
             break;
         }
-        let payload = &data[off..off + size];
+        let mut payload = Cow::Borrowed(&data[off..off + size]);
+        if (frame_flags & 0x01) != 0 {
+            payload = Cow::Borrowed(data.get(off + 4..off + size).unwrap_or(&[]));
+        }
+        if version == 4 && (unsynchronised || (frame_flags & 0x02) != 0) {
+            payload = undo_unsynchronisation(&payload).into_owned().into();
+        }
+        let payload = payload.as_ref();
         if id == b"TIT2" && meta.title.is_none() {
             meta.title = decode_id3_text(payload);
         } else if id == b"TPE1" && meta.artist.is_none() {

@@ -118,6 +118,7 @@ pub fn start(
     let relay = Relay::start(server.clone(), token)?;
     relay.set_quality(handover.stream_quality);
 
+    let (initial_sleep, sleep_after_song) = sleep_from_request(handover.sleep);
     let handover_len = handover.tracks.len();
     let mut first = Queue {
         tracks: handover.tracks,
@@ -126,7 +127,7 @@ pub fn start(
         crossfade: handover.crossfade.max(0.0),
         coming: None,
         unshuffled: None,
-        sleep_after_song: false,
+        sleep_after_song,
         version: 1,
     };
     if handover.restored {
@@ -188,6 +189,7 @@ pub fn start(
         heard: 0.0,
         last: None,
         counted: false,
+        announced: false,
         failures: 0,
         failed_from: None,
         outage: None,
@@ -196,7 +198,7 @@ pub fn start(
         report,
         fade_gain: 1.0,
         fade: None,
-        sleep: None,
+        sleep: initial_sleep,
         sleep_fading: false,
     };
     std::thread::Builder::new()

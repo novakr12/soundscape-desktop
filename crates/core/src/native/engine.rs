@@ -93,6 +93,7 @@ pub(super) struct Engine {
     pub(super) heard: f64,
     pub(super) last: Option<f64>,
     pub(super) counted: bool,
+    pub(super) announced: bool,
     pub(super) failures: u32,
     pub(super) failed_from: Option<(usize, f64)>,
     pub(super) outage: Option<Outage>,
@@ -143,10 +144,14 @@ impl Engine {
         self.prepare_next();
     }
 
-    pub(super) fn report_now_playing(&self) {
-        if let Some(track) = self.track()
-            && track.song_id.is_some()
-        {
+    pub(super) fn is_full_song(&self, track: &Track) -> bool {
+        track.song_id.is_some() || self.relay.is_full(&track.track_id)
+    }
+
+    pub(super) fn report_now_playing(&mut self) {
+        let track = self.track().filter(|track| self.is_full_song(track));
+        self.announced = track.is_some();
+        if let Some(track) = track {
             (self.report)("now-playing", track);
         }
     }
@@ -187,6 +192,7 @@ impl Engine {
     pub(super) fn load(&mut self, at: usize, time: f64) {
         self.drop_standby();
         self.seek_target.set(None);
+        self.seek_when_ready = None;
         self.last_shown.set(time.max(0.0));
         let Some(uri) = ({
             let mut queue = self.queue.locked();
@@ -196,6 +202,8 @@ impl Engine {
                 .get(at)
                 .and_then(|track| source_for(&self.relay, track))
         }) else {
+            self.stop_stream();
+            self.failed();
             return;
         };
         self.stop_stream();
@@ -236,6 +244,8 @@ impl Engine {
                 .and_then(|track| source_for(&self.relay, track))
         };
         let Some(uri) = uri else {
+            self.stop_stream();
+            self.failed();
             return;
         };
         self.stop_stream();
@@ -310,9 +320,7 @@ impl Engine {
             return;
         }
         self.publish();
-        if !self.seek_stream(seconds) {
-            self.seek_when_ready = Some(seconds);
-        }
+        self.seek_when_ready = (!self.seek_stream(seconds)).then_some(seconds);
         self.seek_target.set(Some((seconds, Instant::now())));
     }
 
@@ -345,7 +353,11 @@ impl Engine {
             if playing {
                 let at = self.queue.locked().at;
                 let time = self.resume_time;
+                // Resuming is the same playthrough, so it keeps what was heard.
+                let (heard, counted) = (self.heard, self.counted);
                 self.load(at, time);
+                self.heard = heard;
+                self.counted = counted;
             }
             return;
         }

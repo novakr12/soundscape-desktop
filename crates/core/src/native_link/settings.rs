@@ -80,6 +80,7 @@ pub struct Settings {
     pub crossfade: f64,
     pub visualizer: Visualizer,
     pub accent: u32,
+    pub accent_icon: bool,
     pub equalizer: Equalizer,
 }
 
@@ -92,6 +93,7 @@ impl Settings {
         crossfade: 0.0,
         visualizer: Visualizer::DEFAULT,
         accent: DEFAULT_ACCENT,
+        accent_icon: false,
         equalizer: Equalizer::DEFAULT,
     };
 
@@ -130,6 +132,7 @@ impl Settings {
                 page.visualizer_bars,
             ),
             accent: page.accent.unwrap_or(DEFAULT_ACCENT),
+            accent_icon: page.accent_icon,
             equalizer: page.equalizer.unwrap_or(self.equalizer),
         }
     }
@@ -147,7 +150,11 @@ impl Settings {
     }
 }
 
-pub fn init(saved_volume: Option<u8>, saved_equalizer: Option<SavedEqualizer>) {
+pub fn init(
+    saved_volume: Option<u8>,
+    saved_equalizer: Option<SavedEqualizer>,
+    saved_accent_icon: bool,
+) {
     let mut stored = SETTINGS.locked();
     if let Some(percent) = saved_volume {
         *stored = stored.with_volume(volume_from_percent(percent));
@@ -155,6 +162,7 @@ pub fn init(saved_volume: Option<u8>, saved_equalizer: Option<SavedEqualizer>) {
     if let Some(eq) = saved_equalizer {
         stored.equalizer = Equalizer::from_saved(eq);
     }
+    stored.accent_icon = saved_accent_icon;
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -252,7 +260,7 @@ pub fn set_repeat(app: &AppHandle, mode: &str) -> bool {
 
 pub(super) fn apply(app: &AppHandle, page: PageSettings) {
     let dyn_accent = *DYNAMIC_ACCENT.locked();
-    let (fresh, changed, eq_changed) = {
+    let (fresh, changed, eq_changed, accent_icon_changed) = {
         let mut stored = SETTINGS.locked();
         let mut fresh = stored.with(page);
         if dyn_accent.active
@@ -262,17 +270,22 @@ pub(super) fn apply(app: &AppHandle, page: PageSettings) {
         }
         let changed = *stored != fresh;
         let eq_changed = stored.equalizer != fresh.equalizer;
+        let accent_icon_changed = stored.accent_icon != fresh.accent_icon;
         *stored = fresh;
-        (fresh, changed, eq_changed)
+        (fresh, changed, eq_changed, accent_icon_changed)
     };
     let state = app.state::<AppState>();
     if state.config().visualizer != fresh.visualizer.on {
         state.update(|config| config.visualizer = fresh.visualizer.on);
     }
     let icon = icon_accent(page.accent_icon, page.accent.unwrap_or(DEFAULT_ACCENT));
-    if state.config().icon_accent != icon {
+    let icon_changed = state.config().icon_accent != icon;
+    if icon_changed {
         state.update(|config| config.icon_accent = icon);
+    }
+    if icon_changed || accent_icon_changed {
         let effective = effective_tray_accent(
+            fresh.accent_icon,
             icon,
             dyn_accent.active,
             dyn_accent.active,
@@ -316,7 +329,9 @@ pub(super) fn apply_dynamic_accent(
         }
     }
     let static_icon = app.state::<AppState>().config().icon_accent;
-    let effective = effective_tray_accent(static_icon, from_cover, cover_matched, accent);
+    let accent_icon = settings().accent_icon;
+    let effective =
+        effective_tray_accent(accent_icon, static_icon, from_cover, cover_matched, accent);
     push_tray_accent(app, effective, !from_cover);
     crate::mini::wake();
 }
@@ -338,11 +353,15 @@ fn push_tray_accent(app: &AppHandle, accent: Option<u32>, immediate_launcher: bo
 }
 
 pub fn effective_tray_accent(
+    accent_icon: bool,
     static_icon: Option<u32>,
     from_cover: bool,
     cover_matched: bool,
     cover_accent: Option<u32>,
 ) -> Option<u32> {
+    if !accent_icon {
+        return None;
+    }
     if from_cover && cover_matched {
         cover_accent.filter(|color| *color != DEFAULT_ACCENT)
     } else {

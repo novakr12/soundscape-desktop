@@ -25,7 +25,7 @@ pub(super) fn reset_report() {
 }
 
 pub fn report(app: &AppHandle) {
-    if !wanted(app) {
+    if !in_use(app) {
         reset_report();
         return;
     }
@@ -215,8 +215,14 @@ pub async fn run(app: AppHandle) {
     let mut told = None;
     let mut asked: std::collections::HashSet<String> = std::collections::HashSet::new();
     let mut refilled_after: Option<String> = None;
+    let mut last_player_gen = current_player_gen();
     let mut played: VecDeque<String> = VecDeque::new();
     loop {
+        let player_gen = current_player_gen();
+        if player_gen != last_player_gen {
+            last_player_gen = player_gen;
+            refilled_after = None;
+        }
         let autoplay = app.state::<AppState>().config().autoplay;
         let current_snapshot = settled(&app).flatten();
         if let Some(ref now) = current_snapshot {
@@ -227,8 +233,16 @@ pub async fn run(app: AppHandle) {
             .filter(|now| needs_more(now, autoplay))
             .filter(|now| refilled_after.as_deref() != Some(now.track.track_id.as_str()));
         if let Some(now) = low {
-            refilled_after = Some(now.track.track_id.clone());
-            async_runtime::spawn(keep_going(app.clone(), radio_body(now, &played)));
+            let seed_track_id = now.track.track_id.clone();
+            refilled_after = Some(seed_track_id.clone());
+            let radio_gen = next_radio_gen();
+            async_runtime::spawn(keep_going(
+                app.clone(),
+                radio_body(now, &played),
+                player_gen,
+                radio_gen,
+                seed_track_id,
+            ));
         }
         let missing = current_snapshot
             .as_ref()
@@ -262,7 +276,7 @@ pub async fn run(app: AppHandle) {
             async_runtime::spawn(async move { report_to_server(&app).await });
         }
         tokio::select! {
-            _ = tokio::time::sleep(if active(&app) || wanted(&app) { EVERY } else { IDLE_EVERY }) => {}
+            _ = tokio::time::sleep(if in_use(&app) { EVERY } else { IDLE_EVERY }) => {}
             _ = RUN_WAKE.notified() => {}
         }
         since_heartbeat += EVERY;

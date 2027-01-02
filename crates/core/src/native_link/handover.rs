@@ -53,6 +53,12 @@ pub fn queue_window(tracks: Vec<Track>, position: usize) -> Option<(Vec<Track>, 
     Some((part, position - from))
 }
 
+static PLAYER_GEN: AtomicU64 = AtomicU64::new(0);
+
+pub(super) fn current_player_gen() -> u64 {
+    PLAYER_GEN.load(Ordering::Acquire)
+}
+
 pub(super) fn start_handover(
     app: &AppHandle,
     server: Url,
@@ -62,6 +68,7 @@ pub(super) fn start_handover(
     let state = app.state::<AppState>();
     let mut current = state.native.locked();
     current.take();
+    PLAYER_GEN.fetch_add(1, Ordering::AcqRel);
     match native::start(
         server.clone(),
         token.clone(),
@@ -96,7 +103,10 @@ pub(super) fn start(
     let repeat = before
         .as_ref()
         .map_or_else(|| "off".to_string(), |now| now.repeat.clone());
-    let shuffle = before.is_some_and(|now| now.shuffle) || SHUFFLE.load(Ordering::Relaxed);
+    let sleep = before
+        .and_then(|now| now.sleep)
+        .map(SleepSnapshot::into_request);
+    let shuffle = SHUFFLE.load(Ordering::Relaxed);
     let handover = Handover {
         tracks,
         position,
@@ -113,35 +123,55 @@ pub(super) fn start(
         unshuffled: None,
         visualizer: settings().visualizer,
         equalizer: settings().equalizer,
+        sleep,
     };
     start_handover(app, server, token, handover);
 }
 
+/// Local files exist only here, so they stay behind, and there is nothing to send while one plays.
+pub(super) fn take_command(queue: &SavedQueue, levelling: bool) -> Option<Value> {
+    if queue.tracks.get(queue.position)?.is_local() {
+        return None;
+    }
+    let sendable = |track: &Track| !track.is_local();
+    let position = (queue.tracks[..queue.position].iter())
+        .filter(|track| sendable(track))
+        .count();
+    let tracks: Vec<Value> = (queue.tracks.iter().enumerate())
+        .filter(|(_, track)| sendable(track))
+        .map(|(at, track)| {
+            let mut item = track_json(track);
+            if let Some(length) = track.duration {
+                item["duration"] = Value::from(length);
+            }
+            if let Some(level) = native::handed_level(&queue.tracks, at, levelling) {
+                item["level"] = Value::from(level);
+            }
+            item
+        })
+        .collect();
+    Some(json!({
+        "do": "take",
+        "tracks": tracks,
+        "position": position,
+        "time": queue.time,
+        "playing": true,
+    }))
+}
+
 pub(super) fn send_elsewhere(app: &AppHandle, to: String) {
-    let Some(now) = with_player(app, Player::snapshot).flatten() else {
-        return;
-    };
     let Some((server, token)) = crate::server::credentials(app) else {
         return;
     };
-    let mut tracks = vec![now.track.clone()];
-    tracks.extend(now.up_next.iter().cloned());
-    let body = json!({
-        "to": to,
-        "command": {
-            "do": "take",
-            "tracks": tracks.iter().map(|track| {
-                let mut item = track_json(track);
-                if let Some(length) = track.duration {
-                    item["duration"] = Value::from(length);
-                }
-                item
-            }).collect::<Vec<_>>(),
-            "position": 0,
-            "time": now.time.max(0.0),
-            "playing": true,
-        },
-    });
+    let Some(queue) = with_player(app, |player| player.saved_state(server.as_str())).flatten()
+    else {
+        return;
+    };
+    let Some(command) = take_command(&queue, settings().levelling) else {
+        eprintln!("Local files can't be sent to another device.");
+        return;
+    };
+    let body = json!({ "to": to, "command": command });
     let app = app.clone();
     async_runtime::spawn(async move {
         let Ok(address) = crate::server::address(&server, "/api/devices/command") else {

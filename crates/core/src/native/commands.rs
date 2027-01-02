@@ -93,21 +93,7 @@ impl Engine {
                     self.fade_gain = 1.0;
                     self.apply_volume();
                 }
-                let (next_sleep, after_song) = match request {
-                    None => (None, false),
-                    Some(SleepRequest::AfterSong) => (Some(Sleep::AfterSong), true),
-                    Some(SleepRequest::Seconds(secs)) => {
-                        let bounded = if secs.is_finite() {
-                            secs.clamp(1.0, 86_400.0)
-                        } else {
-                            1.0
-                        };
-                        (
-                            Some(Sleep::At(Instant::now() + Duration::from_secs_f64(bounded))),
-                            false,
-                        )
-                    }
-                };
+                let (next_sleep, after_song) = sleep_from_request(request);
                 self.sleep = next_sleep;
                 self.queue.locked().sleep_after_song = after_song;
             }

@@ -12,6 +12,16 @@ pub struct Gain {
     pub album_peak: Option<f64>,
 }
 
+impl Gain {
+    /// Other devices hand over the volume they worked out instead of the tags.
+    pub fn from_level(level: f64) -> Option<Gain> {
+        (level.is_finite() && level > 0.0 && level < 0.9995).then(|| Gain {
+            track: Some(20.0 * level.log10()),
+            ..Gain::default()
+        })
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Track {
     #[serde(rename = "trackId")]
@@ -83,6 +93,8 @@ pub struct Handover {
     pub visualizer: Visualizer,
     #[serde(skip)]
     pub equalizer: Equalizer,
+    #[serde(skip)]
+    pub sleep: Option<SleepRequest>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -101,6 +113,33 @@ pub(super) enum Sleep {
 pub enum SleepSnapshot {
     AfterSong,
     Remaining(f64),
+}
+
+impl SleepSnapshot {
+    pub fn into_request(self) -> SleepRequest {
+        match self {
+            SleepSnapshot::AfterSong => SleepRequest::AfterSong,
+            SleepSnapshot::Remaining(seconds) => SleepRequest::Seconds(seconds),
+        }
+    }
+}
+
+pub(super) fn sleep_from_request(request: Option<SleepRequest>) -> (Option<Sleep>, bool) {
+    match request {
+        None => (None, false),
+        Some(SleepRequest::AfterSong) => (Some(Sleep::AfterSong), true),
+        Some(SleepRequest::Seconds(secs)) => {
+            let bounded = if secs.is_finite() {
+                secs.clamp(1.0, 86_400.0)
+            } else {
+                1.0
+            };
+            (
+                Some(Sleep::At(Instant::now() + Duration::from_secs_f64(bounded))),
+                false,
+            )
+        }
+    }
 }
 
 pub(super) fn sleep_snapshot(sleep: Option<Sleep>, now: Instant) -> Option<SleepSnapshot> {

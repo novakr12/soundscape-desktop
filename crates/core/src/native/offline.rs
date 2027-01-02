@@ -7,6 +7,7 @@ use url::Url;
 
 pub const MAX_OFFLINE_TRACK_BYTES: u64 = 250 * 1024 * 1024;
 const INDEX_FILE: &str = "index.json";
+const CORRUPT_INDEX_PREFIX: &str = "index.json.corrupt";
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
@@ -46,6 +47,7 @@ pub struct OfflineIndex {
 pub struct OfflineStore {
     dir: PathBuf,
     index: OfflineIndex,
+    pending_deletes: Vec<String>,
 }
 
 fn fnv1a_64(bytes: &[u8]) -> u64 {
@@ -157,14 +159,91 @@ fn is_downloadable_content_type(content_type: Option<&str>) -> bool {
         || mime == "application/ogg"
 }
 
+fn shared_album_id<'a>(tracks: impl IntoIterator<Item = &'a Track>) -> Option<&'a str> {
+    let mut ids = tracks
+        .into_iter()
+        .filter_map(|track| track.album_id.as_deref());
+    let first = ids.next()?;
+    ids.all(|id| id == first).then_some(first)
+}
+
+/// The album id names the group; artist and title only stand in when the songs carry none.
+pub fn offline_album_key(tracks: &[Track], artist: &str, title: &str) -> String {
+    if let Some(id) = shared_album_id(tracks) {
+        return format!("album:{id}");
+    }
+    format!(
+        "album:{}::{}",
+        artist.trim().to_lowercase(),
+        title.trim().to_lowercase()
+    )
+}
+
+fn backup_corrupt_index(dir: &Path, index_path: &Path) {
+    let mut target = dir.join(CORRUPT_INDEX_PREFIX);
+    if target.exists() {
+        for n in 1..=100 {
+            let candidate = dir.join(format!("{CORRUPT_INDEX_PREFIX}.{n}"));
+            if !candidate.exists() {
+                target = candidate;
+                break;
+            }
+        }
+    }
+    match replace_file(index_path, &target) {
+        Ok(()) => eprintln!(
+            "Offline index was damaged; backed up to {}.",
+            target.display()
+        ),
+        Err(err) => eprintln!("Offline index was damaged and couldn't be backed up: {err}"),
+    }
+}
+
+fn sweep_unreferenced_files(dir: &Path, index: &OfflineIndex) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let referenced: HashSet<&str> = index
+        .entries
+        .values()
+        .map(|entry| entry.file_name.as_str())
+        .collect();
+    for entry in entries.flatten() {
+        if !entry.file_type().is_ok_and(|ft| ft.is_file()) {
+            continue;
+        }
+        let file_name = entry.file_name();
+        let Some(name) = file_name.to_str() else {
+            continue;
+        };
+        if name == INDEX_FILE || name.starts_with(CORRUPT_INDEX_PREFIX) || referenced.contains(name)
+        {
+            continue;
+        }
+        let _ = std::fs::remove_file(entry.path());
+    }
+}
+
 impl OfflineStore {
     pub fn load(config_dir: &Path) -> Self {
         let dir = config_dir.join("offline");
         let index_path = dir.join(INDEX_FILE);
-        let mut index = std::fs::read_to_string(&index_path)
-            .ok()
-            .and_then(|text| serde_json::from_str::<OfflineIndex>(&text).ok())
-            .unwrap_or_default();
+        let (mut index, parsed_cleanly) = match std::fs::read_to_string(&index_path) {
+            Ok(text) => match serde_json::from_str::<OfflineIndex>(&text) {
+                Ok(index) => (index, true),
+                Err(_) => {
+                    backup_corrupt_index(&dir, &index_path);
+                    (OfflineIndex::default(), false)
+                }
+            },
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                (OfflineIndex::default(), false)
+            }
+            Err(_) => {
+                backup_corrupt_index(&dir, &index_path);
+                (OfflineIndex::default(), false)
+            }
+        };
 
         index.entries.retain(|_, entry| {
             valid_file_name(&entry.file_name) && dir.join(&entry.file_name).is_file()
@@ -177,7 +256,54 @@ impl OfflineStore {
         }
         index.groups.retain(|group| !group.track_ids.is_empty());
 
-        Self { dir, index }
+        if parsed_cleanly {
+            sweep_unreferenced_files(&dir, &index);
+        }
+
+        Self {
+            dir,
+            index,
+            pending_deletes: Vec::new(),
+        }
+    }
+
+    /// Moves `album:<artist>::<title>` groups whose songs share an album id to `album:<id>`
+    /// and merges any duplicates, persisting the updated index when anything changed.
+    pub fn normalize_album_keys(&mut self) -> bool {
+        let mut changed = false;
+        let mut merged: Vec<OfflineGroup> = Vec::with_capacity(self.index.groups.len());
+        let old_groups = std::mem::take(&mut self.index.groups);
+        for mut group in old_groups {
+            if group.kind == OfflineGroupKind::Album && group.key.contains("::") {
+                let entries = (group.track_ids.iter()).filter_map(|id| self.index.entries.get(id));
+                if let Some(id) = shared_album_id(entries.map(|entry| &entry.track)) {
+                    group.key = format!("album:{id}");
+                    changed = true;
+                }
+            }
+            if let Some(existing) = merged.iter_mut().find(|g| g.key == group.key) {
+                changed = true;
+                let mut seen: HashSet<String> = existing.track_ids.iter().cloned().collect();
+                for id in group.track_ids {
+                    if seen.insert(id.clone()) {
+                        existing.track_ids.push(id);
+                    }
+                }
+                if existing.cover.is_none() {
+                    existing.cover = group.cover;
+                }
+                if existing.subtitle.is_none() {
+                    existing.subtitle = group.subtitle;
+                }
+            } else {
+                merged.push(group);
+            }
+        }
+        self.index.groups = merged;
+        if changed {
+            let _ = self.save();
+        }
+        changed
     }
 
     pub fn dir(&self) -> &Path {
@@ -194,11 +320,12 @@ impl OfflineStore {
         let mut file = std::fs::File::create(&tmp_path)
             .map_err(|err| format!("Couldn't write offline index: {err}"))?;
         file.write_all(json.as_bytes())
-            .and_then(|()| file.flush())
+            .and_then(|()| file.sync_all())
             .map_err(|err| {
                 let _ = std::fs::remove_file(&tmp_path);
                 format!("Couldn't write offline index: {err}")
             })?;
+        drop(file);
         replace_file(&tmp_path, &final_path).map_err(|err| {
             let _ = std::fs::remove_file(&tmp_path);
             format!("Couldn't save offline index: {err}")
@@ -301,6 +428,46 @@ impl OfflineStore {
         self.index.entries.values().map(|entry| entry.bytes).sum()
     }
 
+    fn try_remove_file(&mut self, file_name: &str) {
+        if !valid_file_name(file_name) {
+            return;
+        }
+        match std::fs::remove_file(self.dir.join(file_name)) {
+            Ok(()) => self.pending_deletes.retain(|name| name != file_name),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                self.pending_deletes.retain(|name| name != file_name);
+            }
+            Err(_) => {
+                if !self.pending_deletes.iter().any(|name| name == file_name) {
+                    self.pending_deletes.push(file_name.to_string());
+                }
+            }
+        }
+    }
+
+    fn retry_pending_deletes(&mut self) {
+        if self.pending_deletes.is_empty() {
+            return;
+        }
+        let pending = std::mem::take(&mut self.pending_deletes);
+        let referenced: HashSet<&str> = self
+            .index
+            .entries
+            .values()
+            .map(|entry| entry.file_name.as_str())
+            .collect();
+        for name in pending {
+            if referenced.contains(name.as_str()) {
+                continue;
+            }
+            match std::fs::remove_file(self.dir.join(&name)) {
+                Ok(()) => {}
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+                Err(_) => self.pending_deletes.push(name),
+            }
+        }
+    }
+
     pub fn record_track(
         &mut self,
         mut track: Track,
@@ -312,6 +479,7 @@ impl OfflineStore {
         }
         let id = track.track_id.clone();
         track.local_path = None;
+        self.pending_deletes.retain(|name| name != &file_name);
         self.index.entries.insert(
             id,
             OfflineEntry {
@@ -320,6 +488,7 @@ impl OfflineStore {
                 bytes,
             },
         );
+        self.retry_pending_deletes();
         self.save()
     }
 
@@ -359,24 +528,31 @@ impl OfflineStore {
             .filter(|id| !referenced.contains(id.as_str()))
             .cloned()
             .collect();
+        let mut files_to_remove = Vec::with_capacity(unreferenced.len());
         for id in unreferenced {
-            if let Some(entry) = self.index.entries.remove(&id)
-                && valid_file_name(&entry.file_name)
-            {
-                let _ = std::fs::remove_file(self.dir.join(&entry.file_name));
+            if let Some(entry) = self.index.entries.remove(&id) {
+                files_to_remove.push(entry.file_name);
             }
         }
+        for file_name in files_to_remove {
+            self.try_remove_file(&file_name);
+        }
+        self.retry_pending_deletes();
         self.save()
     }
 
     pub fn remove_all(&mut self) -> Result<(), String> {
-        for entry in self.index.entries.values() {
-            if valid_file_name(&entry.file_name) {
-                let _ = std::fs::remove_file(self.dir.join(&entry.file_name));
-            }
-        }
-        self.index.entries.clear();
+        let files_to_remove: Vec<String> = self
+            .index
+            .entries
+            .drain()
+            .map(|(_, entry)| entry.file_name)
+            .collect();
         self.index.groups.clear();
+        for file_name in files_to_remove {
+            self.try_remove_file(&file_name);
+        }
+        self.retry_pending_deletes();
         self.save()
     }
 }
@@ -479,8 +655,8 @@ pub async fn download_track_to_dir(
         ));
     }
 
-    if let Err(err) = file.flush() {
-        return Err(format!("Couldn't flush \"{}\": {err}", track.title));
+    if let Err(err) = file.sync_all() {
+        return Err(format!("Couldn't sync \"{}\": {err}", track.title));
     }
     drop(file);
 
@@ -698,6 +874,156 @@ mod tests {
         });
         assert_eq!(parts(), 0);
         drop(finish);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_album_has_one_key_whoever_the_page_names_as_its_artist() {
+        let songs = |ids: [Option<&str>; 2]| {
+            ids.map(|id| Track {
+                album_id: id.map(str::to_string),
+                ..sample_track("t", None)
+            })
+        };
+        let key = |ids, artist| offline_album_key(&songs(ids), artist, "Title");
+        let one = [Some("1"), Some("1")];
+        assert_eq!(key(one, "X"), "album:1");
+        assert_eq!(key(one, "X feat. Y"), "album:1");
+        assert_eq!(key([Some("2"), Some("2")], "X"), "album:2");
+        assert_eq!(key([Some("1"), Some("2")], "X"), "album:x::title");
+        assert_eq!(key([None, None], " X "), "album:x::title");
+    }
+
+    #[test]
+    fn normalizes_and_merges_legacy_album_keys() {
+        let dir = temp_config_dir("normalize-keys");
+        let mut store = OfflineStore::load(&dir);
+        std::fs::create_dir_all(store.dir()).unwrap();
+        let t1 = sample_track("t1", Some("s1"));
+        let mut t2 = sample_track("t2", Some("s2"));
+        t2.album_id = Some("nav-123".into());
+        let f1 = format!("{}.mp3", safe_track_stem("t1"));
+        let f2 = format!("{}.mp3", safe_track_stem("t2"));
+        std::fs::write(store.dir().join(&f1), vec![1u8; 20]).unwrap();
+        std::fs::write(store.dir().join(&f2), vec![2u8; 20]).unwrap();
+        store.record_track(t1, f1, 20).unwrap();
+        store.record_track(t2, f2, 20).unwrap();
+        let by_name = offline_album_key(&[], "Radiohead", "OK Computer");
+        store
+            .upsert_group(OfflineGroup {
+                key: "album:nav-123".into(),
+                kind: OfflineGroupKind::Album,
+                title: "OK Computer".into(),
+                subtitle: Some("Radiohead".into()),
+                cover: None,
+                track_ids: vec!["t1".into()],
+            })
+            .unwrap();
+        store
+            .upsert_group(OfflineGroup {
+                key: by_name.clone(),
+                kind: OfflineGroupKind::Album,
+                title: "OK Computer".into(),
+                subtitle: Some("Radiohead".into()),
+                cover: Some("/cover".into()),
+                track_ids: vec!["t2".into()],
+            })
+            .unwrap();
+        store
+            .upsert_group(OfflineGroup {
+                key: by_name.clone(),
+                track_ids: vec!["t1".into()],
+                ..store.groups()[1].clone()
+            })
+            .unwrap();
+        assert!(!store.normalize_album_keys());
+        store
+            .upsert_group(OfflineGroup {
+                track_ids: vec!["t2".into()],
+                ..store.groups()[1].clone()
+            })
+            .unwrap();
+        assert!(store.normalize_album_keys());
+        let mut store = OfflineStore::load(&dir);
+        assert_eq!(store.groups().len(), 1);
+        assert_eq!(store.groups()[0].key, "album:nav-123");
+        assert_eq!(store.groups()[0].track_ids, vec!["t1", "t2"]);
+        assert!(!store.normalize_album_keys());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn corrupt_index_is_backed_up_and_audio_files_are_not_swept() {
+        let dir = temp_config_dir("corrupt-index");
+        let offline_dir = dir.join("offline");
+        std::fs::create_dir_all(&offline_dir).unwrap();
+        let audio = offline_dir.join("track_keep.flac");
+        std::fs::write(&audio, b"audio-data").unwrap();
+        std::fs::write(offline_dir.join(INDEX_FILE), "{truncated").unwrap();
+
+        let store = OfflineStore::load(&dir);
+        assert_eq!(store.total_tracks(), 0);
+        assert!(!offline_dir.join(INDEX_FILE).exists());
+        assert_eq!(
+            std::fs::read_to_string(offline_dir.join(CORRUPT_INDEX_PREFIX)).unwrap(),
+            "{truncated"
+        );
+        assert!(audio.is_file());
+
+        // A second corrupt index creates a numbered backup without overwriting the first.
+        std::fs::write(offline_dir.join(INDEX_FILE), "broken-again").unwrap();
+        let _ = OfflineStore::load(&dir);
+        assert_eq!(
+            std::fs::read_to_string(offline_dir.join(CORRUPT_INDEX_PREFIX)).unwrap(),
+            "{truncated"
+        );
+        assert_eq!(
+            std::fs::read_to_string(offline_dir.join(format!("{CORRUPT_INDEX_PREFIX}.1"))).unwrap(),
+            "broken-again"
+        );
+        assert!(audio.is_file());
+
+        // Saving after recovery writes a valid index while leaving backups intact.
+        store.save().unwrap();
+        assert!(offline_dir.join(INDEX_FILE).is_file());
+        assert!(offline_dir.join(CORRUPT_INDEX_PREFIX).is_file());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn clean_load_sweeps_orphaned_files_and_pending_deletes_retry() {
+        let dir = temp_config_dir("sweep-orphans");
+        let mut store = OfflineStore::load(&dir);
+        std::fs::create_dir_all(store.dir()).unwrap();
+
+        let t1 = sample_track("t1", Some("s1"));
+        let f1 = format!("{}.mp3", safe_track_stem("t1"));
+        std::fs::write(store.dir().join(&f1), vec![1u8; 64]).unwrap();
+        store.record_track(t1, f1.clone(), 64).unwrap();
+
+        // Simulate a file left behind when removal failed on Windows plus a stale .part file.
+        let orphan = store.dir().join("leftover.flac");
+        let stale_part = store.dir().join("aborted.mp3.part");
+        let backup = store.dir().join(CORRUPT_INDEX_PREFIX);
+        std::fs::write(&orphan, b"orphan").unwrap();
+        std::fs::write(&stale_part, b"part").unwrap();
+        std::fs::write(&backup, b"backup").unwrap();
+
+        let mut reloaded = OfflineStore::load(&dir);
+        assert!(reloaded.dir().join(&f1).is_file());
+        assert!(!orphan.exists());
+        assert!(!stale_part.exists());
+        assert!(backup.is_file());
+        assert!(reloaded.dir().join(INDEX_FILE).is_file());
+
+        // Pending deletes are retried on later store operations.
+        let deferred = reloaded.dir().join("deferred.mp3");
+        std::fs::write(&deferred, b"later").unwrap();
+        reloaded.pending_deletes.push("deferred.mp3".into());
+        reloaded.retry_pending_deletes();
+        assert!(!deferred.exists());
+        assert!(reloaded.pending_deletes.is_empty());
+
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

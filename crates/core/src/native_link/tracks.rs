@@ -104,7 +104,19 @@ pub(super) fn remember_played(played: &mut VecDeque<String>, track_id: &str) {
     }
 }
 
-pub(super) async fn keep_going(app: AppHandle, body: Value) {
+static RADIO_GEN: AtomicU64 = AtomicU64::new(0);
+
+pub(super) fn next_radio_gen() -> u64 {
+    RADIO_GEN.fetch_add(1, Ordering::AcqRel).wrapping_add(1)
+}
+
+pub(super) async fn keep_going(
+    app: AppHandle,
+    body: Value,
+    player_gen: u64,
+    radio_gen: u64,
+    seed_track_id: String,
+) {
     let Some((server, token)) = crate::server::credentials(&app) else {
         return;
     };
@@ -118,9 +130,22 @@ pub(super) async fn keep_going(app: AppHandle, body: Value) {
     let Ok(found) = response.json::<RadioSongs>().await else {
         return;
     };
-    for track in found.songs {
-        with_player(&app, |player| {
-            player.send(Command::Enqueue(Box::new(track), false))
-        });
+    if found.songs.is_empty() {
+        return;
     }
+    if current_player_gen() != player_gen
+        || RADIO_GEN.load(Ordering::Acquire) != radio_gen
+        || !app.state::<AppState>().config().autoplay
+    {
+        return;
+    }
+    let still_matches = settled(&app)
+        .flatten()
+        .is_some_and(|now| now.track.track_id == seed_track_id && needs_more(&now, true));
+    if !still_matches {
+        return;
+    }
+    with_player(&app, |player| {
+        player.send(Command::AppendRadio(found.songs));
+    });
 }

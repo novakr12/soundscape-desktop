@@ -162,11 +162,14 @@ impl Engine {
         if (now - self.resume_time).abs() > CUT_SHORT_SECONDS {
             self.outage = None;
         }
+        if !self.announced {
+            self.report_now_playing();
+        }
         if self.counted {
             return;
         }
         let Some(track) = self.track() else { return };
-        if (track.song_id.is_some() || track.local_path.is_some())
+        if (self.is_full_song(&track) || track.local_path.is_some())
             && counts_as_play(self.heard, self.known_length().unwrap_or(0.0))
         {
             self.counted = true;

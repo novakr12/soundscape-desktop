@@ -204,24 +204,32 @@ fn follows_the_page_player_settings() {
     assert_eq!(icon_accent(false, 0x8b5cf6), None);
     assert_eq!(icon_accent(true, DEFAULT_ACCENT), None);
     assert_eq!(
-        effective_tray_accent(Some(0x8b5cf6), true, true, Some(0xe03c3c)),
+        effective_tray_accent(true, Some(0x8b5cf6), true, true, Some(0xe03c3c)),
         Some(0xe03c3c)
     );
     assert_eq!(
-        effective_tray_accent(Some(0x8b5cf6), true, true, Some(DEFAULT_ACCENT)),
+        effective_tray_accent(true, Some(0x8b5cf6), true, true, Some(DEFAULT_ACCENT)),
         None
     );
     assert_eq!(
-        effective_tray_accent(Some(0x8b5cf6), true, false, Some(0xe03c3c)),
+        effective_tray_accent(true, Some(0x8b5cf6), true, false, Some(0xe03c3c)),
         Some(0x8b5cf6)
     );
     assert_eq!(
-        effective_tray_accent(Some(0x8b5cf6), false, true, Some(0xe03c3c)),
+        effective_tray_accent(true, Some(0x8b5cf6), false, true, Some(0xe03c3c)),
         Some(0x8b5cf6)
     );
     assert_eq!(
-        effective_tray_accent(None, true, true, Some(0xe03c3c)),
+        effective_tray_accent(true, None, true, true, Some(0xe03c3c)),
         Some(0xe03c3c)
+    );
+    assert_eq!(
+        effective_tray_accent(false, Some(0x8b5cf6), true, true, Some(0xe03c3c)),
+        None
+    );
+    assert_eq!(
+        effective_tray_accent(false, None, true, true, Some(0xe03c3c)),
+        None
     );
     assert_eq!(
         asked(
@@ -522,5 +530,112 @@ fn unknown_fields_on_handed_tracks_are_ignored() {
     let take = asked(
         r#"soundscape-native {"do":"take","tracks":[{"trackId":"a","title":"A","artist":"B","level":0.5,"later":{"x":1}}],"position":0,"time":3,"playing":true,"level":2}"#,
     );
-    assert!(matches!(take, Some(Asked::Take { tracks, .. }) if tracks[0].title == "A"));
+    assert!(matches!(&take, Some(Asked::Take { tracks, .. }) if tracks[0].title == "A"));
+    let Some(Asked::Take { tracks, .. }) = take else {
+        return;
+    };
+    assert_eq!(native::gain_level(tracks[0].gain.as_ref(), false), 0.5);
+}
+
+fn test_app(name: &str, server: &str) -> (AppHandle, PathBuf) {
+    let dir = std::env::temp_dir().join(format!("soundscape-link-{}-{name}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    let app = AppHandle::new(Box::new(crate::host::NoHost));
+    let config = crate::config::Config {
+        server: Some(server.into()),
+        token: Some("t".into()),
+        ..Default::default()
+    };
+    app.manage(AppState::new(dir.clone(), config));
+    (app, dir)
+}
+
+fn shows(app: &AppHandle, wanted: impl Fn(&Snapshot) -> bool) -> bool {
+    (0..200).any(|_| {
+        std::thread::sleep(Duration::from_millis(25));
+        with_player(app, Player::snapshot)
+            .flatten()
+            .is_some_and(|now| wanted(&now))
+    })
+}
+
+#[test]
+fn a_running_player_keeps_obeying_and_hands_over_its_whole_queue() {
+    let (app, dir) = test_app("running", "http://127.0.0.1:9/");
+    handle_asked(&app, Asked::Shuffle { on: true }, false);
+    let songs: Vec<Track> = (0..50).map(|at| track(&at.to_string())).collect();
+    start(&app, songs.clone(), 20, 3.0, false);
+    assert!(shows(&app, |now| now.shuffle));
+    assert!(control(&app, "shuffle", 0.0));
+    assert!(shows(&app, |now| !now.shuffle));
+    start(&app, songs, 20, 3.0, false);
+    assert!(shows(&app, |now| !now.shuffle));
+
+    let state = app.state::<AppState>();
+    let mut queue = with_player(&app, |player| player.saved_state("x"))
+        .flatten()
+        .unwrap();
+    queue.tracks[20].gain = Gain::from_level(0.5);
+    let command = take_command(&queue, true).unwrap();
+    assert_eq!(command["tracks"].as_array().unwrap().len(), 50);
+    assert_eq!(command["position"], 20);
+    assert_eq!(command["tracks"][20]["level"], 0.5);
+    for at in [5, 30] {
+        queue.tracks[at].track_id = format!("local:/music/{at}.mp3");
+    }
+    let command = take_command(&queue, true).unwrap();
+    assert_eq!(command["tracks"].as_array().unwrap().len(), 48);
+    assert_eq!(command["position"], 19);
+    assert_eq!(command["tracks"][19]["trackId"], "20");
+    assert_eq!(command["tracks"][19]["level"], 0.5);
+    queue.position = 30;
+    assert_eq!(take_command(&queue, true), None);
+
+    state.update(|config| config.native_player = false);
+    assert!(wanted(&app));
+    state.set_signed_out(true);
+    assert!(!wanted(&app));
+    let mode = "all".to_string();
+    handle_asked(&app, Asked::Repeat { mode }, false);
+    assert!(shows(&app, |now| now.repeat == "all"));
+    state.native.locked().take();
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn the_command_stream_closes_when_the_login_changes() {
+    use std::io::Read;
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = format!("http://{}/", listener.local_addr().unwrap());
+    let opened = std::sync::Arc::new(AtomicBool::new(false));
+    let live = opened.clone();
+    std::thread::spawn(move || {
+        let mut open = Vec::new();
+        for mut stream in listener.incoming().flatten() {
+            let mut asked = [0; 1024];
+            let read = stream.read(&mut asked).unwrap_or(0);
+            if !String::from_utf8_lossy(&asked[..read]).contains("/api/devices/live") {
+                continue;
+            }
+            let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\n");
+            live.store(true, Ordering::Relaxed);
+            open.push(stream);
+        }
+    });
+    let (app, dir) = test_app("stream", &address);
+    async_runtime::block_on(async {
+        let stream = tokio::spawn({
+            let app = app.clone();
+            async move { listen_once(&app).await }
+        });
+        while !opened.load(Ordering::Relaxed) {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert!(!stream.is_finished());
+        app.state::<AppState>()
+            .update(|config| config.token = Some("new".into()));
+        assert!(tokio::time::timeout(RETRY_AFTER * 2, stream).await.is_ok());
+    });
+    let _ = fs::remove_dir_all(&dir);
 }

@@ -940,6 +940,7 @@ fn playing_from(tracks: Vec<Track>, position: usize, time: f64) -> Handover {
         unshuffled: None,
         visualizer: Visualizer::default(),
         equalizer: Equalizer::default(),
+        sleep: None,
     }
 }
 
@@ -1003,6 +1004,7 @@ fn fake_server(status: u16) -> FakeServer {
                 let mut asked = String::new();
                 let _ = reader.read_line(&mut asked);
                 let gone = status == 200 && asked.contains("gone");
+                let owned = asked.contains("/api/listen/owned");
                 let status = if gone { 502 } else { status };
                 let seconds = if asked.contains("short") { 32 } else { 60 };
                 let sound = silent_wav(8000 * seconds);
@@ -1034,6 +1036,14 @@ fn fake_server(status: u16) -> FakeServer {
                 let mut kind = "Content-Type: audio/x-wav\r\nConnection: close".to_string();
                 if asked.contains("flac") {
                     kind.push_str("\r\nX-Soundscape-Transcoding: FLAC 1024 to Opus 160 kbps");
+                }
+                if owned {
+                    let place = "/api/full-song/owned-short";
+                    let _ = write!(
+                        stream,
+                        "HTTP/1.1 302 Found\r\nLocation: {place}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                    );
+                    return;
                 }
                 let _ = write!(stream, "HTTP/1.1 {head}\r\n{kind}\r\n\r\n");
                 let sent = if cut {
@@ -1217,6 +1227,57 @@ fn a_song_first_reached_during_an_outage_is_reported_and_counted() {
         }));
     }
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_full_song_found_by_the_server_counts_but_a_preview_does_not() {
+    let server = fake_server(200);
+    let reports = Arc::new(Mutex::new(Vec::new()));
+    let heard = reports.clone();
+    let mut tracks = named(&["short", "owned-short"]);
+    for track in &mut tracks {
+        track.song_id = None;
+    }
+    let player = start(
+        server.address.clone(),
+        String::new(),
+        playing_from(tracks, 0, 15.0),
+        Box::new(move |kind, track| heard.locked().push((kind, track.track_id))),
+    )
+    .unwrap();
+    assert!(shows(&player, |_| !reports.locked().is_empty()));
+    assert!(shows(&player, |_| reports.locked().len() == 2));
+    let owned = "owned-short".to_string();
+    assert_eq!(
+        *reports.locked(),
+        [("now-playing", owned.clone()), ("play", owned)]
+    );
+}
+
+#[test]
+fn a_song_resumed_after_its_stream_was_released_counts_once() {
+    let server = fake_server(200);
+    let plays = Arc::new(Mutex::new(0));
+    let counted = plays.clone();
+    let player = start(
+        server.address.clone(),
+        String::new(),
+        playing_from(named(&["short"]), 0, 0.0),
+        Box::new(move |kind, _| *counted.locked() += usize::from(kind == "play")),
+    )
+    .unwrap();
+    assert!(shows(&player, |_| *plays.locked() == 1));
+    server.status.store(503, Ordering::Relaxed);
+    player.send(Command::SeekTo(1.0));
+    assert!(shows(&player, |shown| shown.server_unreachable));
+    player.send(Command::Pause);
+    assert!(shows(&player, |shown| !shown.playing));
+    server.status.store(200, Ordering::Relaxed);
+    player.send(Command::Play);
+    assert!(shows(&player, |shown| shown.playing
+        && !shown.loading
+        && shown.time > 19.0));
+    assert_eq!(*plays.locked(), 1);
 }
 
 fn songs_on_disk(dir: &std::path::Path, count: usize) -> Vec<Track> {

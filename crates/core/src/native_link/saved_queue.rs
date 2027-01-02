@@ -118,6 +118,7 @@ pub fn restore(app: &AppHandle) {
         unshuffled: saved.unshuffled,
         visualizer: settings().visualizer,
         equalizer: settings().equalizer,
+        sleep: None,
     };
     if start_handover(app, server, token, handover) {
         crate::media::poke();

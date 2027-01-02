@@ -1,6 +1,6 @@
 use crate::submit::Failure;
 use soundscape_protocol::Locked;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 #[cfg(not(target_os = "windows"))]
 use std::io::Read;
 use std::sync::atomic::{AtomicU8, Ordering};
@@ -25,6 +25,7 @@ pub enum Trouble {
 
 type LastTrouble = Arc<Mutex<Option<Trouble>>>;
 type Transcoding = Arc<Mutex<HashMap<String, String>>>;
+type FullSongs = Arc<Mutex<HashSet<String>>>;
 
 // Local loopback proxy that attaches auth headers when streaming audio to GStreamer,
 // keeping the server token out of playbin URIs. Each run uses a random per-process secret.
@@ -41,6 +42,7 @@ struct RelayInner {
     quality: AtomicU8,
     trouble: LastTrouble,
     transcoding: Transcoding,
+    full: FullSongs,
 }
 
 impl Drop for RelayInner {
@@ -343,6 +345,7 @@ async fn serve(
     secret: String,
     trouble: LastTrouble,
     transcoding: Transcoding,
+    full: FullSongs,
 ) {
     let Some(asked) = read_head(&mut stream)
         .await
@@ -392,6 +395,14 @@ async fn serve(
     } else if status != 200 && status != 206 {
         fail(&mut stream, if status == 416 { 416 } else { 404 }).await;
         return;
+    }
+    if asked.kind == "listen" {
+        // The server redirects to the whole song when the library has it, otherwise to a preview.
+        if upstream.url().path().starts_with("/api/full-song/") {
+            full.locked().insert(asked.id.clone());
+        } else {
+            full.locked().remove(&asked.id);
+        }
     }
     let header = |name: &str| {
         upstream
@@ -462,6 +473,8 @@ impl Relay {
         let last_trouble = trouble.clone();
         let transcoding = Transcoding::default();
         let known_transcoding = transcoding.clone();
+        let full = FullSongs::default();
+        let known_full = full.clone();
         let _guard = crate::host::async_runtime::runtime().enter();
         let listener = TcpListener::from_std(listener).map_err(|error| error.to_string())?;
         crate::host::async_runtime::spawn(async move {
@@ -486,8 +499,9 @@ impl Relay {
                         let secret = expected.clone();
                         let trouble = last_trouble.clone();
                         let transcoding = known_transcoding.clone();
+                        let full = known_full.clone();
                         tokio::spawn(async move {
-                            serve(stream, server, token, secret, trouble, transcoding).await;
+                            serve(stream, server, token, secret, trouble, transcoding, full).await;
                         });
                     }
                 }
@@ -501,6 +515,7 @@ impl Relay {
                 quality: AtomicU8::new(0),
                 trouble,
                 transcoding,
+                full,
             }),
         })
     }
@@ -523,6 +538,10 @@ impl Relay {
 
     pub fn transcoding(&self, id: &str) -> Option<String> {
         self.inner.transcoding.locked().get(id).cloned()
+    }
+
+    pub fn is_full(&self, track_id: &str) -> bool {
+        self.inner.full.locked().contains(track_id)
     }
 
     pub fn set_quality(&self, quality: u8) {

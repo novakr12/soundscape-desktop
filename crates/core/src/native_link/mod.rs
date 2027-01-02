@@ -19,8 +19,8 @@ use crate::config::SavedEqualizer;
 use crate::host::{AppHandle, Manager, async_runtime};
 use crate::media::Preview;
 use crate::native::{
-    self, Bounce, Command, Equalizer, Handover, Player, SavedQueue, SleepRequest, SleepSnapshot,
-    Snapshot, Style, Track, Visualizer,
+    self, Bounce, Command, Equalizer, Gain, Handover, Player, SavedQueue, SleepRequest,
+    SleepSnapshot, Snapshot, Style, Track, Visualizer,
 };
 use crate::queue::Queue;
 use crate::submit::{Failure, Listen};

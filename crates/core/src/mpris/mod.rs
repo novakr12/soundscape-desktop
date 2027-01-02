@@ -72,14 +72,27 @@ pub fn player_id(bus_name: &str) -> Option<String> {
     }
 }
 
+fn matches_player(id: &str, name: &str) -> bool {
+    id == name
+        || id
+            .strip_prefix(name)
+            .is_some_and(|rest| rest.starts_with('.'))
+}
+
+fn is_opaque_id(id: &str) -> bool {
+    !id.is_empty()
+        && (id.bytes().all(|b| b.is_ascii_digit())
+            || (id.len() >= 8 && id.bytes().all(|b| b.is_ascii_hexdigit())))
+}
+
 pub fn on_by_default(id: &str) -> bool {
-    !BROWSERS
-        .iter()
-        .any(|browser| id == *browser || id.starts_with(&format!("{browser}.")))
+    !is_opaque_id(id) && !BROWSERS.iter().any(|browser| matches_player(id, browser))
 }
 
 pub fn is_browser(id: &str) -> bool {
-    !on_by_default(id) && id != "kdeconnect" && !id.starts_with("kdeconnect.")
+    BROWSERS
+        .iter()
+        .any(|browser| *browser != "kdeconnect" && matches_player(id, browser))
 }
 
 pub fn parent_pid(stat: &str) -> Option<u32> {

@@ -123,49 +123,11 @@ fn exposes_and_updates_mpris_volume_shuffle_and_loop_status() {
         eprintln!("No session bus, skipping");
         return;
     }
-    struct NoHost;
-    impl crate::host::Host for NoHost {
-        fn exists(&self, _: &str) -> bool {
-            false
-        }
-        fn eval(&self, _: &str, _: String) {}
-        fn evaluate(&self, _: &str, _: String, reply: crate::host::Reply) {
-            reply(None);
-        }
-        fn show(&self, _: &str) {}
-        fn hide(&self, _: &str) {}
-        fn focus(&self, _: &str) {}
-        fn close(&self, _: &str) {}
-        fn is_visible(&self, _: &str) -> bool {
-            false
-        }
-        fn url(&self, _: &str) -> Option<url::Url> {
-            None
-        }
-        fn navigate(&self, _: &str, _: url::Url) {}
-        fn open_window(
-            &self,
-            _: &str,
-            _: &str,
-            _: &crate::host::WindowOptions,
-        ) -> crate::host::Result<()> {
-            Ok(())
-        }
-        fn run_on_main(&self, _: Box<dyn FnOnce() + Send>) {}
-        fn smooth_scrolling(&self, _: bool) {}
-        fn running(&self) -> crate::host::Running {
-            crate::host::Running::default()
-        }
-        fn restart(&self) {}
-        fn exit(&self, _: i32) {}
-        fn mini_view(&self, _: &crate::mini::MiniView) {}
-        fn mini_problem(&self, _: &str) {}
-    }
     crate::host::async_runtime::block_on(async {
         let dir =
             std::env::temp_dir().join(format!("soundscape-media-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        let app = AppHandle::new(Box::new(NoHost));
+        let app = AppHandle::new(Box::new(crate::host::NoHost));
         app.manage(crate::AppState::new(
             dir.clone(),
             crate::config::Config::default(),

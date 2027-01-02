@@ -11,11 +11,23 @@ pub(super) async fn session() -> zbus::Result<Connection> {
 }
 
 #[cfg(target_os = "linux")]
+pub(super) async fn within_wait<T>(
+    fut: impl std::future::Future<Output = zbus::Result<T>>,
+) -> zbus::Result<T> {
+    tokio::time::timeout(PLAYER_WAIT, fut)
+        .await
+        .map_err(|_| zbus::Error::Failure("Player didn't respond in time".into()))?
+}
+
+#[cfg(target_os = "linux")]
 pub async fn control(bus: &str, method: &str) -> zbus::Result<()> {
-    let connection = session().await?;
-    let player = proxy(&connection, bus, PLAYER).await?;
-    player.call_method(method, &()).await?;
-    Ok(())
+    within_wait(async {
+        let connection = session().await?;
+        let player = proxy(&connection, bus, PLAYER).await?;
+        player.call_method(method, &()).await?;
+        Ok(())
+    })
+    .await
 }
 
 #[cfg(target_os = "linux")]

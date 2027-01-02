@@ -300,6 +300,45 @@ fn recognises_windows_smtc_players_and_ignores_self() {
         Some(("firefox".into(), "Firefox".into()))
     );
     assert_eq!(
+        smtc_identity("6F193CCC56814779"),
+        Some(("firefox".into(), "Firefox".into()))
+    );
+    assert_eq!(
+        smtc_identity("F0DC299D809B9700"),
+        Some(("firefox".into(), "Firefox".into()))
+    );
+    assert_eq!(
+        smtc_identity("Mozilla.Firefox_n80bbvh6b1yt2!App"),
+        Some(("firefox".into(), "Firefox".into()))
+    );
+    assert_eq!(
+        smtc_identity("OperaStable"),
+        Some(("opera".into(), "Opera".into()))
+    );
+    assert_eq!(
+        smtc_identity("OperaGXStable"),
+        Some(("opera".into(), "Opera".into()))
+    );
+    assert_eq!(
+        smtc_identity("OperaSoftware.OperaStable"),
+        Some(("opera".into(), "Opera".into()))
+    );
+    assert_eq!(
+        smtc_identity("OperaSoftware.OperaWebBrowser.1716900000"),
+        Some(("opera".into(), "Opera".into()))
+    );
+    assert_eq!(
+        smtc_identity("OperaSoftware.OperaGXWebBrowser.1716900000"),
+        Some(("opera".into(), "Opera".into()))
+    );
+    // Non-Latin AUMIDs must not panic on UTF-8 byte slicing when checking for ".exe".
+    assert_eq!(smtc_identity("网易云音乐"), None);
+    assert_eq!(smtc_identity("网易云音乐.exe"), None);
+    assert_eq!(
+        smtc_identity("网易云音乐Player.exe"),
+        Some(("player".into(), "网易云音乐Player".into()))
+    );
+    assert_eq!(
         smtc_identity("MSEdge"),
         Some(("msedge".into(), "Microsoft Edge".into()))
     );
@@ -320,8 +359,12 @@ fn recognises_windows_smtc_players_and_ignores_self() {
         Some(("coolplayer".into(), "CoolPlayer".into()))
     );
     assert!(is_browser("firefox"));
+    assert!(is_browser("opera"));
     assert!(is_browser("msedge"));
     assert!(is_browser("arc"));
+    assert!(!on_by_default("opera"));
+    assert!(!on_by_default("1716900000"));
+    assert!(!on_by_default("6f193ccc56814779"));
     assert!(on_by_default("applemusic"));
     assert!(on_by_default("mediaplayer"));
 }

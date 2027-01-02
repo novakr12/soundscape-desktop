@@ -48,25 +48,29 @@ pub fn next_loop(loop_status: &str) -> &'static str {
 
 #[cfg(target_os = "linux")]
 pub async fn modes(bus: &str) -> Modes {
-    let Ok(connection) = session().await else {
-        return Modes::default();
-    };
-    let Ok(player) = proxy(&connection, bus, PLAYER).await else {
-        return Modes::default();
-    };
-    let loop_status: Option<String> = player.get_property("LoopStatus").await.ok();
-    let volume = player
-        .get_property::<f64>("Volume")
-        .await
-        .ok()
-        .filter(|volume| volume.is_finite())
-        .map(|volume| volume.clamp(0.0, 1.0));
-    Modes {
-        shuffle: player.get_property("Shuffle").await.ok(),
-        repeat: loop_status.as_deref().and_then(repeat_name),
-        can_seek: player.get_property("CanSeek").await.unwrap_or(false),
-        volume,
-    }
+    tokio::time::timeout(PLAYER_WAIT, async {
+        let Ok(connection) = session().await else {
+            return Modes::default();
+        };
+        let Ok(player) = proxy(&connection, bus, PLAYER).await else {
+            return Modes::default();
+        };
+        let loop_status: Option<String> = player.get_property("LoopStatus").await.ok();
+        let volume = player
+            .get_property::<f64>("Volume")
+            .await
+            .ok()
+            .filter(|volume| volume.is_finite())
+            .map(|volume| volume.clamp(0.0, 1.0));
+        Modes {
+            shuffle: player.get_property("Shuffle").await.ok(),
+            repeat: loop_status.as_deref().and_then(repeat_name),
+            can_seek: player.get_property("CanSeek").await.unwrap_or(false),
+            volume,
+        }
+    })
+    .await
+    .unwrap_or_default()
 }
 
 #[cfg(target_os = "windows")]
@@ -84,15 +88,18 @@ pub async fn modes(_bus: &str) -> Modes {
 
 #[cfg(target_os = "linux")]
 pub async fn set_volume(bus: &str, volume: f64) -> zbus::Result<()> {
-    let connection = session().await?;
-    let player = proxy(&connection, bus, PLAYER).await?;
-    let clamped = if volume.is_finite() {
-        volume.clamp(0.0, 1.0)
-    } else {
-        0.0
-    };
-    player.set_property("Volume", clamped).await?;
-    Ok(())
+    within_wait(async {
+        let connection = session().await?;
+        let player = proxy(&connection, bus, PLAYER).await?;
+        let clamped = if volume.is_finite() {
+            volume.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        player.set_property("Volume", clamped).await?;
+        Ok(())
+    })
+    .await
 }
 
 #[cfg(target_os = "windows")]
@@ -107,11 +114,14 @@ pub async fn set_volume(_bus: &str, _volume: f64) -> Result<(), String> {
 
 #[cfg(target_os = "linux")]
 pub async fn toggle_shuffle(bus: &str) -> zbus::Result<()> {
-    let connection = session().await?;
-    let player = proxy(&connection, bus, PLAYER).await?;
-    let shuffle: bool = player.get_property("Shuffle").await?;
-    player.set_property("Shuffle", !shuffle).await?;
-    Ok(())
+    within_wait(async {
+        let connection = session().await?;
+        let player = proxy(&connection, bus, PLAYER).await?;
+        let shuffle: bool = player.get_property("Shuffle").await?;
+        player.set_property("Shuffle", !shuffle).await?;
+        Ok(())
+    })
+    .await
 }
 
 #[cfg(target_os = "windows")]
@@ -129,13 +139,16 @@ pub async fn toggle_shuffle(_bus: &str) -> Result<(), String> {
 
 #[cfg(target_os = "linux")]
 pub async fn cycle_repeat(bus: &str) -> zbus::Result<()> {
-    let connection = session().await?;
-    let player = proxy(&connection, bus, PLAYER).await?;
-    let loop_status: String = player.get_property("LoopStatus").await?;
-    player
-        .set_property("LoopStatus", next_loop(&loop_status))
-        .await?;
-    Ok(())
+    within_wait(async {
+        let connection = session().await?;
+        let player = proxy(&connection, bus, PLAYER).await?;
+        let loop_status: String = player.get_property("LoopStatus").await?;
+        player
+            .set_property("LoopStatus", next_loop(&loop_status))
+            .await?;
+        Ok(())
+    })
+    .await
 }
 
 #[cfg(target_os = "windows")]
@@ -153,25 +166,28 @@ pub async fn cycle_repeat(_bus: &str) -> Result<(), String> {
 
 #[cfg(target_os = "linux")]
 pub async fn seek_to(bus: &str, position_ms: u64) -> zbus::Result<()> {
-    let connection = session().await?;
-    let player = proxy(&connection, bus, PLAYER).await?;
-    let target = i64::try_from(position_ms.saturating_mul(1000)).unwrap_or(i64::MAX);
-    let metadata: HashMap<String, OwnedVariant> =
-        player.get_property("Metadata").await.unwrap_or_default();
-    let track = metadata
-        .get("mpris:trackid")
-        .and_then(|value| zbus::OwnedObjectPath::try_from(value.clone()).ok());
-    if let Some(track) = track
-        && player
-            .call_method("SetPosition", &(track, target))
-            .await
-            .is_ok()
-    {
-        return Ok(());
-    }
-    let now: i64 = player.get_property("Position").await?;
-    player.call_method("Seek", &(target - now)).await?;
-    Ok(())
+    within_wait(async {
+        let connection = session().await?;
+        let player = proxy(&connection, bus, PLAYER).await?;
+        let target = i64::try_from(position_ms.saturating_mul(1000)).unwrap_or(i64::MAX);
+        let metadata: HashMap<String, OwnedVariant> =
+            player.get_property("Metadata").await.unwrap_or_default();
+        let track = metadata
+            .get("mpris:trackid")
+            .and_then(|value| zbus::OwnedObjectPath::try_from(value.clone()).ok());
+        if let Some(track) = track
+            && player
+                .call_method("SetPosition", &(track, target))
+                .await
+                .is_ok()
+        {
+            return Ok(());
+        }
+        let now: i64 = player.get_property("Position").await?;
+        player.call_method("Seek", &(target - now)).await?;
+        Ok(())
+    })
+    .await
 }
 
 #[cfg(target_os = "windows")]

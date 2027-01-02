@@ -216,12 +216,12 @@ pub async fn run(app: AppHandle) {
             .filter(|player| allowed(&player.id))
             .map(|player| player.snapshot.clone())
             .collect();
-        let running = config.sending(now);
-        if !running {
+        if !config.connected() {
             turn = None;
         } else if turn.is_none() {
             turn = try_lock_beside(&desktop_turn(&state.dir)).ok().flatten();
         }
+        let running = config.sending(now);
         let focused = focus(&found, allowed, last_focus.as_deref());
         last_focus = focused.as_ref().map(|player| player.id.clone());
         state.set_mini(focused.and_then(|player| {

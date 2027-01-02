@@ -12,6 +12,12 @@ pub fn smtc_is_self(aumid: &str) -> bool {
         || lower.contains("soundscape-window")
 }
 
+fn is_firefox_install_hash(raw: &str, lower: &str) -> bool {
+    !raw.contains(['\\', '/', '!', '.'])
+        && lower.len() == 16
+        && lower.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
 pub fn smtc_identity(aumid: &str) -> Option<(String, String)> {
     let raw = aumid.trim();
     if raw.is_empty() || smtc_is_self(raw) {
@@ -24,20 +30,27 @@ pub fn smtc_identity(aumid: &str) -> Option<(String, String)> {
     } else {
         pkg_part
     };
-    let base = if without_hash.len() > 4
-        && without_hash[without_hash.len() - 4..].eq_ignore_ascii_case(".exe")
-    {
-        &without_hash[..without_hash.len() - 4]
-    } else {
-        without_hash
-    };
+    let base = without_hash
+        .len()
+        .checked_sub(4)
+        .filter(|&split| split > 0 && without_hash.is_char_boundary(split))
+        .filter(|&split| without_hash[split..].eq_ignore_ascii_case(".exe"))
+        .map_or(without_hash, |split| &without_hash[..split]);
     let lower = base.trim().to_ascii_lowercase();
     if lower.is_empty() {
         return None;
     }
     let known = match lower.as_str() {
-        "308046b0af4a39cb" | "e7cf176e110c211b" => Some(("firefox", "Firefox")),
-        _ if lower.starts_with("firefox") => Some(("firefox", "Firefox")),
+        "308046b0af4a39cb" | "e7cf176e110c211b" | "6f193ccc56814779" => {
+            Some(("firefox", "Firefox"))
+        }
+        _ if is_firefox_install_hash(raw, &lower)
+            || lower.starts_with("firefox")
+            || lower.starts_with("mozilla.firefox")
+            || lower.starts_with("mozillafirefox") =>
+        {
+            Some(("firefox", "Firefox"))
+        }
         "chrome" | "google.chrome" | "googlechrome" => Some(("chrome", "Chrome")),
         _ if lower.starts_with("chrome.") => Some(("chrome", "Chrome")),
         "msedge" => Some(("msedge", "Microsoft Edge")),
@@ -46,8 +59,15 @@ pub fn smtc_identity(aumid: &str) -> Option<(String, String)> {
         }
         "brave" | "bravesoftware.brave" => Some(("brave", "Brave")),
         _ if lower.starts_with("brave.") => Some(("brave", "Brave")),
-        "opera" | "operagx" => Some(("opera", "Opera")),
-        _ if lower.starts_with("opera.") => Some(("opera", "Opera")),
+        "opera" | "operabeta" | "operadeveloper" => Some(("opera", "Opera")),
+        _ if lower.starts_with("opera.")
+            || lower.starts_with("operasoftware.")
+            || lower.starts_with("operagx")
+            || lower.starts_with("operastable")
+            || lower.starts_with("operawebbrowser") =>
+        {
+            Some(("opera", "Opera"))
+        }
         "vivaldi" => Some(("vivaldi", "Vivaldi")),
         _ if lower.starts_with("vivaldi.") => Some(("vivaldi", "Vivaldi")),
         "zen" | "zenbrowser" => Some(("zen", "Zen")),

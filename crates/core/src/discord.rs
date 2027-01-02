@@ -162,6 +162,31 @@ pub fn timing(now_ms: u64, position: Option<f64>, length: Option<f64>) -> (u64, 
     (start, end)
 }
 
+pub fn timing_for(
+    now_ms: u64,
+    playing: &Playing,
+    previous: Option<&Shown>,
+    saw_progress: bool,
+) -> (u64, Option<u64>) {
+    let missing_or_stuck = match playing.position {
+        None => true,
+        Some(pos) if pos <= 0.0 => !saw_progress,
+        Some(_) => false,
+    };
+    if missing_or_stuck
+        && let Some(prev) = previous
+        && prev.song == playing.song
+    {
+        let end = playing
+            .length
+            .filter(|length| *length > 0.0)
+            .map(|length| prev.start_ms + (length * 1000.0) as u64)
+            .or(prev.end_ms);
+        return (prev.start_ms, end);
+    }
+    timing(now_ms, playing.position, playing.length)
+}
+
 pub fn needs_update(before: Option<&Shown>, after: Option<&Shown>) -> bool {
     match (before, after) {
         (None, None) => false,
@@ -629,6 +654,7 @@ where
     let mut active_app_id: Option<String> = None;
     let mut connections: Vec<Connection> = Vec::new();
     let mut shown: Option<Option<Shown>> = None;
+    let mut saw_progress = false;
     let mut last_scan: Option<std::time::Instant> = None;
     let mut looked: HashMap<Song, Cached> = HashMap::new();
     let mut nonce = 0u64;
@@ -639,6 +665,7 @@ where
             clear_and_disconnect(&mut connections, pid, &mut nonce).await;
             active_app_id = None;
             shown = None;
+            saw_progress = false;
             last_scan = None;
             if !looked.is_empty() {
                 looked.clear();
@@ -651,11 +678,13 @@ where
             active_app_id = Some(app_id.clone());
             clear_and_disconnect(&mut connections, pid, &mut nonce).await;
             shown = None;
+            saw_progress = false;
             last_scan = None;
         }
         let Some(playing) = current_fn() else {
             clear_and_disconnect(&mut connections, pid, &mut nonce).await;
             shown = None;
+            saw_progress = false;
             last_scan = None;
             sleep(EVERY).await;
             continue;
@@ -675,7 +704,16 @@ where
                 continue;
             }
         }
-        let (start_ms, end_ms) = timing(now_ms(), playing.position, playing.length);
+        let prev_shown = shown.as_ref().and_then(|s| s.as_ref());
+        if prev_shown.is_none_or(|prev| prev.song != playing.song) {
+            saw_progress = false;
+        }
+        let (start_ms, end_ms) = timing_for(now_ms(), &playing, prev_shown, saw_progress);
+        if playing.position.is_some_and(|pos| pos > 0.0) {
+            saw_progress = true;
+        } else if playing.position.is_some_and(|pos| pos <= 0.0) && saw_progress {
+            saw_progress = false;
+        }
         let found = look_up(credentials_fn(), &playing, &mut looked).await;
         let next = Some(Shown {
             album: album_label(playing.song.album.as_deref(), found.album.as_deref()),
@@ -724,6 +762,7 @@ where
         connections = alive;
         if connections.is_empty() {
             shown = None;
+            saw_progress = false;
             last_scan = None;
             sleep(EVERY).await;
             continue;
@@ -1027,6 +1066,45 @@ mod tests {
             ..first.clone()
         };
         assert!(needs_update(Some(&first), Some(&album_found)));
+    }
+
+    #[test]
+    fn reuses_start_time_when_player_position_is_missing_or_stuck_at_zero() {
+        let song = Song {
+            title: "Track".into(),
+            artist: "Artist".into(),
+            album: Some("Album".into()),
+        };
+        let prev = Shown {
+            song: song.clone(),
+            start_ms: 100_000,
+            end_ms: Some(300_000),
+            image: LOGO.into(),
+            album: "Album".into(),
+        };
+        let no_pos = Playing {
+            song: song.clone(),
+            position: None,
+            length: Some(200.0),
+            art: None,
+        };
+        assert_eq!(
+            timing_for(106_000, &no_pos, Some(&prev), false),
+            (100_000, Some(300_000))
+        );
+        let stuck_zero = Playing {
+            position: Some(0.0),
+            ..no_pos.clone()
+        };
+        assert_eq!(
+            timing_for(106_000, &stuck_zero, Some(&prev), false),
+            (100_000, Some(300_000))
+        );
+        // Once real progress was observed, seeking back to 0 updates start_ms.
+        assert_eq!(
+            timing_for(106_000, &stuck_zero, Some(&prev), true),
+            (106_000, Some(306_000))
+        );
     }
 
     #[cfg(unix)]

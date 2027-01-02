@@ -196,13 +196,13 @@ pub fn from_browser(track: Track) -> Option<Track> {
     }
     let (artist, kind) = channel(&track.artist);
     let title = without_noise(&track.title);
+    let has_album = track
+        .album
+        .as_deref()
+        .is_some_and(|album| !album.trim().is_empty());
     let (artist, title, looks_like_a_song) = match split(&title) {
-        Some((artist, song)) if kind != Channel::Topic => (artist, song, true),
-        _ => (
-            artist,
-            title,
-            kind != Channel::Other || track.album.is_some(),
-        ),
+        Some((artist, song)) if kind != Channel::Topic && !has_album => (artist, song, true),
+        _ => (artist, title, kind != Channel::Other || has_album),
     };
     if !looks_like_a_song || artist.is_empty() || title.is_empty() {
         return None;
@@ -415,5 +415,19 @@ mod tests {
             tidy("Artist - Topic", "Kelvin Official Audio"),
             song("Artist", "Kelvin")
         );
+    }
+
+    #[test]
+    fn keeps_dashed_titles_when_browser_sends_an_album() {
+        let track = from_browser(Track {
+            artist: "Queen".into(),
+            title: "Bohemian Rhapsody - Remastered 2011".into(),
+            album: Some("A Night at the Opera".into()),
+            length_ms: Some(354_000),
+        })
+        .unwrap();
+        assert_eq!(track.artist, "Queen");
+        assert_eq!(track.title, "Bohemian Rhapsody - Remastered 2011");
+        assert_eq!(track.album.as_deref(), Some("A Night at the Opera"));
     }
 }

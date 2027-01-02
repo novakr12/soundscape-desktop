@@ -6,6 +6,7 @@ pub struct ExternalScrobbleStatus {
     pub players: Vec<PlayerChoice>,
     pub waiting: usize,
     pub signed_out: bool,
+    pub held_back: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -17,6 +18,12 @@ pub(super) struct ScrobblerSettings {
     pub(super) server: Option<Url>,
     pub(super) token: Option<String>,
     pub(super) force_retry: bool,
+}
+
+/// Desktop can pause or switch off scrobbling in the shared settings at any time.
+/// A file that can't be read right now keeps the last answer.
+pub(super) fn held_back(dir: &Path, before: bool, now: i64) -> bool {
+    Config::read(dir).map_or(before, |shared| shared.held_back(now))
 }
 
 pub(super) fn epoch_ms() -> i64 {
@@ -49,6 +56,7 @@ pub(super) fn spawn_scrobbler_worker(
         let mut engine = Engine::default();
         let mut retry_after: Option<Instant> = None;
         let mut was_signed_out = false;
+        let mut paused = false;
         let mut last_creds: Option<(Url, String)> = None;
         #[cfg(target_os = "linux")]
         let mut connection: Option<Connection> = None;
@@ -122,7 +130,9 @@ pub(super) fn spawn_scrobbler_worker(
                 .map(|player| player.snapshot.clone())
                 .collect();
 
-            let mut events = engine.update(epoch_ms(), if cfg.enabled { &active } else { &[] });
+            paused = held_back(&cfg.dir, paused, now_seconds());
+            let counting = cfg.enabled && !paused;
+            let mut events = engine.update(epoch_ms(), if counting { &active } else { &[] });
             if scrobbler::desktop_counts(&cfg.dir) {
                 events.clear();
             }
@@ -201,7 +211,7 @@ pub(super) fn spawn_scrobbler_worker(
             }
 
             let next_status = ExternalScrobbleStatus {
-                listening: if cfg.enabled {
+                listening: if counting {
                     scrobbler::listening(&found, allowed)
                 } else {
                     None
@@ -216,6 +226,7 @@ pub(super) fn spawn_scrobbler_worker(
                     .collect(),
                 waiting: queue.len(),
                 signed_out: was_signed_out,
+                held_back: paused,
             };
             *status.locked() = next_status;
         }

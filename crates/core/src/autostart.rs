@@ -11,6 +11,10 @@ use zbus::Variant;
 
 pub const APP_ID: &str = "io.github.novakr12.SoundscapeDesktop";
 pub const BACKGROUND_FLAG: &str = "--background";
+#[cfg(target_os = "windows")]
+const NAME: &str = "Soundscape";
+#[cfg(not(target_os = "windows"))]
+const NAME: &str = "soundscape-desktop";
 
 pub fn in_flatpak() -> bool {
     #[cfg(target_os = "linux")]
@@ -143,6 +147,7 @@ async fn ask_portal_for(command_name: &str, on: bool) -> Result<bool, String> {
 pub fn resolve_executable_with(
     exe: &Path,
     command_name: &str,
+    search_path: &std::ffi::OsStr,
     exists: impl Fn(&Path) -> bool,
 ) -> String {
     let text = exe.to_string_lossy();
@@ -153,22 +158,30 @@ pub fn resolve_executable_with(
     };
     let path = Path::new(cleaned);
     let file_name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
-    // Nix wrapProgram renames binaries to .<name>-wrapped under /nix/store; resolve via PATH.
+    // Nix wrapProgram renames binaries to .<name>-wrapped; a wrapper outside /nix/store survives updates.
     let is_nix_wrapped = (file_name.starts_with('.') && file_name.ends_with("-wrapped"))
         || path.starts_with("/nix/store");
     if is_nix_wrapped && !command_name.is_empty() {
-        return command_name.to_string();
+        let wrapper = std::env::split_paths(search_path)
+            .filter(|dir| dir.is_absolute() && !dir.starts_with("/nix/store"))
+            .map(|dir| dir.join(command_name))
+            .chain([path.with_file_name(command_name)])
+            .find(|candidate| exists(candidate));
+        if let Some(wrapper) = wrapper {
+            return wrapper.to_string_lossy().into_owned();
+        }
     }
     cleaned.to_string()
 }
 
 #[cfg(target_os = "linux")]
 pub fn resolve_executable(exe: &Path, command_name: &str) -> String {
-    resolve_executable_with(exe, command_name, Path::exists)
+    let search_path = std::env::var_os("PATH").unwrap_or_default();
+    resolve_executable_with(exe, command_name, &search_path, Path::is_file)
 }
 
 #[cfg(target_os = "linux")]
-pub fn is_enabled_for(app_id: &str) -> Option<bool> {
+pub fn is_enabled_for(app_id: &str, _command_name: &str) -> Option<bool> {
     if in_flatpak() {
         return None;
     }
@@ -176,9 +189,36 @@ pub fn is_enabled_for(app_id: &str) -> Option<bool> {
     Some(entry_path_for(&home, app_id).exists())
 }
 
-#[cfg(not(target_os = "linux"))]
-pub fn is_enabled_for(_app_id: &str) -> Option<bool> {
+#[cfg(target_os = "windows")]
+pub fn is_enabled_for(_app_id: &str, value_name: &str) -> Option<bool> {
+    use windows_sys::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SUCCESS};
+    use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_ANY, RegGetValueW};
+
+    let status = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            wide(RUN_SUBKEY).as_ptr(),
+            wide(value_name).as_ptr(),
+            RRF_RT_ANY,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+        )
+    };
+    match status {
+        ERROR_SUCCESS => Some(true),
+        ERROR_FILE_NOT_FOUND => Some(false),
+        _ => None,
+    }
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "windows")))]
+pub fn is_enabled_for(_app_id: &str, _name: &str) -> Option<bool> {
     None
+}
+
+pub fn is_enabled() -> Option<bool> {
+    is_enabled_for(APP_ID, NAME)
 }
 
 #[cfg(target_os = "linux")]
@@ -193,9 +233,8 @@ pub async fn set_for(app_id: &str, command_name: &str, on: bool) -> Result<bool,
     Ok(true)
 }
 
-#[cfg(target_os = "linux")]
 pub async fn set(on: bool) -> Result<bool, String> {
-    set_for(APP_ID, "soundscape-desktop", on).await
+    set_for(APP_ID, NAME, on).await
 }
 
 pub fn run_value(executable: &str) -> String {
@@ -204,8 +243,6 @@ pub fn run_value(executable: &str) -> String {
 
 #[cfg(target_os = "windows")]
 const RUN_SUBKEY: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
-#[cfg(target_os = "windows")]
-const RUN_VALUE_NAME: &str = "Soundscape";
 
 #[cfg(target_os = "windows")]
 fn wide(text: &str) -> Vec<u16> {
@@ -292,18 +329,8 @@ pub async fn set_for(_app_id: &str, value_name: &str, on: bool) -> Result<bool, 
     }
 }
 
-#[cfg(target_os = "windows")]
-pub async fn set(on: bool) -> Result<bool, String> {
-    set_for(APP_ID, RUN_VALUE_NAME, on).await
-}
-
 #[cfg(not(any(target_os = "linux", target_os = "windows")))]
 pub async fn set_for(_app_id: &str, _name: &str, _on: bool) -> Result<bool, String> {
-    Err("Starting at login isn't supported on this system.".into())
-}
-
-#[cfg(not(any(target_os = "linux", target_os = "windows")))]
-pub async fn set(_on: bool) -> Result<bool, String> {
     Err("Starting at login isn't supported on this system.".into())
 }
 
@@ -361,37 +388,26 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn resolves_nix_wrappers_and_deleted_upgraded_binaries() {
-        assert_eq!(
+        let wrapped = "/nix/store/abc-soundscape/bin/.soundscape-native-wrapped";
+        let sibling = "/nix/store/abc-soundscape/bin/soundscape-native";
+        let resolve = |exe: &str, files: &[&str]| {
             resolve_executable_with(
-                Path::new("/nix/store/abc-soundscape/bin/.soundscape-native-wrapped"),
+                Path::new(exe),
                 "soundscape-native",
-                |_| false
-            ),
-            "soundscape-native"
-        );
+                "/nix/store/abc-soundscape/bin:bin:/home/me/.nix-profile/bin:/usr/bin".as_ref(),
+                |path| files.iter().any(|file| path == Path::new(file)),
+            )
+        };
+        let profile = "/home/me/.nix-profile/bin/soundscape-native";
+        assert_eq!(resolve(wrapped, &[sibling, profile]), profile);
+        assert_eq!(resolve(sibling, &[sibling, profile]), profile);
+        assert_eq!(resolve(wrapped, &[wrapped, sibling]), sibling);
+        assert_eq!(resolve(wrapped, &[wrapped]), wrapped);
+        let installed = "/usr/bin/soundscape-native";
         assert_eq!(
-            resolve_executable_with(
-                Path::new("/nix/store/abc-soundscape/bin/soundscape-desktop"),
-                "soundscape-desktop",
-                |_| true
-            ),
-            "soundscape-desktop"
+            resolve("/usr/bin/soundscape-native (deleted)", &[installed]),
+            installed
         );
-        assert_eq!(
-            resolve_executable_with(
-                Path::new("/usr/bin/soundscape-desktop (deleted)"),
-                "soundscape-desktop",
-                |p| p == Path::new("/usr/bin/soundscape-desktop")
-            ),
-            "/usr/bin/soundscape-desktop"
-        );
-        assert_eq!(
-            resolve_executable_with(
-                Path::new("/usr/bin/soundscape-desktop"),
-                "soundscape-desktop",
-                |_| true
-            ),
-            "/usr/bin/soundscape-desktop"
-        );
+        assert_eq!(resolve(installed, &[installed, profile]), installed);
     }
 }

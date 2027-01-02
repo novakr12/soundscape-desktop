@@ -82,7 +82,10 @@ fn matches_player(id: &str, name: &str) -> bool {
 fn is_opaque_id(id: &str) -> bool {
     !id.is_empty()
         && (id.bytes().all(|b| b.is_ascii_digit())
-            || (id.len() >= 8 && id.bytes().all(|b| b.is_ascii_hexdigit())))
+            || (id.len() >= 8
+                && id.bytes().all(|b| b.is_ascii_hexdigit())
+                // DeaDBeeF is a player, not a hash.
+                && id.bytes().any(|b| b.is_ascii_digit())))
 }
 
 pub fn on_by_default(id: &str) -> bool {

@@ -124,7 +124,8 @@ pub fn view(app: &AppHandle) -> SettingsView {
         visualizer: config.visualizer,
         discord_app_id: config.discord_app_id.clone(),
         keep_running: config.keep_running,
-        autostart: config.autostart,
+        // Older versions of Soundscape Native saved their own choice in the same setting.
+        autostart: autostart::is_enabled().unwrap_or(config.autostart),
         flatpak: autostart::in_flatpak(),
         waiting: Queue::new(&state.dir).len(),
         listening: status
@@ -298,6 +299,21 @@ mod tests {
     use super::*;
     use crate::scrobbler::PlayerChoice;
     use std::collections::BTreeMap;
+
+    #[test]
+    fn start_at_login_shows_what_this_app_really_does() {
+        let dir = std::env::temp_dir().join(format!("soundscape-login-{}", std::process::id()));
+        let app = AppHandle::new(Box::new(crate::host::NoHost));
+        let config = crate::config::Config {
+            autostart: true,
+            ..Default::default()
+        };
+        app.manage(AppState::new(dir, config));
+        assert_eq!(
+            view(&app).autostart,
+            autostart::is_enabled().unwrap_or(true)
+        );
+    }
 
     #[test]
     fn lists_open_players_first_and_remembers_closed_ones() {

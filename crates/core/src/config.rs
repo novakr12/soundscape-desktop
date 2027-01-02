@@ -193,7 +193,11 @@ impl Config {
     }
 
     pub fn sending(&self, now: i64) -> bool {
-        self.scrobbling && self.connected() && self.paused_minutes(now).is_none()
+        self.connected() && !self.held_back(now)
+    }
+
+    pub fn held_back(&self, now: i64) -> bool {
+        !self.scrobbling || self.paused_minutes(now).is_some()
     }
 }
 
@@ -268,11 +272,13 @@ impl Config {
         dir.join("config.json")
     }
 
+    /// What the file says now, without making it the base that `save` compares with.
+    pub fn read(dir: &Path) -> Option<Config> {
+        serde_json::from_str(&fs::read_to_string(Self::file(dir)).ok()?).ok()
+    }
+
     pub fn load(dir: &Path) -> Config {
-        let config: Config = fs::read_to_string(Self::file(dir))
-            .ok()
-            .and_then(|text| serde_json::from_str(&text).ok())
-            .unwrap_or_default();
+        let config = Self::read(dir).unwrap_or_default();
         if let Ok(fields) = config.fields() {
             KNOWN.locked().insert(Self::file(dir), fields);
         }
@@ -287,9 +293,13 @@ impl Config {
         let text = fs::read_to_string(path).ok()?;
         serde_json::from_str::<Config>(&text).ok()?;
         let mut fields: Fields = serde_json::from_str(&text).ok()?;
+        // Another app may have signed out since, so a login is only whole if all of it is written.
+        let login = ["server", "user", "token"];
+        let new_login = login.iter().any(|name| mine.get(*name) != known.get(*name));
         for name in mine.keys().chain(known.keys()) {
             match mine.get(name) {
-                now if now == known.get(name) => {}
+                now if now == known.get(name) && !(new_login && login.contains(&name.as_str())) => {
+                }
                 Some(value) => {
                     fields.insert(name.clone(), value.clone());
                 }
@@ -425,6 +435,30 @@ mod tests {
         saved.save(&dir).unwrap();
         assert_eq!(Config::load(&dir), saved);
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn signing_in_again_writes_the_whole_login() {
+        let dir = scratch("whole-login");
+        let mut config = Config {
+            server: Some("https://music.example.com".into()),
+            user: Some("ana".into()),
+            token: Some("old".into()),
+            ..Config::default()
+        };
+        config.save(&dir).unwrap();
+        // The other app signs out.
+        fs::write(
+            Config::file(&dir),
+            r#"{"server":"https://music.example.com"}"#,
+        )
+        .unwrap();
+        config.token = Some("new".into());
+        config.save(&dir).unwrap();
+        let saved = Config::read(&dir).unwrap();
+        assert_eq!(saved.user.as_deref(), Some("ana"));
+        assert_eq!(saved.token.as_deref(), Some("new"));
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

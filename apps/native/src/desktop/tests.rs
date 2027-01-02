@@ -103,3 +103,25 @@ fn tray_updates_and_recolors_before_registration_are_kept_pending() {
     bridge.recolor_tray(None);
     assert_eq!(bridge.pending_tray.locked().accent, Some(None));
 }
+
+#[test]
+fn a_pause_or_switch_in_desktop_also_holds_back_native() {
+    let dir = std::env::temp_dir().join(format!("soundscape-pause-{}", std::process::id()));
+    let save = |config: Config| config.save(&dir).unwrap();
+    save(Config::default());
+    assert!(!held_back(&dir, true, 1000));
+    save(Config {
+        paused_until: Some(2000),
+        ..Config::default()
+    });
+    assert!(held_back(&dir, false, 1000));
+    assert!(!held_back(&dir, true, 2000));
+    save(Config {
+        scrobbling: false,
+        ..Config::default()
+    });
+    assert!(held_back(&dir, false, 1000));
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert!(held_back(&dir, true, 1000));
+    assert!(!held_back(&dir, false, 1000));
+}

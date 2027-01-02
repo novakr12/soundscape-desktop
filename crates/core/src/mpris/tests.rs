@@ -366,6 +366,7 @@ fn recognises_windows_smtc_players_and_ignores_self() {
     assert!(!on_by_default("1716900000"));
     assert!(!on_by_default("6f193ccc56814779"));
     assert!(on_by_default("applemusic"));
+    assert!(on_by_default("deadbeef"));
     assert!(on_by_default("mediaplayer"));
 }
 

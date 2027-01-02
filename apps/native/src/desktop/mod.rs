@@ -18,6 +18,7 @@ pub use self::{bridge::*, scrobbling::*, single_instance::*};
 use ksni::menu::{CheckmarkItem, MenuItem, StandardItem};
 #[cfg(target_os = "linux")]
 use ksni::{Handle, Icon, ToolTip, TrayMethods};
+use soundscape_core::config::{Config, now_seconds};
 use soundscape_core::discord::{Playing as DiscordPlaying, Song as DiscordSong};
 use soundscape_core::fixes::{self, Fix};
 use soundscape_core::instance::{self, Claim, Guard};
@@ -37,7 +38,7 @@ use soundscape_core::scrobbler::{self, PlayerChoice};
 use soundscape_core::submit::{self, Failure, Listen};
 use soundscape_protocol::Locked;
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};

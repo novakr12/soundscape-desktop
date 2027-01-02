@@ -86,6 +86,7 @@ impl Player {
         };
         Some(SavedQueue {
             server: server.to_string(),
+            user: None,
             tracks,
             position,
             time: if time.is_finite() && time > 0.0 {
@@ -325,6 +326,8 @@ pub fn start(
                         || engine.outgoing.is_some()
                         || engine.released != prev_released
                         || engine.sleep != prev_sleep
+                        // The time left is carried over to the next queue, also after a long pause.
+                        || matches!(engine.sleep, Some(Sleep::At(_)))
                         || now_loading != prev_loading
                     {
                         engine.publish();

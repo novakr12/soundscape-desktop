@@ -104,6 +104,9 @@ impl App {
     }
 
     pub(super) fn on_toggle_fullscreen(&mut self) -> Task<Message> {
+        if self.window.mini {
+            return Task::none();
+        }
         self.window.fullscreen = !self.window.fullscreen;
         let mode = if self.window.fullscreen {
             window::Mode::Fullscreen

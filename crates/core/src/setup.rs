@@ -11,25 +11,15 @@ pub async fn connect(app: &AppHandle, address: &str) -> Result<Url, String> {
     server::check_server(&server).await?;
     let state = app.state::<AppState>();
     let previous = state.config();
-    if let (Some(old), Some(token)) = (
-        previous.server.as_deref().and_then(|s| Url::parse(s).ok()),
-        previous.token.as_deref(),
-    ) && old != server
-    {
-        server::revoke_token(&old, token).await;
-    }
-    let same = previous.server.as_deref() == Some(server.as_str())
-        && previous.connected()
-        && !state.signed_out();
-    if !same {
-        let server_changed = previous.server.as_deref() != Some(server.as_str());
-        if server_changed {
-            state.native.locked().take();
-            crate::native_link::clear_saved(app);
-        } else {
-            crate::native_link::save_now(app);
-            state.native.locked().take();
+    let old = previous.server.as_deref().and_then(|s| Url::parse(s).ok());
+    let same_server = old.as_ref() == Some(&server);
+    // On the same server everything stays until `connected_through` knows who logged in.
+    if !same_server {
+        if let (Some(old), Some(token)) = (&old, previous.token.as_deref()) {
+            server::revoke_token(old, token).await;
         }
+        crate::native_link::save_now(app);
+        state.native.locked().take();
         let config = state.update(|config| {
             config.server = Some(server.to_string());
             config.user = None;
@@ -38,11 +28,13 @@ pub async fn connect(app: &AppHandle, address: &str) -> Result<Url, String> {
         });
         crate::queue::change_account(&state.dir, &previous, &config);
     }
-    Ok(if same {
-        server.clone()
-    } else {
-        server::connect_url(&server, &server::device_name())
-    })
+    Ok(
+        if same_server && previous.connected() && !state.signed_out() {
+            server.clone()
+        } else {
+            server::connect_url(&server, &server::device_name())
+        },
+    )
 }
 
 pub fn follow(app: &AppHandle, target: &Url) -> bool {

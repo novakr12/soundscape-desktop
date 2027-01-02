@@ -602,6 +602,7 @@ fn describes_sleep_snapshots_and_saved_queues() {
 
     let saved = SavedQueue {
         server: "https://music.example.com/".into(),
+        user: Some("ana".into()),
         tracks: vec![track("One", Some("Album"))],
         position: 0,
         time: 42.5,

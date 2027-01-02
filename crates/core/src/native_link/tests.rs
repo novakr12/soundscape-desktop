@@ -411,6 +411,7 @@ fn saves_and_loads_the_last_queue_privately_per_server() {
     let other = Url::parse("https://other.example.com/").unwrap();
     let saved = SavedQueue {
         server: server.as_str().into(),
+        user: None,
         tracks: vec![track("a"), track("b")],
         position: 1,
         time: 37.5,
@@ -424,12 +425,37 @@ fn saves_and_loads_the_last_queue_privately_per_server() {
         let mode = fs::metadata(queue_path(&dir)).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode, 0o600);
     }
-    assert_eq!(load_saved_queue(&dir, &server), Some(saved));
-    assert_eq!(load_saved_queue(&dir, &other), None);
-    clear_saved_queue(&dir);
-    assert_eq!(load_saved_queue(&dir, &server), None);
+    let ana = Some("ana");
+    assert_eq!(load_saved_queue(&dir, &server, ana), Some(saved.clone()));
+    assert_eq!(load_saved_queue(&dir, &other, ana), None);
+
+    let of = |server: &Url, user: Option<&str>| SavedQueue {
+        server: server.as_str().into(),
+        user: user.map(str::to_string),
+        ..saved.clone()
+    };
+    save_saved_queue(&dir, &of(&other, ana)).unwrap();
+    assert_eq!(load_saved_queue(&dir, &server, ana), Some(saved.clone()));
+    assert_eq!(load_saved_queue(&dir, &server, Some("ben")), None);
+    for user in [ana, Some("ben")] {
+        save_saved_queue(&dir, &of(&server, user)).unwrap();
+    }
+    assert_eq!(
+        load_saved_queue(&dir, &server, Some("Ana")),
+        Some(of(&server, ana))
+    );
+    clear_saved_queue(&dir, &server, Some("ben"));
+    assert_eq!(load_saved_queue(&dir, &server, Some("ben")), None);
+    clear_saved_queue(&dir, &server, ana);
+    assert_eq!(load_saved_queue(&dir, &server, ana), None);
+    assert!(load_saved_queue(&dir, &other, ana).is_some());
+
+    save_saved_queue(&dir, &saved).unwrap();
+    claim_saved_queue(&dir, &server, "ana");
+    assert_eq!(load_saved_queue(&dir, &server, Some("ben")), None);
+    assert_eq!(load_saved_queue(&dir, &server, ana), Some(saved));
     fs::write(queue_path(&dir), "not json").unwrap();
-    assert_eq!(load_saved_queue(&dir, &server), None);
+    assert_eq!(load_saved_queue(&dir, &server, Some("ben")), None);
     let _ = fs::remove_dir_all(&dir);
 }
 
@@ -559,8 +585,12 @@ fn shows(app: &AppHandle, wanted: impl Fn(&Snapshot) -> bool) -> bool {
     })
 }
 
+/// Held by tests that change `SHUFFLE`, which the whole process shares.
+static CHANGES_SHUFFLE: Mutex<()> = Mutex::new(());
+
 #[test]
 fn a_running_player_keeps_obeying_and_hands_over_its_whole_queue() {
+    let _turn = CHANGES_SHUFFLE.locked();
     let (app, dir) = test_app("running", "http://127.0.0.1:9/");
     handle_asked(&app, Asked::Shuffle { on: true }, false);
     let songs: Vec<Track> = (0..50).map(|at| track(&at.to_string())).collect();
@@ -598,6 +628,93 @@ fn a_running_player_keeps_obeying_and_hands_over_its_whole_queue() {
     let mode = "all".to_string();
     handle_asked(&app, Asked::Repeat { mode }, false);
     assert!(shows(&app, |now| now.repeat == "all"));
+    state.native.locked().take();
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_sleep_timer_keeps_running_while_paused_and_moves_to_the_next_queue() {
+    let (app, dir) = test_app("sleep", "http://127.0.0.1:9/");
+    let left = |now: &Snapshot| match now.sleep {
+        Some(SleepSnapshot::Remaining(left)) => left,
+        _ => f64::INFINITY,
+    };
+    start(&app, vec![track("a")], 0, 0.0, false);
+    let sleep = Command::Sleep(Some(SleepRequest::Seconds(60.0)));
+    with_player(&app, |player| player.send(sleep));
+    assert!(shows(&app, |now| left(now) <= 60.0));
+    assert!(shows(&app, |now| left(now) < 58.5));
+    start(&app, vec![track("b")], 0, 0.0, false);
+    assert!(shows(&app, |now| now.track.track_id == "b"));
+    assert!(
+        with_player(&app, Player::snapshot)
+            .flatten()
+            .is_some_and(|now| left(&now) < 58.5)
+    );
+    app.state::<AppState>().native.locked().take();
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn connecting_again_keeps_each_queue_for_its_user() {
+    let _turn = CHANGES_SHUFFLE.locked();
+    let info_server = || {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = format!("http://{}", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for mut stream in listener.incoming().flatten() {
+                let _ = std::io::Read::read(&mut stream, &mut [0; 2048]);
+                let body = r#"{"app":"soundscape","api":1}"#;
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 200 OK\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+            }
+        });
+        address
+    };
+    let (home, away) = (info_server(), info_server());
+    let (app, dir) = test_app("reconnect", &home);
+    let state = app.state::<AppState>();
+    state.update(|config| config.user = Some("ana".into()));
+    let connect = |address: &str| {
+        async_runtime::block_on(crate::setup::connect(&app, address)).unwrap();
+    };
+    let log_in = |user: &str| {
+        let target = format!("soundscape-desktop://connected?token=new&user={user}");
+        assert!(crate::connected_through(
+            &app,
+            &Url::parse(&target).unwrap()
+        ));
+    };
+    let queued = || -> Vec<String> {
+        with_player(&app, Player::queue_tracks)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|track| track.track_id)
+            .collect()
+    };
+    start(&app, vec![track("a"), track("b")], 1, 0.0, false);
+    state.set_signed_out(true);
+    connect(&home);
+    assert_eq!(queued(), ["a", "b"]);
+    log_in("ana");
+    assert_eq!(queued(), ["a", "b"]);
+
+    connect(&home);
+    log_in("ben");
+    assert!(queued().is_empty());
+    start(&app, vec![track("c")], 0, 0.0, false);
+
+    connect(&away);
+    log_in("ana");
+    assert!(queued().is_empty());
+    connect(&home);
+    log_in("ana");
+    assert_eq!(queued(), ["a", "b"]);
+    log_in("ben");
+    assert_eq!(queued(), ["c"]);
     state.native.locked().take();
     let _ = fs::remove_dir_all(&dir);
 }

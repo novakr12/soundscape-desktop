@@ -66,6 +66,7 @@ impl TestApp {
     fn restart_with(&mut self, names: &[&str], position: usize) {
         let saved = SavedQueue {
             server: "http://127.0.0.1:9/".into(),
+            user: None,
             tracks: songs(names).to_vec(),
             position,
             time: 12.0,
@@ -673,6 +674,25 @@ fn signing_out_forgets_the_login_and_the_queue() {
 }
 
 #[test]
+fn another_user_never_sees_or_loses_the_saved_queue() {
+    let mut test = TestApp::start();
+    test.restart_with(&["a", "b"], 0);
+    let sign_in = |test: &mut TestApp, user: &str| {
+        test.send(Message::SignInAgain);
+        let server = Url::parse("http://127.0.0.1:9").unwrap();
+        let login = (server, "new".into(), user.to_string());
+        test.send(Message::ConnectionValidated(Ok(login)));
+    };
+    sign_in(&mut test, "other");
+    assert!(test.queue().is_empty());
+    test.send(Message::PlayTracks(songs(&["c"]), 0));
+    sign_in(&mut test, "listener");
+    assert_eq!(test.queue(), ["a", "b"]);
+    sign_in(&mut test, "other");
+    assert_eq!(test.queue(), ["c"]);
+}
+
+#[test]
 fn an_older_queue_save_never_replaces_a_newer_one() {
     let mut test = TestApp::start();
     test.restart_with(&["a", "b"], 0);
@@ -951,8 +971,12 @@ fn keyboard_handles_shifted_slash_and_f11() {
         repeat: false,
     };
     assert!(!test.app.window.fullscreen);
-    test.send(Message::KeyEvent(f11, false));
+    test.send(Message::KeyEvent(f11.clone(), false));
     assert!(test.app.window.fullscreen);
+
+    test.send(Message::ToggleMiniMode);
+    test.send(Message::KeyEvent(f11, false));
+    assert!(test.app.window.mini && !test.app.window.fullscreen);
 }
 
 #[test]

@@ -278,10 +278,9 @@ pub fn connected_through(app: &AppHandle, target: &Url) -> bool {
         return false;
     };
     let previous = state.config();
-    let different_user = previous
-        .user
-        .as_deref()
-        .is_some_and(|old_user| old_user != user);
+    // The old player holds the old token, and its queue belongs to the old user.
+    native_link::save_now(app);
+    state.native.locked().take();
     let config = state.update(|config| {
         config.token = Some(token);
         config.user = Some(user);
@@ -289,16 +288,7 @@ pub fn connected_through(app: &AppHandle, target: &Url) -> bool {
     });
     queue::change_account(&state.dir, &previous, &config);
     state.set_signed_out(false);
-    if different_user {
-        state.native.locked().take();
-        native_link::clear_saved(app);
-    } else {
-        // Save any active queue under this server, drop the old player holding the old token,
-        // then restore so the built-in player starts fresh with the new token.
-        native_link::save_now(app);
-        state.native.locked().take();
-        native_link::restore(app);
-    }
+    native_link::restore(app);
     let app = app.clone();
     async_runtime::spawn(async move {
         notify::check(&app).await;

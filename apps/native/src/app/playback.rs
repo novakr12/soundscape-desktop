@@ -7,7 +7,9 @@ use iced::widget::operation;
 use iced::{Task, window};
 use soundscape_core::host::async_runtime;
 use soundscape_core::media::Preview;
-use soundscape_core::native::{self, Command, Handover, Player, SleepRequest, Snapshot, Track};
+use soundscape_core::native::{
+    self, Command, Handover, Player, SavedQueue, SleepRequest, Snapshot, Track,
+};
 use soundscape_core::submit::{self, Listen};
 use soundscape_core::{keyring, native_link, scrobble};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -490,7 +492,9 @@ impl App {
         let Some(saved) = self
             .server
             .as_ref()
-            .and_then(|server| native_link::load_saved_queue(&self.dir, server))
+            .and_then(|server| {
+                native_link::load_saved_queue(&self.dir, server, self.config.user.as_deref())
+            })
             .filter(|saved| !saved.tracks.is_empty())
         else {
             return Vec::new();
@@ -587,11 +591,16 @@ impl App {
         self.sync_queue_from_player();
     }
 
+    fn queue_to_save(&self) -> Option<SavedQueue> {
+        let saved = (self.player.as_ref()?).saved_state(self.server.as_ref()?.as_str())?;
+        Some(SavedQueue {
+            user: self.config.user.clone(),
+            ..saved
+        })
+    }
+
     pub(super) fn persist_queue(&self) {
-        let (Some(player), Some(server_url)) = (&self.player, &self.server) else {
-            return;
-        };
-        if let Some(saved) = player.saved_state(server_url.as_str()) {
+        if let Some(saved) = self.queue_to_save() {
             let dir = self.dir.clone();
             let saves = self.queue_saves.clone();
             let number = saves.next();
@@ -604,10 +613,7 @@ impl App {
     }
 
     pub(super) fn persist_queue_sync(&self) {
-        let (Some(player), Some(server_url)) = (&self.player, &self.server) else {
-            return;
-        };
-        if let Some(saved) = player.saved_state(server_url.as_str()) {
+        if let Some(saved) = self.queue_to_save() {
             let number = self.queue_saves.next();
             self.queue_saves.write_if_newest(number, || {
                 let _ = native_link::save_saved_queue(&self.dir, &saved);
@@ -616,9 +622,13 @@ impl App {
     }
 
     pub(super) fn forget_saved_queue(&self) {
+        let Some(server) = &self.server else {
+            return;
+        };
         let number = self.queue_saves.next();
-        self.queue_saves
-            .write_if_newest(number, || native_link::clear_saved_queue(&self.dir));
+        self.queue_saves.write_if_newest(number, || {
+            native_link::clear_saved_queue(&self.dir, server, self.config.user.as_deref());
+        });
     }
 
     pub(super) fn push_settings(&self) {

@@ -134,11 +134,7 @@ impl App {
             .unwrap_or_else(|| std::env::temp_dir().join(soundscape_core::IDENTIFIER));
         let (mut config, in_keyring, late_login) =
             async_runtime::block_on(keyring::settle(&dir, Config::load(&dir)));
-        if !config.native_autostart
-            && autostart::is_enabled_for("io.github.novakr12.SoundscapeNative") == Some(true)
-        {
-            config.native_autostart = true;
-        }
+        settings::load_autostart(&mut config, &dir, in_keyring);
         let desktop = DesktopBridge::start(
             dir.clone(),
             config.icon_accent,

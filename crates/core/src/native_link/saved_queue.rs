@@ -10,10 +10,37 @@ pub fn queue_path(dir: &Path) -> PathBuf {
     dir.join(QUEUE_FILE)
 }
 
+/// Both apps save here, so the file can belong to another account than the one asking.
+/// Older versions didn't write the user, which counts as a match.
+fn belongs_to(saved: &SavedQueue, server: &str, user: Option<&str>) -> bool {
+    saved.server == server
+        && saved
+            .user
+            .as_deref()
+            .is_none_or(|owner| user.is_some_and(|user| user.eq_ignore_ascii_case(owner)))
+}
+
+fn set_aside_path(dir: &Path, server: &str, user: Option<&str>) -> PathBuf {
+    let owner = format!("{}@{server}", user.unwrap_or_default().to_lowercase());
+    let name: String = url::form_urlencoded::byte_serialize(owner.as_bytes()).collect();
+    dir.join(format!("player-queue-{}.json", name.replace('*', "%2A")))
+}
+
+fn read_queue(path: &Path) -> Option<SavedQueue> {
+    serde_json::from_str(&fs::read_to_string(path).ok()?).ok()
+}
+
 pub fn save_saved_queue(dir: &Path, saved: &SavedQueue) -> std::io::Result<()> {
     let _guard = QUEUE_IO.locked();
     fs::create_dir_all(dir)?;
     let path = queue_path(dir);
+    let _other_app = crate::config::lock_beside(&path);
+    if let Some(other) =
+        read_queue(&path).filter(|kept| !belongs_to(kept, &saved.server, saved.user.as_deref()))
+    {
+        let aside = set_aside_path(dir, &other.server, other.user.as_deref());
+        fs::rename(&path, aside)?;
+    }
     let temporary = dir.join(format!("player-queue.json.new.{}", std::process::id()));
     let bytes = serde_json::to_vec(saved)?;
     let written = (|| -> std::io::Result<()> {
@@ -35,18 +62,41 @@ pub fn save_saved_queue(dir: &Path, saved: &SavedQueue) -> std::io::Result<()> {
     written
 }
 
-pub fn clear_saved_queue(dir: &Path) {
+/// Forgets this account's queue and leaves everyone else's.
+pub fn clear_saved_queue(dir: &Path, server: &Url, user: Option<&str>) {
     let _guard = QUEUE_IO.locked();
-    let _ = fs::remove_file(queue_path(dir));
+    let path = queue_path(dir);
+    let _other_app = crate::config::lock_beside(&path);
+    if read_queue(&path).is_none_or(|saved| belongs_to(&saved, server.as_str(), user)) {
+        let _ = fs::remove_file(&path);
+    }
+    let _ = fs::remove_file(set_aside_path(dir, server.as_str(), user));
 }
 
-pub fn load_saved_queue(dir: &Path, server: &Url) -> Option<SavedQueue> {
+/// A queue without a user is set aside for the account that is about to change.
+pub(crate) fn claim_saved_queue(dir: &Path, server: &Url, user: &str) {
     let _guard = QUEUE_IO.locked();
-    let text = fs::read_to_string(queue_path(dir)).ok()?;
-    let saved: SavedQueue = serde_json::from_str(&text).ok()?;
-    if saved.server != server.as_str() {
-        return None;
+    let path = queue_path(dir);
+    let _other_app = crate::config::lock_beside(&path);
+    if read_queue(&path)
+        .is_some_and(|saved| saved.user.is_none() && saved.server == server.as_str())
+    {
+        let _ = fs::rename(&path, set_aside_path(dir, server.as_str(), Some(user)));
     }
+}
+
+pub fn load_saved_queue(dir: &Path, server: &Url, user: Option<&str>) -> Option<SavedQueue> {
+    let _guard = QUEUE_IO.locked();
+    let path = queue_path(dir);
+    let _other_app = crate::config::lock_beside(&path);
+    let ours = |saved: &SavedQueue| belongs_to(saved, server.as_str(), user);
+    let saved = read_queue(&path).filter(ours).or_else(|| {
+        let aside = set_aside_path(dir, server.as_str(), user);
+        if !aside.exists() {
+            let _ = fs::rename(set_aside_path(dir, server.as_str(), None), &aside);
+        }
+        read_queue(&aside).filter(ours)
+    })?;
     let (tracks, position) = queue_window(saved.tracks, saved.position)?;
     let repeat = if REPEAT_MODES.contains(&saved.repeat.as_str()) {
         saved.repeat
@@ -65,6 +115,7 @@ pub fn load_saved_queue(dir: &Path, server: &Url) -> Option<SavedQueue> {
     };
     Some(SavedQueue {
         server: saved.server,
+        user: saved.user,
         tracks,
         position,
         time,
@@ -75,19 +126,21 @@ pub fn load_saved_queue(dir: &Path, server: &Url) -> Option<SavedQueue> {
 }
 
 pub fn save_now(app: &AppHandle) {
-    let Some((server, _)) = crate::server::credentials(app) else {
+    let state = app.state::<AppState>();
+    let (Some(server), user) = (state.server(), state.config().user) else {
         return;
     };
     let Some(Some(saved)) = with_player(app, |player| player.saved_state(server.as_str())) else {
         return;
     };
-    let dir = app.state::<AppState>().dir.clone();
-    let _ = save_saved_queue(&dir, &saved);
+    let _ = save_saved_queue(&state.dir, &SavedQueue { user, ..saved });
 }
 
 pub fn clear_saved(app: &AppHandle) {
-    let dir = app.state::<AppState>().dir.clone();
-    clear_saved_queue(&dir);
+    let state = app.state::<AppState>();
+    if let Some(server) = state.server() {
+        clear_saved_queue(&state.dir, &server, state.config().user.as_deref());
+    }
 }
 
 pub fn restore(app: &AppHandle) {
@@ -97,8 +150,9 @@ pub fn restore(app: &AppHandle) {
     let Some((server, token)) = crate::server::credentials(app) else {
         return;
     };
-    let dir = app.state::<AppState>().dir.clone();
-    let Some(saved) = load_saved_queue(&dir, &server) else {
+    let state = app.state::<AppState>();
+    let user = state.config().user;
+    let Some(saved) = load_saved_queue(&state.dir, &server, user.as_deref()) else {
         return;
     };
     SHUFFLE.store(saved.shuffle, Ordering::Relaxed);

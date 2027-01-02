@@ -19,6 +19,12 @@ pub struct Queue {
 }
 
 pub fn change_account(dir: &Path, from: &Config, to: &Config) {
+    let old_server = from.server.as_deref().and_then(|s| url::Url::parse(s).ok());
+    if let (Some(server), Some(user)) = (old_server, &from.user)
+        && from.account() != to.account()
+    {
+        crate::native_link::claim_saved_queue(dir, &server, user);
+    }
     let (from, to) = (from.account(), to.account());
     if let Err(error) = Queue::new(dir).change_owner(from.as_deref(), to.as_deref()) {
         eprintln!("Couldn't set the waiting listens aside: {error}");

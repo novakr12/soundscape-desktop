@@ -45,14 +45,6 @@ impl App {
                 self.setup.connecting = false;
                 let previous = self.config.clone();
                 let normalized_server = server_url.as_str().trim_end_matches('/');
-                let same_account = previous
-                    .server
-                    .as_deref()
-                    .is_some_and(|s| s.trim_end_matches('/') == normalized_server)
-                    && previous
-                        .user
-                        .as_deref()
-                        .is_none_or(|u| u.eq_ignore_ascii_case(&user));
                 self.config.server = Some(normalized_server.into());
                 self.config.user = Some(user);
                 self.config.token = Some(token.clone());
@@ -72,7 +64,7 @@ impl App {
                 self.setup.keyring_task = None;
                 self.setup.late_token = None;
                 let mut tasks = vec![keyring_task, self.schedule_config_save()];
-                if same_account && self.player.is_none() {
+                if self.player.is_none() {
                     tasks.extend(self.restore_queue());
                 }
                 tasks.push(self.load_after_sign_in());
@@ -155,6 +147,7 @@ impl App {
             }
         }
         self.nav.account_gen = self.nav.account_gen.wrapping_add(1);
+        self.persist_queue_sync();
         self.token = None;
         self.stop_radio();
         self.radio.gave_up_on = None;
@@ -263,6 +256,7 @@ impl App {
         self.nav.song_detail = None;
         self.cover_queue.clear();
         self.covers.pin(None);
+        self.forget_saved_queue();
         self.server = None;
         self.token = None;
         let previous = self.config.clone();
@@ -273,7 +267,6 @@ impl App {
             let _ = keyring::write(None).await;
         });
         keyring::save(&self.config, &self.dir, self.in_keyring);
-        self.forget_saved_queue();
         exit_fs_task
     }
 }

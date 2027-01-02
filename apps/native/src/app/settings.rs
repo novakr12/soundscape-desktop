@@ -13,6 +13,7 @@ use soundscape_core::native::{
 };
 use soundscape_core::relay::{SOUND_QUALITIES, known_quality};
 use soundscape_core::{autostart, keyring};
+use std::path::Path;
 
 const EQ_LABELS: [&str; EQ_BAND_COUNT] = [
     "31", "62", "125", "250", "500", "1k", "2k", "4k", "8k", "16k",
@@ -111,6 +112,28 @@ impl std::fmt::Display for BounceChoice {
             Bounce::Lively => "Lively",
             Bounce::Extreme => "Extreme",
         })
+    }
+}
+
+const AUTOSTART_ID: &str = "io.github.novakr12.SoundscapeNative";
+const AUTOSTART_NAME: &str = "soundscape-native";
+
+/// Shows what the system really does at login. A Flatpak can't ask, but its settings are its own,
+/// so the choice older versions saved as `autostart` is moved over. Returns whether to save.
+fn settle_autostart(config: &mut Config, entry: Option<bool>, flatpak: bool) -> bool {
+    if let Some(on) = entry {
+        config.native_autostart = on;
+        return false;
+    }
+    let moves = flatpak && std::mem::take(&mut config.autostart);
+    config.native_autostart |= moves;
+    moves
+}
+
+pub(super) fn load_autostart(config: &mut Config, dir: &Path, in_keyring: bool) {
+    let entry = autostart::is_enabled_for(AUTOSTART_ID, AUTOSTART_NAME);
+    if settle_autostart(config, entry, autostart::in_flatpak()) {
+        keyring::save(config, dir, in_keyring);
     }
 }
 
@@ -215,12 +238,7 @@ impl App {
         self.autostart_error = None;
         Task::perform(
             async move {
-                let outcome = autostart::set_for(
-                    "io.github.novakr12.SoundscapeNative",
-                    "soundscape-native",
-                    on,
-                )
-                .await;
+                let outcome = autostart::set_for(AUTOSTART_ID, AUTOSTART_NAME, on).await;
                 resolve_autostart_outcome(on, outcome)
             },
             Message::AutostartApplied,
@@ -401,6 +419,13 @@ impl App {
                 .label("Scrobble external media players (MPRIS / SMTC)")
                 .on_toggle(Message::ToggleScrobbling),
         );
+        if self.config.scrobbling && self.scrobble_status.held_back {
+            scrobble_col = scrobble_col.push(
+                text("Paused or switched off in Soundscape Desktop.")
+                    .size(12)
+                    .color(muted),
+            );
+        }
         if let Some((track, player_name)) = &self.scrobble_status.listening {
             scrobble_col = scrobble_col.push(
                 text(format!(
@@ -856,6 +881,31 @@ mod tests {
             saved_visualizer(&invalid_bars).bars,
             Visualizer::DEFAULT.bars
         );
+    }
+
+    #[test]
+    fn start_at_login_follows_the_system_and_moves_over_once() {
+        let old = Config {
+            autostart: true,
+            ..Config::default()
+        };
+        let settle = |config: &Config, entry, flatpak| {
+            let mut config = config.clone();
+            let save = super::settle_autostart(&mut config, entry, flatpak);
+            (config.autostart, config.native_autostart, save)
+        };
+        assert_eq!(settle(&old, Some(true), false), (true, true, false));
+        assert_eq!(settle(&old, Some(false), false), (true, false, false));
+        assert_eq!(settle(&old, None, false), (true, false, false));
+        assert_eq!(settle(&old, None, true), (false, true, true));
+        let turned_off = Config::default();
+        assert_eq!(settle(&turned_off, None, true), (false, false, false));
+        let now_on = Config {
+            native_autostart: true,
+            ..Config::default()
+        };
+        assert_eq!(settle(&now_on, None, true), (false, true, false));
+        assert_eq!(settle(&now_on, Some(false), false), (false, false, false));
     }
 
     #[test]

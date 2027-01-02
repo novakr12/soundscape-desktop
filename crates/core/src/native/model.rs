@@ -57,6 +57,8 @@ pub(super) fn default_repeat() -> String {
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct SavedQueue {
     pub server: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub user: Option<String>,
     pub tracks: Vec<Track>,
     pub position: usize,
     #[serde(default)]

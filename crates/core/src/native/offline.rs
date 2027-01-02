@@ -195,8 +195,20 @@ fn backup_corrupt_index(dir: &Path, index_path: &Path) {
             "Offline index was damaged; backed up to {}.",
             target.display()
         ),
-        Err(err) => eprintln!("Offline index was damaged and couldn't be backed up: {err}"),
+        Err(err) => {
+            eprintln!("Offline index was damaged and couldn't be backed up: {err}");
+            // Any backup, even an empty one, keeps the next start from sweeping the songs.
+            let _ = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(&target);
+        }
     }
+}
+
+fn is_index_backup(entry: &std::fs::DirEntry) -> bool {
+    let name = entry.file_name();
+    name.to_string_lossy().starts_with(CORRUPT_INDEX_PREFIX)
 }
 
 fn sweep_unreferenced_files(dir: &Path, index: &OfflineIndex) {
@@ -208,7 +220,12 @@ fn sweep_unreferenced_files(dir: &Path, index: &OfflineIndex) {
         .values()
         .map(|entry| entry.file_name.as_str())
         .collect();
-    for entry in entries.flatten() {
+    let entries: Vec<_> = entries.flatten().collect();
+    // A backed-up index may list songs the current one doesn't know.
+    if entries.iter().any(is_index_backup) {
+        return;
+    }
+    for entry in entries {
         if !entry.file_type().is_ok_and(|ft| ft.is_file()) {
             continue;
         }
@@ -216,8 +233,7 @@ fn sweep_unreferenced_files(dir: &Path, index: &OfflineIndex) {
         let Some(name) = file_name.to_str() else {
             continue;
         };
-        if name == INDEX_FILE || name.starts_with(CORRUPT_INDEX_PREFIX) || referenced.contains(name)
-        {
+        if name == INDEX_FILE || referenced.contains(name) {
             continue;
         }
         let _ = std::fs::remove_file(entry.path());
@@ -553,7 +569,18 @@ impl OfflineStore {
             self.try_remove_file(&file_name);
         }
         self.retry_pending_deletes();
-        self.save()
+        self.save()?;
+        // Songs that only a damaged index listed go too; the backups kept them from being swept.
+        let mut had_backup = false;
+        for entry in std::fs::read_dir(&self.dir).into_iter().flatten().flatten() {
+            if is_index_backup(&entry) {
+                had_backup |= std::fs::remove_file(entry.path()).is_ok();
+            }
+        }
+        if had_backup {
+            sweep_unreferenced_files(&self.dir, &self.index);
+        }
+        Ok(())
     }
 }
 
@@ -987,6 +1014,14 @@ mod tests {
         store.save().unwrap();
         assert!(offline_dir.join(INDEX_FILE).is_file());
         assert!(offline_dir.join(CORRUPT_INDEX_PREFIX).is_file());
+        let mut store = OfflineStore::load(&dir);
+        assert!(audio.is_file());
+
+        // Removing everything includes songs that only the damaged index listed.
+        store.remove_all().unwrap();
+        assert!(!audio.exists());
+        assert!(!offline_dir.join(CORRUPT_INDEX_PREFIX).exists());
+        assert!(offline_dir.join(INDEX_FILE).is_file());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1004,16 +1039,13 @@ mod tests {
         // Simulate a file left behind when removal failed on Windows plus a stale .part file.
         let orphan = store.dir().join("leftover.flac");
         let stale_part = store.dir().join("aborted.mp3.part");
-        let backup = store.dir().join(CORRUPT_INDEX_PREFIX);
         std::fs::write(&orphan, b"orphan").unwrap();
         std::fs::write(&stale_part, b"part").unwrap();
-        std::fs::write(&backup, b"backup").unwrap();
 
         let mut reloaded = OfflineStore::load(&dir);
         assert!(reloaded.dir().join(&f1).is_file());
         assert!(!orphan.exists());
         assert!(!stale_part.exists());
-        assert!(backup.is_file());
         assert!(reloaded.dir().join(INDEX_FILE).is_file());
 
         // Pending deletes are retried on later store operations.

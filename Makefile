@@ -20,6 +20,7 @@ check-native:
 	cargo test -p soundscape-native --locked
 
 run-desktop:
+	cargo build -p soundscape-window
 	cargo run -p soundscape-desktop
 
 run-native:

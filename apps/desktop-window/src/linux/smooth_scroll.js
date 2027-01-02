@@ -155,15 +155,21 @@
     let current = startNode instanceof Element ? startNode : startNode?.parentElement || null;
     while (current && current !== document.body && current !== document.documentElement) {
       const style = getComputedStyle(current);
+      const scrollY = dy !== 0 && isScrollableOverflow(style.overflowY);
+      const scrollX = dx !== 0 && isScrollableOverflow(style.overflowX);
       const canY =
-        dy !== 0 &&
-        isScrollableOverflow(style.overflowY) &&
+        scrollY &&
         (dy > 0 ? current.scrollTop + current.clientHeight < current.scrollHeight - 1 : current.scrollTop > 0);
       const canX =
-        dx !== 0 &&
-        isScrollableOverflow(style.overflowX) &&
+        scrollX &&
         (dx > 0 ? current.scrollLeft + current.clientWidth < current.scrollWidth - 1 : current.scrollLeft > 0);
       if (canY || canX) return current;
+      if (
+        (scrollY && style.overscrollBehaviorY && style.overscrollBehaviorY !== "auto") ||
+        (scrollX && style.overscrollBehaviorX && style.overscrollBehaviorX !== "auto")
+      ) {
+        return null;
+      }
       const parent = current.parentElement;
       if (parent) {
         current = parent;

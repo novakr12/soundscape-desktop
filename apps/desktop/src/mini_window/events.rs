@@ -9,7 +9,7 @@ impl ApplicationHandler<Event> for Player {
             Event::Close => self.close(),
             Event::View(view) => self.take_view(*view),
             Event::Problem(text) => {
-                self.problem = Some(text);
+                self.problem = Some((text, Instant::now()));
                 self.marquee_since = Instant::now();
                 self.marquee_next = None;
                 self.redraw();
@@ -152,6 +152,14 @@ impl ApplicationHandler<Event> for Player {
             self.volume_hud = None;
             self.redraw();
         }
+        if let Some((_, since)) = &self.problem
+            && since.elapsed() >= PROBLEM_SHOW
+        {
+            self.problem = None;
+            self.marquee_since = now;
+            self.marquee_next = None;
+            self.redraw();
+        }
         let mut earliest: Option<Instant> = None;
         if self.shown.is_some()
             && self.view.playing
@@ -174,6 +182,10 @@ impl ApplicationHandler<Event> for Player {
         if let Some((_, since)) = self.volume_hud {
             let hud_due = since + VOLUME_HUD_SHOW;
             earliest = Some(earliest.map_or(hud_due, |other| other.min(hud_due)));
+        }
+        if let Some((_, since)) = &self.problem {
+            let problem_due = *since + PROBLEM_SHOW;
+            earliest = Some(earliest.map_or(problem_due, |other| other.min(problem_due)));
         }
         if self.shown.is_some()
             && let Some(due) = self.marquee_next

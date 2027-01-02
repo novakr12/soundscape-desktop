@@ -504,8 +504,12 @@ impl Shell {
         let maximized = self.window.is_maximized();
         self.maximized.set(maximized);
         if !maximized {
-            let width = self.window.width();
-            let height = self.window.height();
+            let (def_w, def_h) = self.window.default_size();
+            let (width, height) = if def_w >= 200 && def_h >= 200 {
+                (def_w, def_h)
+            } else {
+                (self.window.width(), self.window.height())
+            };
             if width >= 200 && height >= 200 {
                 self.size.set((width, height));
             }
@@ -523,7 +527,7 @@ impl Shell {
     }
 
     fn show_window(&self) {
-        self.hidden.set(false);
+        let was_hidden = self.hidden.replace(false);
         self.link.hidden(false);
         self.hidden_since.set(None);
         self.lingering.set(None);
@@ -537,13 +541,15 @@ impl Shell {
             self.webview.load_uri(parked.as_str());
         }
 
-        if self.maximized.get() {
-            self.window.maximize();
-        } else {
-            let (width, height) = self.size.get();
-            self.window.set_default_size(width, height);
+        if was_hidden {
+            if self.maximized.get() {
+                self.window.maximize();
+            } else {
+                let (width, height) = self.size.get();
+                self.window.set_default_size(width, height);
+            }
+            self.window.set_visible(true);
         }
-        self.window.set_visible(true);
         self.window.present();
         self.webview.grab_focus();
     }

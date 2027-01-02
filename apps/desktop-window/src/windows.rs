@@ -367,13 +367,21 @@ impl Shell {
     }
 
     fn note_size(&mut self) {
-        if self.hidden || self.reveal_by.is_some() || self.window.fullscreen().is_some() {
+        if self.hidden
+            || self.reveal_by.is_some()
+            || self.window.fullscreen().is_some()
+            || self.window.is_minimized() == Some(true)
+        {
+            return;
+        }
+        let inner = self.window.inner_size();
+        if inner.width == 0 || inner.height == 0 {
             return;
         }
         let maximized = self.window.is_maximized();
         self.maximized = maximized;
         if !maximized {
-            self.size = self.window.inner_size();
+            self.size = inner;
         }
     }
 

@@ -107,8 +107,8 @@ sudo dnf install gcc pkgconf-pkg-config gtk4-devel webkitgtk6.0-devel glib2-deve
 See [`.github/workflows/ci.yml`](.github/workflows/ci.yml) for Ubuntu packages. Build and run:
 
 ```bash
-cargo run -p soundscape-native --release   # Soundscape Native (iced client)
-cargo run --release                        # Soundscape Desktop (root crate)
+cargo run -p soundscape-native --release                                                  # Soundscape Native (iced client)
+cargo build -p soundscape-window --release && cargo run -p soundscape-desktop --release   # Soundscape Desktop
 cargo test --workspace --release
 ```
 

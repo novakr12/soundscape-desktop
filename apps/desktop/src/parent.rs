@@ -65,6 +65,53 @@ struct Inner {
     done: bool,
 }
 
+impl Inner {
+    fn is_closing(&self) -> bool {
+        self.window.is_some() && self.done
+    }
+
+    fn live_window(&mut self) -> Option<&mut Window> {
+        if self.done {
+            None
+        } else {
+            self.window.as_mut()
+        }
+    }
+
+    fn request_respawn(&mut self, url: Option<Url>) {
+        self.respawn = true;
+        if let Some(url) = url {
+            self.next_url = Some(url);
+        }
+    }
+
+    fn mark_done(&mut self, generation: u64) {
+        if self
+            .window
+            .as_ref()
+            .is_some_and(|window| window.generation == generation)
+        {
+            self.done = true;
+        }
+    }
+
+    fn finish_window(&mut self, generation: u64) -> Option<(bool, Vec<Reply>, Option<Child>)> {
+        let ours = self
+            .window
+            .as_ref()
+            .is_some_and(|window| window.generation == generation);
+        if !ours {
+            return None;
+        }
+        let window = self.window.take();
+        self.hidden = true;
+        self.done = false;
+        let respawn = std::mem::take(&mut self.respawn);
+        let waiting: Vec<Reply> = self.waiting.drain().map(|(_, reply)| reply).collect();
+        Some((respawn, waiting, window.map(|window| window.process)))
+    }
+}
+
 #[derive(Clone)]
 pub struct WindowHost {
     inner: Arc<Mutex<Inner>>,
@@ -94,14 +141,32 @@ impl WindowHost {
 
     fn tell(&self, message: &ToWindow) -> bool {
         let mut inner = self.inner.locked();
-        match inner.window.as_mut() {
+        match inner.live_window() {
             Some(window) => ipc::send(&mut window.input, message),
             None => false,
         }
     }
 
     fn running_window(&self) -> bool {
-        self.inner.locked().window.is_some()
+        let inner = self.inner.locked();
+        inner.window.is_some() && !inner.done
+    }
+
+    fn wake_main(&self, message: &ToWindow) {
+        let should_open = {
+            let mut inner = self.inner.locked();
+            if inner.is_closing() {
+                inner.request_respawn(None);
+                false
+            } else if let Some(window) = inner.window.as_mut() {
+                !ipc::send(&mut window.input, message)
+            } else {
+                true
+            }
+        };
+        if should_open {
+            self.open(None);
+        }
     }
 
     fn server_text(&self) -> Option<String> {
@@ -119,6 +184,13 @@ impl WindowHost {
     // open_lock serializes launches so rapid tray or shortcut clicks don't spawn two windows.
     fn open(&self, url: Option<Url>) {
         let _opening = self.open_lock.locked();
+        {
+            let mut inner = self.inner.locked();
+            if inner.is_closing() {
+                inner.request_respawn(url);
+                return;
+            }
+        }
         if self.running_window() {
             let next = url.clone().or_else(|| self.inner.locked().next_url.take());
             if let Some(target) = &next {
@@ -135,8 +207,13 @@ impl WindowHost {
             if self.tell(&ToWindow::Show) {
                 return;
             }
+            let mut inner = self.inner.locked();
             if let Some(target) = next {
-                self.inner.locked().next_url = Some(target);
+                inner.next_url = Some(target);
+            }
+            if inner.is_closing() {
+                inner.request_respawn(None);
+                return;
             }
         }
         let Some(app) = self.app().cloned() else {
@@ -222,6 +299,7 @@ impl WindowHost {
             inner.url = Some(url);
             inner.hidden = false;
             inner.respawn = false;
+            inner.done = false;
             inner.generation
         };
         let inner = self.inner.clone();
@@ -279,23 +357,11 @@ fn listen(
     let mut reader = BufReader::new(output);
     while let Some(message) = ipc::read::<FromWindow>(&mut reader) {
         if let Some(message) = message {
-            heard(&app, &inner, &running, message);
+            heard(&app, &inner, &running, generation, message);
         }
     }
-    let (respawn, waiting, process) = {
-        let mut guard = inner.locked();
-        let ours = guard
-            .window
-            .as_ref()
-            .is_some_and(|window| window.generation == generation);
-        if !ours {
-            return;
-        }
-        let window = guard.window.take();
-        guard.hidden = true;
-        let respawn = std::mem::take(&mut guard.respawn);
-        let waiting: Vec<Reply> = guard.waiting.drain().map(|(_, reply)| reply).collect();
-        (respawn, waiting, window.map(|window| window.process))
+    let Some((respawn, waiting, process)) = inner.locked().finish_window(generation) else {
+        return;
     };
     if let Some(mut process) = process {
         let _ = process.wait();
@@ -313,6 +379,7 @@ fn heard(
     app: &AppHandle,
     inner: &Arc<Mutex<Inner>>,
     running: &Arc<Mutex<Running>>,
+    generation: u64,
     message: FromWindow,
 ) {
     match message {
@@ -364,7 +431,7 @@ fn heard(
                 config.maximized = maximized;
             });
         }
-        FromWindow::Done => inner.locked().done = true,
+        FromWindow::Done => inner.locked().mark_done(generation),
         FromWindow::CpuRendering { on } => {
             running.locked().cpu_rendering = on;
             app.state::<AppState>()
@@ -394,7 +461,7 @@ impl Host for WindowHost {
             return;
         }
         let mut inner = self.inner.locked();
-        if inner.window.is_none() {
+        if inner.live_window().is_none() {
             drop(inner);
             reply(None);
             return;
@@ -403,8 +470,7 @@ impl Host for WindowHost {
         let id = inner.asked;
         inner.waiting.insert(id, reply);
         let sent = inner
-            .window
-            .as_mut()
+            .live_window()
             .is_some_and(|window| ipc::send(&mut window.input, &ToWindow::Evaluate { id, script }));
         if !sent && let Some(reply) = inner.waiting.remove(&id) {
             drop(inner);
@@ -414,11 +480,7 @@ impl Host for WindowHost {
 
     fn show(&self, label: &str) {
         match label {
-            MAIN => {
-                if !self.tell(&ToWindow::Show) {
-                    self.open(None);
-                }
-            }
+            MAIN => self.wake_main(&ToWindow::Show),
             MINI => self.open_mini(),
             _ => {}
         }
@@ -436,11 +498,7 @@ impl Host for WindowHost {
 
     fn focus(&self, label: &str) {
         match label {
-            MAIN => {
-                if !self.tell(&ToWindow::Focus) {
-                    self.open(None);
-                }
-            }
+            MAIN => self.wake_main(&ToWindow::Focus),
             MINI => self.open_mini(),
             _ => {}
         }
@@ -454,7 +512,7 @@ impl Host for WindowHost {
         match label {
             MAIN => {
                 let inner = self.inner.locked();
-                inner.window.is_some() && !inner.hidden
+                inner.window.is_some() && !inner.hidden && !inner.done
             }
             MINI => crate::mini_window::is_open(),
             _ => false,
@@ -472,28 +530,43 @@ impl Host for WindowHost {
         if label != MAIN {
             return;
         }
-        if self.running_window() {
-            self.tell(&ToWindow::Server {
-                url: self.server_text(),
-            });
-            self.tell(&ToWindow::Native {
-                script: self.native_script(),
-            });
-            self.tell(&ToWindow::Navigate {
-                url: url.to_string(),
-            });
-        } else {
-            self.inner.locked().next_url = Some(url);
+        let server = self.server_text();
+        let native = self.native_script();
+        let mut inner = self.inner.locked();
+        let Some(window) = inner.live_window() else {
+            inner.next_url = Some(url);
+            return;
+        };
+        let sent = ipc::send(&mut window.input, &ToWindow::Server { url: server })
+            && ipc::send(&mut window.input, &ToWindow::Native { script: native })
+            && ipc::send(
+                &mut window.input,
+                &ToWindow::Navigate {
+                    url: url.to_string(),
+                },
+            );
+        if !sent {
+            inner.next_url = Some(url);
         }
     }
 
     fn open_window(&self, label: &str, _page: &str, _options: &WindowOptions) -> Result<()> {
         match label {
             SETUP => {
-                self.tell(&ToWindow::Native {
-                    script: self.native_script(),
-                });
-                if !self.tell(&ToWindow::Setup) {
+                let native = self.native_script();
+                let should_open = {
+                    let mut inner = self.inner.locked();
+                    if inner.is_closing() {
+                        inner.request_respawn(Some(soundscape_core::setup::page("", None)));
+                        false
+                    } else if let Some(window) = inner.window.as_mut() {
+                        let _ = ipc::send(&mut window.input, &ToWindow::Native { script: native });
+                        !ipc::send(&mut window.input, &ToWindow::Setup)
+                    } else {
+                        true
+                    }
+                };
+                if should_open {
                     let page = soundscape_core::setup::page("", None);
                     self.open(Some(page));
                 }
@@ -532,6 +605,10 @@ impl Host for WindowHost {
 
     fn restart(&self) {
         let mut inner = self.inner.locked();
+        if inner.is_closing() {
+            inner.respawn = true;
+            return;
+        }
         let Some(window) = inner.window.as_mut() else {
             return;
         };
@@ -558,5 +635,67 @@ impl Host for WindowHost {
 
     fn fullscreen(&self, on: Option<bool>) {
         self.tell(&ToWindow::Fullscreen { on });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[cfg(unix)]
+    fn dummy_window(generation: u64) -> Window {
+        let mut process = Command::new("cat")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("spawn dummy cat process");
+        let input = process.stdin.take().unwrap();
+        Window {
+            input,
+            process,
+            generation,
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn closing_window_queues_respawn_and_url_instead_of_writing_to_dying_pipe() {
+        let (stop, _stopped) = std::sync::mpsc::channel();
+        let host = WindowHost::new(Arc::default(), stop, Running::default());
+        {
+            let mut inner = host.inner.locked();
+            inner.generation = 1;
+            inner.hidden = false;
+            inner.window = Some(dummy_window(1));
+        }
+
+        // Stale generation Done must not mark the current window as closing.
+        host.inner.locked().mark_done(99);
+        assert!(host.running_window());
+        assert!(host.is_visible(MAIN));
+
+        // Current generation Done marks the window as closing.
+        host.inner.locked().mark_done(1);
+        assert!(!host.running_window());
+        assert!(!host.is_visible(MAIN));
+        assert!(!host.tell(&ToWindow::Show));
+
+        // Navigate and show during teardown preserve next_url and request respawn.
+        let target = Url::parse("https://music.example.com/settings").unwrap();
+        host.navigate(MAIN, target.clone());
+        host.show(MAIN);
+        host.focus(MAIN);
+
+        let (respawn, waiting, process) = host.inner.locked().finish_window(1).unwrap();
+        assert!(respawn);
+        assert!(waiting.is_empty());
+        assert!(!host.inner.locked().done);
+        assert_eq!(host.inner.locked().next_url, Some(target));
+
+        if let Some(mut process) = process {
+            let _ = process.kill();
+            let _ = process.wait();
+        }
     }
 }

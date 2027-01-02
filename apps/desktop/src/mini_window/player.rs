@@ -24,7 +24,7 @@ pub(super) struct Player {
     pub(super) marquee_next: Option<Instant>,
     pub(super) view: MiniView,
     pub(super) received: Instant,
-    pub(super) problem: Option<String>,
+    pub(super) problem: Option<(String, Instant)>,
     pub(super) cover: Option<(String, Option<Pixmap>)>,
     pub(super) dark: bool,
     pub(super) pointer: PhysicalPosition<f64>,
@@ -123,11 +123,16 @@ impl Player {
             self.seek_hold = None;
             self.dragging = None;
         }
+        let same_song = view.title == self.view.title && view.kind == self.view.kind;
+        let clearing_problem = self
+            .problem
+            .as_ref()
+            .is_some_and(|(_, since)| !same_song || since.elapsed() >= PROBLEM_SHOW);
         if view.title != self.view.title
             || view.artist != self.view.artist
             || view.source != self.view.source
             || view.kind != self.view.kind
-            || self.problem.is_some()
+            || clearing_problem
         {
             self.marquee_since = Instant::now();
             self.marquee_next = None;
@@ -166,7 +171,6 @@ impl Player {
                 view.volume = Some(target);
             }
         }
-        let same_song = view.title == self.view.title && view.kind == self.view.kind;
         if self.seek_hold.is_none()
             && same_song
             && view.playing
@@ -185,7 +189,9 @@ impl Player {
         }
         self.view = view;
         self.received = since;
-        self.problem = None;
+        if clearing_problem {
+            self.problem = None;
+        }
         match art {
             Some(art) if self.cover.as_ref().map(|(known, _)| known) != Some(&art) => {
                 self.cover = Some((art.clone(), None));
@@ -278,7 +284,11 @@ impl Player {
                 .cover
                 .as_ref()
                 .and_then(|(_, picture)| picture.as_ref()),
-            problem: self.problem.as_deref(),
+            problem: self
+                .problem
+                .as_ref()
+                .filter(|(_, since)| since.elapsed() < PROBLEM_SHOW)
+                .map(|(text, _)| text.as_str()),
             marquee_elapsed: self.marquee_since.elapsed().as_secs_f32(),
             length: self.length(),
             position: self.position(),

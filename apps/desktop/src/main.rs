@@ -41,9 +41,14 @@ fn main() {
         .any(|arg| arg == soundscape_core::autostart::BACKGROUND_FLAG);
     let waiting: std::sync::Arc<std::sync::OnceLock<soundscape_core::host::AppHandle>> =
         Default::default();
+    let pending_show = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let caller = waiting.clone();
+    let caller_show = pending_show.clone();
     let instance = match async_runtime::block_on(instance::claim(Box::new(move || {
-        if let Some(app) = caller.get() {
+        caller_show.store(true, std::sync::atomic::Ordering::SeqCst);
+        if let Some(app) = caller.get()
+            && caller_show.swap(false, std::sync::atomic::Ordering::SeqCst)
+        {
             soundscape_core::show(app);
         }
     }))) {
@@ -80,7 +85,12 @@ fn main() {
     let host = parent::WindowHost::new(waiting.clone(), stop, running);
     let app = soundscape_core::launch(Box::new(host.clone()), dir);
     let _ = waiting.set(app.clone());
-    if !soundscape_core::starts_hidden(&args, &app.state::<soundscape_core::AppState>().config()) {
+    if pending_show.swap(false, std::sync::atomic::Ordering::SeqCst)
+        || !soundscape_core::starts_hidden(
+            &args,
+            &app.state::<soundscape_core::AppState>().config(),
+        )
+    {
         soundscape_core::show(&app);
     }
     let _ = stopped.recv();
@@ -89,4 +99,5 @@ fn main() {
     if let Some(guard) = instance {
         async_runtime::block_on(instance::release(guard));
     }
+    soundscape_core::updates::run_pending_installer();
 }

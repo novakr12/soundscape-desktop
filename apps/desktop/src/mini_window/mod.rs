@@ -49,6 +49,7 @@ const MARQUEE_FRAME: Duration = Duration::from_millis(33);
 const VISUALIZER_PAD: f32 = 5.0;
 const VOLUME_STEP: f64 = 0.05;
 const VOLUME_HUD_SHOW: Duration = Duration::from_millis(1200);
+const PROBLEM_SHOW: Duration = Duration::from_secs(4);
 const VOLUME_GIVE_UP: Duration = Duration::from_secs(2);
 const PIXEL_SCROLL_STEP: f64 = 30.0;
 enum Event {

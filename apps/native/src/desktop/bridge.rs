@@ -1,5 +1,12 @@
 use super::*;
 
+#[cfg(target_os = "linux")]
+#[derive(Default)]
+pub(super) struct PendingTray {
+    pub(super) summary: Option<TraySummary>,
+    pub(super) accent: Option<Option<u32>>,
+}
+
 pub struct DesktopBridge {
     pub(super) rx: Receiver<DesktopAction>,
     pub(super) discord: Arc<Mutex<DiscordState>>,
@@ -13,6 +20,8 @@ pub struct DesktopBridge {
     pub(super) relay: Option<(Url, String, Relay)>,
     #[cfg(target_os = "linux")]
     pub(super) tray_handle: Arc<OnceLock<Handle<NativeTray>>>,
+    #[cfg(target_os = "linux")]
+    pub(super) pending_tray: Arc<Mutex<PendingTray>>,
     #[cfg(target_os = "linux")]
     pub(super) dbus_conn: Arc<OnceLock<Connection>>,
     #[cfg(any(target_os = "linux", target_os = "windows"))]
@@ -42,6 +51,7 @@ impl DesktopBridge {
         );
         let shared = Arc::new(MprisShared::default());
         let tray_handle = Arc::new(OnceLock::new());
+        let pending_tray = Arc::new(Mutex::new(PendingTray::default()));
         let dbus_conn = Arc::new(OnceLock::new());
 
         let mpris_tx = tx.clone();
@@ -74,6 +84,7 @@ impl DesktopBridge {
 
         let tray_tx = tx.clone();
         let tray_slot = tray_handle.clone();
+        let tray_pending = pending_tray.clone();
         let icons = soundscape_core::tray::icons(accent);
         soundscape_core::host::async_runtime::spawn(async move {
             soundscape_core::tray::sync_launcher_icon(INSTANCE_BUS, "soundscape-native", accent);
@@ -89,7 +100,24 @@ impl DesktopBridge {
                 .await
             {
                 Ok(handle) => {
-                    let _ = tray_slot.set(handle);
+                    let _ = tray_slot.set(handle.clone());
+                    let (pending_summary, pending_accent) = {
+                        let mut pending = tray_pending.locked();
+                        (pending.summary.take(), pending.accent.take())
+                    };
+                    if pending_summary.is_some() || pending_accent.is_some() {
+                        let icons = pending_accent.map(soundscape_core::tray::icons);
+                        handle
+                            .update(move |tray: &mut NativeTray| {
+                                if let Some(summary) = pending_summary {
+                                    tray.summary = summary;
+                                }
+                                if let Some(icons) = icons {
+                                    tray.icons = icons;
+                                }
+                            })
+                            .await;
+                    }
                 }
                 Err(err) => {
                     eprintln!("System tray unavailable: {err}");
@@ -107,6 +135,7 @@ impl DesktopBridge {
             shared,
             relay: None,
             tray_handle,
+            pending_tray,
             dbus_conn,
             last_tray: TraySummary::default(),
             last_mpris: None,
@@ -184,6 +213,7 @@ impl DesktopBridge {
                 fixes: Vec::new(),
                 server: None,
                 token: None,
+                force_retry: false,
             })),
             scrobble_status: Arc::default(),
             pending_listens: Arc::default(),
@@ -194,6 +224,8 @@ impl DesktopBridge {
             relay: None,
             #[cfg(target_os = "linux")]
             tray_handle: Arc::default(),
+            #[cfg(target_os = "linux")]
+            pending_tray: Arc::default(),
             #[cfg(target_os = "linux")]
             dbus_conn: Arc::default(),
             #[cfg(any(target_os = "linux", target_os = "windows"))]
@@ -220,6 +252,7 @@ impl DesktopBridge {
     }
 
     pub fn nudge_flush(&self) {
+        self.scrobbler.locked().force_retry = true;
         self.flush_nudge.notify_one();
     }
 
@@ -258,7 +291,11 @@ impl DesktopBridge {
 
     #[cfg(target_os = "linux")]
     pub fn recolor_tray(&self, accent: Option<u32>) {
+        self.pending_tray.locked().accent = Some(accent);
         let Some(handle) = self.tray_handle.get().cloned() else {
+            return;
+        };
+        let Some(accent) = self.pending_tray.locked().accent.take() else {
             return;
         };
         let fresh = soundscape_core::tray::icons(accent);
@@ -280,7 +317,7 @@ impl DesktopBridge {
     pub fn recolor_tray(&self, _accent: Option<u32>) {}
 
     pub fn shutdown(&mut self) {
-        *wake_slot().locked() = None;
+        wake_slot().locked().disconnect();
         #[cfg(target_os = "windows")]
         windows_desktop::shutdown();
     }
@@ -311,8 +348,9 @@ impl DesktopBridge {
 
         let next_tray = TraySummary::from_preview(preview.as_ref(), loved);
         if next_tray != self.last_tray {
-            self.last_tray = next_tray.clone();
             if let Some(handle) = self.tray_handle.get().cloned() {
+                self.last_tray = next_tray.clone();
+                self.pending_tray.locked().summary = None;
                 soundscape_core::host::async_runtime::spawn(async move {
                     handle
                         .update(move |tray: &mut NativeTray| {
@@ -320,6 +358,8 @@ impl DesktopBridge {
                         })
                         .await;
                 });
+            } else {
+                self.pending_tray.locked().summary = Some(next_tray);
             }
         }
 
@@ -348,13 +388,11 @@ impl DesktopBridge {
             }
             _ => true,
         };
-        if should_announce {
+        if should_announce && let Some(conn) = self.dbus_conn.get().cloned() {
             self.last_mpris = next_mpris.clone();
-            if let Some(conn) = self.dbus_conn.get().cloned() {
-                soundscape_core::host::async_runtime::spawn(async move {
-                    announce_mpris(&conn, prev_mpris.as_ref(), next_mpris.as_ref()).await;
-                });
-            }
+            soundscape_core::host::async_runtime::spawn(async move {
+                announce_mpris(&conn, prev_mpris.as_ref(), next_mpris.as_ref()).await;
+            });
         }
     }
 
@@ -429,7 +467,7 @@ fn start_workers(
     fixes: Vec<Fix>,
 ) -> (Sender<DesktopAction>, Workers) {
     let (tx, rx) = mpsc::channel();
-    *wake_slot().locked() = Some(tx.clone());
+    wake_slot().locked().connect(tx.clone());
     let discord = Arc::new(Mutex::new(DiscordState {
         enabled: discord_enabled,
         app_id: discord_app_id,
@@ -443,6 +481,7 @@ fn start_workers(
         fixes,
         server: None,
         token: None,
+        force_retry: false,
     }));
     let scrobble_status = Arc::new(Mutex::new(ExternalScrobbleStatus {
         waiting: Queue::new(&dir).len(),

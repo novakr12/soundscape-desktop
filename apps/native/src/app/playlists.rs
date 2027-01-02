@@ -1,5 +1,5 @@
 use crate::api::{self, ApiError, LibraryItem, LibraryPage, PlaylistSummary};
-use crate::app::{App, Message};
+use crate::app::{App, Message, Screen};
 use crate::icons::{self, Icon};
 use crate::motion;
 use crate::one_line::one_line;
@@ -10,6 +10,7 @@ use iced::widget::{
 };
 use iced::{Alignment, Element, Fill, Task};
 use soundscape_core::native::Track;
+use std::sync::Arc;
 
 const MAX_PLAYLIST_NAME_LEN: usize = 100;
 const NOTICE_TICKS: u8 = 16;
@@ -370,7 +371,12 @@ impl App {
         let viewing_target =
             affected_id.is_some_and(|id| playlist_id_from_node(&self.nav.current_node) == Some(id));
         if viewing_playlists || viewing_target {
-            tasks.push(self.fetch_node(self.nav.current_node.clone()));
+            if matches!(&self.nav.screen, Screen::Library(node) if node == &self.nav.current_node) {
+                tasks.push(self.fetch_node(self.nav.current_node.clone()));
+            } else {
+                self.nav.page = None;
+                self.nav.page_songs = Arc::from([]);
+            }
         }
         Task::batch(tasks)
     }

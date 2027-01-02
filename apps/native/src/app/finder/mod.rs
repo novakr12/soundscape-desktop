@@ -77,6 +77,7 @@ impl App {
     }
 
     pub(super) fn rebuild_finder_items(&mut self) {
+        self.finder.built_query = self.finder.query.clone();
         self.finder.items = build_finder_items(
             &self.finder.query,
             &self.finder.results,
@@ -209,6 +210,7 @@ impl App {
     pub(super) fn reset_finder(&mut self) {
         self.finder.open = false;
         self.finder.query.clear();
+        self.finder.built_query.clear();
         self.finder.loading = false;
         self.finder.error = None;
         self.finder.results = FinderResponse::default();

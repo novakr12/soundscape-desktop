@@ -219,7 +219,9 @@ fn the_latest_of_shuffle_radio_and_album_wins() {
         artist_id: "a".into(),
         name: "Artist".into(),
     };
-    let shuffled = || Message::LibraryLoaded(SHUFFLE_NODE.into(), Ok(page(&["shuffled"])));
+    let shuffled = |account_gen| {
+        Message::LibraryLoaded(SHUFFLE_NODE.into(), account_gen, Ok(page(&["shuffled"])))
+    };
     let radio = |generation| Message::RadioStarted {
         generation,
         seed: seed.clone(),
@@ -229,9 +231,10 @@ fn the_latest_of_shuffle_radio_and_album_wins() {
         |request| Message::FolderPlayLoaded("album:a".into(), Ok(page(&["album"])), request);
 
     let mut test = TestApp::start();
+    let account_gen = test.app.nav.account_gen;
     test.send(Message::LoadNode(SHUFFLE_NODE.into()));
     test.send(Message::PlayTracks(songs(&["picked"]), 0));
-    test.send(shuffled());
+    test.send(shuffled(account_gen));
     assert_eq!(test.queue(), ["picked"]);
 
     test.send(Message::PlayFolderNode("album:a".into()));
@@ -239,7 +242,7 @@ fn the_latest_of_shuffle_radio_and_album_wins() {
     test.send(Message::LoadNode(SHUFFLE_NODE.into()));
     test.send(album(request));
     assert_eq!(test.queue(), ["picked"]);
-    test.send(shuffled());
+    test.send(shuffled(account_gen));
     assert_eq!(test.queue(), ["shuffled"]);
 
     test.send(Message::StartRadio(seed.clone()));
@@ -259,7 +262,7 @@ fn the_latest_of_shuffle_radio_and_album_wins() {
     test.send(Message::LoadNode(SHUFFLE_NODE.into()));
     test.send(Message::StartRadio(seed.clone()));
     let newest = test.app.radio.generation;
-    test.send(shuffled());
+    test.send(shuffled(account_gen));
     test.send(album(request));
     test.send(radio(generation));
     assert_eq!(test.queue(), ["album"]);
@@ -468,16 +471,19 @@ fn late_pages_do_not_replace_the_open_one() {
     assert_eq!(detail.title, "New");
     assert!(detail.loading);
 
+    let account_gen = test.app.nav.account_gen;
     test.send(Message::LoadNode("album:old".into()));
     test.send(Message::LoadNode("album:new".into()));
     test.send(Message::LibraryLoaded(
         "album:old".into(),
+        account_gen,
         Ok(page(&["old"])),
     ));
     assert!(test.app.nav.page_loading);
     assert!(test.app.nav.page_songs.is_empty());
     test.send(Message::LibraryLoaded(
         "album:new".into(),
+        account_gen,
         Ok(page(&["new"])),
     ));
     assert_eq!(ids(&test.app.nav.page_songs), ["new"]);
@@ -597,8 +603,10 @@ fn every_screen_opens_empty_and_while_long_lists_shrink() {
         for screen in &screens {
             test.send(Message::SwitchScreen(screen.clone()));
             if let Screen::Library(node) = screen {
+                let account_gen = test.app.nav.account_gen;
                 test.send(Message::LibraryLoaded(
                     node.clone(),
+                    account_gen,
                     Ok(page(&many[..count])),
                 ));
             }
@@ -823,4 +831,201 @@ fn a_radio_and_a_queue_from_another_device_keep_their_order() {
     });
     assert_eq!(test.queue(), ALBUM);
     test.wait_for(|app| app.snapshot.is_some() && !shuffle_on(app));
+}
+
+#[test]
+fn shuffle_then_back_does_not_autoplay_previous_library_page() {
+    let mut test = TestApp::start();
+    let account_gen = test.app.nav.account_gen;
+    test.send(Message::LoadNode("album:a".into()));
+    test.send(Message::LibraryLoaded(
+        "album:a".into(),
+        account_gen,
+        Ok(page(&["a1", "a2"])),
+    ));
+    test.send(Message::LoadNode(SHUFFLE_NODE.into()));
+    assert!(test.app.nav.play_shuffle_when_loaded);
+    // Go back before shuffle loads; album:a reloads without auto-playing.
+    test.app.nav.page = None;
+    test.send(Message::NavBack);
+    assert!(!test.app.nav.play_shuffle_when_loaded);
+    test.send(Message::LibraryLoaded(
+        "album:a".into(),
+        account_gen,
+        Ok(page(&["a1", "a2"])),
+    ));
+    assert!(test.queue().is_empty());
+}
+
+#[test]
+fn stale_library_response_after_disconnect_is_ignored() {
+    let mut test = TestApp::start();
+    let old_gen = test.app.nav.account_gen;
+    test.send(Message::LoadNode("albums:added".into()));
+    test.send(Message::Disconnect);
+    test.send(Message::LibraryLoaded(
+        "albums:added".into(),
+        old_gen,
+        Ok(page(&["old-account"])),
+    ));
+    assert!(test.app.nav.page.is_none());
+}
+
+#[test]
+fn waveform_transient_failure_is_not_negatively_cached() {
+    let mut test = TestApp::start();
+    test.send(Message::WaveformLoaded(
+        1,
+        "t1".into(),
+        "t1|s1".into(),
+        Err(()),
+    ));
+    assert!(!test.app.extras.waveform_cache.contains_key("t1|s1"));
+    test.send(Message::WaveformLoaded(
+        1,
+        "t1".into(),
+        "t1|s1".into(),
+        Ok(None),
+    ));
+    assert_eq!(test.app.extras.waveform_cache.get("t1|s1"), Some(&None));
+}
+
+#[test]
+fn fullscreen_to_mini_and_back_restores_windowed_size_not_monitor_size() {
+    let mut test = TestApp::start();
+    test.app.config.window_size = Some((1100, 720));
+    test.app.window.fullscreen = true;
+    test.app.window.width = 2560.0;
+    test.app.window.height = 1440.0;
+    test.send(Message::ToggleMiniMode);
+    assert!(test.app.window.mini);
+    assert!(!test.app.window.fullscreen);
+    assert!(test.app.window.restore_size.is_none());
+    test.send(Message::ToggleMiniMode);
+    assert!(!test.app.window.mini);
+    assert_eq!(
+        (test.app.window.width, test.app.window.height),
+        (1100.0, 720.0)
+    );
+}
+
+#[test]
+fn closing_playlist_add_panel_invalidates_inflight_search() {
+    let mut test = TestApp::start();
+    test.send(Message::TogglePlaylistAddSongs);
+    let old_gen = test.app.playlists.add_gen;
+    test.send(Message::TogglePlaylistAddSongs);
+    assert_ne!(test.app.playlists.add_gen, old_gen);
+    test.send(Message::PlaylistAddSearchLoaded {
+        generation: old_gen,
+        result: Ok(page(&["stale"])),
+    });
+    assert!(test.app.playlists.add_results.is_empty());
+}
+
+#[test]
+fn keyboard_handles_shifted_slash_and_f11() {
+    use iced::keyboard::{self, Location, Modifiers, key};
+
+    let mut test = TestApp::start();
+    let shifted_slash = keyboard::Event::KeyPressed {
+        key: keyboard::Key::Character("7".into()),
+        modified_key: keyboard::Key::Character("/".into()),
+        physical_key: key::Physical::Unidentified(key::NativeCode::Unidentified),
+        location: Location::Standard,
+        modifiers: Modifiers::SHIFT,
+        text: Some("/".into()),
+        repeat: false,
+    };
+    test.send(Message::KeyEvent(shifted_slash, false));
+    assert!(test.app.finder.open);
+    test.send(Message::CloseFinder);
+
+    let f11 = keyboard::Event::KeyPressed {
+        key: keyboard::Key::Named(key::Named::F11),
+        modified_key: keyboard::Key::Named(key::Named::F11),
+        physical_key: key::Physical::Unidentified(key::NativeCode::Unidentified),
+        location: Location::Standard,
+        modifiers: Modifiers::empty(),
+        text: None,
+        repeat: false,
+    };
+    assert!(!test.app.window.fullscreen);
+    test.send(Message::KeyEvent(f11, false));
+    assert!(test.app.window.fullscreen);
+}
+
+#[test]
+fn sleep_timer_survives_starting_new_tracks() {
+    let mut test = TestApp::start();
+    test.send(Message::PlayTracks(songs(&["a"]), 0));
+    test.send(Message::SleepPicked(crate::app::SleepChoice::AfterSong));
+    test.wait_for(|app| {
+        app.snapshot
+            .as_ref()
+            .and_then(|s| s.sleep.as_ref())
+            .is_some()
+    });
+    test.send(Message::PlayTracks(songs(&["b"]), 0));
+    test.wait_for(|app| {
+        app.snapshot.as_ref().is_some_and(|s| {
+            s.track.track_id == "b"
+                && matches!(
+                    s.sleep,
+                    Some(soundscape_core::native::SleepSnapshot::AfterSong)
+                )
+        })
+    });
+}
+
+#[test]
+fn saved_windows_drive_roots_are_repaired_when_the_app_starts() {
+    let mut test = TestApp::start();
+    let mut config = test.saved();
+    config.local_dirs = ["E:", r"E:\", "/music"].map(String::from).to_vec();
+    config.save(&test.dir).unwrap();
+    test.restart();
+    assert_eq!(test.app.config.local_dirs, [r"E:\", "/music"]);
+}
+
+#[test]
+fn a_finder_click_keeps_its_row_while_enter_follows_the_typed_text() {
+    use iced::keyboard::{self, Location, Modifiers, key};
+
+    let mut test = TestApp::start();
+    let local = |at: usize| LocalTrack {
+        track: song(&format!("local:/music/{at}.mp3")),
+        album_tagged: false,
+        album_artist: None,
+        folder: "/music".into(),
+        file_name: format!("{at}.mp3"),
+        disc_number: None,
+        track_number: None,
+    };
+    test.app.local.tracks = (0..501).map(local).collect();
+    let type_fast = |test: &mut TestApp| {
+        test.send(Message::OpenFinder);
+        test.send(Message::FinderInputChanged("q".into()));
+        test.send(Message::FinderInputChanged("settings".into()));
+        assert_eq!(test.app.finder.items[0].title, "Queue");
+    };
+    type_fast(&mut test);
+    test.send(Message::FinderRowAction {
+        index: 0,
+        action: FinderAction::Open,
+    });
+    assert_eq!(test.app.nav.screen, Screen::Queue);
+
+    type_fast(&mut test);
+    let enter = keyboard::Event::KeyPressed {
+        key: keyboard::Key::Named(key::Named::Enter),
+        modified_key: keyboard::Key::Named(key::Named::Enter),
+        physical_key: key::Physical::Unidentified(key::NativeCode::Unidentified),
+        location: Location::Standard,
+        modifiers: Modifiers::empty(),
+        text: None,
+        repeat: false,
+    };
+    test.send(Message::KeyEvent(enter, true));
+    assert_eq!(test.app.nav.screen, Screen::Settings);
 }

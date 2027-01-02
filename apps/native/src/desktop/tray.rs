@@ -46,7 +46,7 @@ impl ksni::Tray for NativeTray {
         };
         vec![
             StandardItem {
-                label: soundscape_core::tray::escape_mnemonic(&self.summary.song_label()),
+                label: soundscape_core::tray::escape_dbus_menu(&self.summary.song_label()),
                 enabled: false,
                 ..Default::default()
             }

@@ -181,13 +181,15 @@ pub fn start(accent: Option<u32>, tx: Sender<DesktopAction>) {
 
             let mut msg = MSG::default();
             while unsafe { GetMessageW(&mut msg, None, 0, 0).0 } > 0 {
-                if msg.message == WM_TRAY_UPDATE {
-                    apply_tray(&tray, &shared);
+                if msg.message != WM_TRAY_UPDATE {
+                    unsafe {
+                        let _ = TranslateMessage(&msg);
+                        DispatchMessageW(&msg);
+                    }
                 }
-                unsafe {
-                    let _ = TranslateMessage(&msg);
-                    DispatchMessageW(&msg);
-                }
+                // Apply pending updates after every dispatched message so updates arriving while
+                // TrackPopupMenu's modal loop discards PostThreadMessageW are never lost.
+                apply_tray(&tray, &shared);
             }
         });
 

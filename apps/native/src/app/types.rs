@@ -131,7 +131,7 @@ pub struct SongDetail {
     pub related: Arc<[Track]>,
     pub lyrics: LyricsState,
     pub loading: bool,
-    pub error: Option<String>,
+    pub error: Option<ApiError>,
 }
 
 #[derive(Debug, Clone)]
@@ -191,9 +191,9 @@ pub enum Message {
     },
     AlbumDetailLoaded(String, String, Box<Result<AlbumDetail, ApiError>>),
     OpenSong(Track),
-    SongDetailLoaded(String, Box<Result<SongDetail, ApiError>>),
+    SongDetailLoaded(String, Box<SongDetail>),
     LoadNode(String),
-    LibraryLoaded(String, Result<LibraryPage, ApiError>),
+    LibraryLoaded(String, u64, Result<LibraryPage, ApiError>),
     SidebarLibrariesLoaded(Result<LibraryPage, ApiError>),
     SidebarPlaylistsLoaded(Result<LibraryPage, ApiError>),
     PlaylistNewNameChanged(String),
@@ -249,7 +249,7 @@ pub enum Message {
     CycleRepeat,
     VolumeChanged(f64),
     ToggleMute,
-    WaveformLoaded(u64, String, String, Option<Vec<u8>>),
+    WaveformLoaded(u64, String, String, Result<Option<Vec<u8>>, ()>),
     ToggleWaveform(bool),
     LyricsLoaded(u64, String, LyricsState),
     LovedLoaded(String, Option<bool>),

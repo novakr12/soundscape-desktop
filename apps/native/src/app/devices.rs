@@ -7,7 +7,7 @@ use iced::futures::{SinkExt, Stream};
 use iced::widget::{Column, button, column, container, row, scrollable, text};
 use iced::{Alignment, Element, Fill, Subscription, Task, stream};
 use serde::Deserialize;
-use soundscape_core::native::Command;
+use soundscape_core::native::{Command, Track, handed_level};
 use soundscape_core::native_link::{self, EventReader, command_for_me};
 use soundscape_core::server;
 use std::time::Duration;
@@ -15,6 +15,47 @@ use url::Url;
 
 const SSE_RETRY_DELAY: Duration = Duration::from_secs(5);
 const REPORT_DEBOUNCE: Duration = Duration::from_millis(150);
+const MAX_TRANSFER_TRACKS: usize = 500;
+
+pub(super) fn build_transfer_tracks(
+    queue: &[Track],
+    position: usize,
+    levelling: bool,
+) -> Result<(Vec<HandedTrack>, usize), &'static str> {
+    let Some(current) = queue.get(position) else {
+        return Err("Nothing playing to transfer.");
+    };
+    if current.is_local() {
+        return Err("Local files can't be sent to another device.");
+    }
+    let mut non_local: Vec<(usize, &Track)> = Vec::with_capacity(queue.len());
+    let mut mapped_pos = 0usize;
+    for (idx, track) in queue.iter().enumerate() {
+        if track.is_local() {
+            continue;
+        }
+        if idx == position {
+            mapped_pos = non_local.len();
+        }
+        non_local.push((idx, track));
+    }
+    if non_local.is_empty() {
+        return Err("Nothing playing to transfer.");
+    }
+    let from = mapped_pos
+        .saturating_sub(MAX_TRANSFER_TRACKS / 2)
+        .min(non_local.len().saturating_sub(MAX_TRANSFER_TRACKS));
+    let tracks: Vec<HandedTrack> = non_local
+        .into_iter()
+        .skip(from)
+        .take(MAX_TRANSFER_TRACKS)
+        .map(|(orig_idx, track)| HandedTrack {
+            level: handed_level(queue, orig_idx, levelling),
+            ..HandedTrack::from_native(track)
+        })
+        .collect();
+    Ok((tracks, mapped_pos - from))
+}
 
 #[derive(Debug, Clone)]
 pub enum DeviceStreamEvent {
@@ -312,21 +353,19 @@ impl App {
         let position = self
             .queue_position
             .min(self.queue_tracks.len().saturating_sub(1));
-        let from = position.saturating_sub(250);
-        let tracks: Vec<HandedTrack> = self
-            .queue_tracks
-            .iter()
-            .skip(from)
-            .take(500)
-            .map(HandedTrack::from_native)
-            .collect();
-        if tracks.is_empty() {
-            return Task::none();
-        }
+        let (tracks, handed_position) =
+            match build_transfer_tracks(&self.queue_tracks, position, self.playback.levelling) {
+                Ok(built) => built,
+                Err(msg) => {
+                    self.devices.error = Some(msg.into());
+                    self.status_error = Some(msg.into());
+                    return Task::none();
+                }
+            };
         let command = serde_json::json!({
             "do": "take",
             "tracks": tracks,
-            "position": position - from,
+            "position": handed_position,
             "time": snapshot.time.max(0.0),
             "playing": snapshot.playing,
         });
@@ -640,5 +679,37 @@ mod tests {
                 seconds: Some(900.0)
             }
         );
+    }
+
+    #[test]
+    fn excludes_local_tracks_and_refuses_local_current_track_on_transfer() {
+        let mk = |id: &str| soundscape_core::native::Track {
+            track_id: id.into(),
+            song_id: None,
+            title: id.into(),
+            artist: "Artist".into(),
+            album: None,
+            album_id: None,
+            cover: None,
+            gain: None,
+            duration: None,
+            local_path: None,
+        };
+        let queue = vec![
+            mk("local:/a.mp3"),
+            mk("srv-1"),
+            mk("local:/b.mp3"),
+            mk("srv-2"),
+        ];
+        assert!(super::build_transfer_tracks(&queue, 0, true).is_err());
+        let (tracks, pos) = super::build_transfer_tracks(&queue, 3, true).unwrap();
+        assert_eq!(
+            tracks
+                .iter()
+                .map(|t| t.track_id.as_str())
+                .collect::<Vec<_>>(),
+            vec!["srv-1", "srv-2"]
+        );
+        assert_eq!(pos, 1);
     }
 }

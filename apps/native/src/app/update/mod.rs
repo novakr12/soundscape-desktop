@@ -116,7 +116,9 @@ impl App {
                 self.nav.play_shuffle_when_loaded = node == SHUFFLE_NODE;
                 self.navigate_to(Screen::Library(node), true)
             }
-            Message::LibraryLoaded(node, result) => self.on_library_loaded(node, result),
+            Message::LibraryLoaded(node, account_gen, result) => {
+                self.on_library_loaded(node, account_gen, result)
+            }
             Message::SidebarLibrariesLoaded(result) => self.on_sidebar_libraries_loaded(result),
             Message::SidebarPlaylistsLoaded(result) => self.on_sidebar_playlists_loaded(result),
             Message::PlaylistNewNameChanged(value) => {
@@ -145,11 +147,10 @@ impl App {
                 result,
             } => self.on_playlist_track_added(playlist_name, result),
             Message::TogglePlaylistAddSongs => {
-                self.playlists.add_open = !self.playlists.add_open;
-                if !self.playlists.add_open {
-                    self.playlists.add_query.clear();
-                    self.playlists.add_results.clear();
-                    self.playlists.add_loading = false;
+                if self.playlists.add_open {
+                    self.playlists.reset_add_panel();
+                } else {
+                    self.playlists.add_open = true;
                 }
                 Task::none()
             }

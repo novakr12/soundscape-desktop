@@ -1,14 +1,227 @@
 use crate::api::{self, ApiError, ApiTrack, LibraryItem};
 use crate::app::format::format_total_duration;
-use crate::app::offline::{OfflineGroupSpec, offline_album_key};
+use crate::app::offline::OfflineGroupSpec;
 use crate::app::{AlbumDetail, App, Message};
 use crate::icons::{self, Icon};
 use crate::smooth_scroll::smooth_scroll;
 use crate::theme;
 use iced::widget::{Column, button, column, container, row, scrollable, text};
 use iced::{Alignment, Element, Fill, Task};
-use soundscape_core::native::OfflineGroupKind;
+use soundscape_core::native::{OfflineGroupKind, offline_album_key};
 use std::sync::Arc;
+use url::Url;
+
+pub(super) async fn find_album(
+    server_url: Url,
+    tok: String,
+    artist: String,
+    title: String,
+    cover: Option<String>,
+) -> Result<AlbumDetail, ApiError> {
+    let query = format!("{artist} {title}");
+    let (direct_res, finder_res) = tokio::join!(
+        api::fetch_album_by_name(&server_url, &tok, &artist, &title),
+        api::fetch_finder(&server_url, &tok, &query),
+    );
+    let mut first_err: Option<ApiError> = None;
+    let finder = match finder_res {
+        Ok(f) => f,
+        Err(err) => {
+            super::record_error(&mut first_err, err);
+            Default::default()
+        }
+    };
+    let finder_album = finder
+        .albums
+        .iter()
+        .find(|a| a.title.eq_ignore_ascii_case(&title) && a.artist.eq_ignore_ascii_case(&artist));
+
+    let mut node_cover = None;
+    let mut tracks = Vec::new();
+    match direct_res {
+        Ok(mut direct_page) => {
+            api::sort_album_items(&mut direct_page.items);
+            tracks = direct_page
+                .items
+                .into_iter()
+                .filter_map(|item| match item {
+                    LibraryItem::Song { track } => Some(track.into_native()),
+                    LibraryItem::Folder { .. } => None,
+                })
+                .collect();
+        }
+        Err(err) => super::record_error(&mut first_err, err),
+    }
+
+    if tracks.is_empty() {
+        let finder_album_id = finder
+            .library
+            .iter()
+            .filter(|s| {
+                s.album
+                    .as_deref()
+                    .is_some_and(|a| a.eq_ignore_ascii_case(&title))
+            })
+            .max_by_key(|s| u8::from(s.artist.eq_ignore_ascii_case(&artist)))
+            .and_then(|s| s.album_href.as_deref())
+            .and_then(api::navidrome_album_id_from_href);
+        if let Some(id) = finder_album_id {
+            match api::fetch_library(&server_url, &tok, &format!("album:{id}")).await {
+                Ok(mut album_page) => {
+                    api::sort_album_items(&mut album_page.items);
+                    tracks = album_page
+                        .items
+                        .into_iter()
+                        .filter_map(|item| match item {
+                            LibraryItem::Song { track } => Some(track.into_native()),
+                            LibraryItem::Folder { .. } => None,
+                        })
+                        .collect();
+                }
+                Err(err) => super::record_error(&mut first_err, err),
+            }
+        }
+    }
+
+    if tracks.is_empty() {
+        let (albums_res, recent_res, played_res) = tokio::join!(
+            api::fetch_library(&server_url, &tok, "albums:album"),
+            api::fetch_library(&server_url, &tok, "albums:added"),
+            api::fetch_library(&server_url, &tok, "albums:played"),
+        );
+        let mut matched_node: Option<(String, Option<String>)> = None;
+        for res in [albums_res, recent_res, played_res] {
+            let page = match res {
+                Ok(p) => p,
+                Err(err) => {
+                    super::record_error(&mut first_err, err);
+                    continue;
+                }
+            };
+            for item in page.items {
+                if let LibraryItem::Folder {
+                    node,
+                    title: folder_title,
+                    subtitle,
+                    cover: folder_cover,
+                    ..
+                } = item
+                    && folder_title.eq_ignore_ascii_case(&title)
+                    && subtitle
+                        .as_deref()
+                        .is_some_and(|sub| super::matches_artist_name(sub, &artist))
+                {
+                    matched_node = Some((node, folder_cover));
+                    break;
+                }
+            }
+            if matched_node.is_some() {
+                break;
+            }
+        }
+        if let Some((ref node_id, ref fcover)) = matched_node {
+            node_cover = fcover.clone();
+            match api::fetch_library(&server_url, &tok, node_id).await {
+                Ok(mut album_page) => {
+                    api::sort_album_items(&mut album_page.items);
+                    tracks = album_page
+                        .items
+                        .into_iter()
+                        .filter_map(|item| match item {
+                            LibraryItem::Song { track } => Some(track.into_native()),
+                            LibraryItem::Folder { .. } => None,
+                        })
+                        .collect();
+                }
+                Err(err) => super::record_error(&mut first_err, err),
+            }
+        }
+    }
+
+    if tracks.is_empty() {
+        match api::search_library(&server_url, &tok, &query).await {
+            Ok(lib_page) => {
+                let all_api: Vec<ApiTrack> = lib_page
+                    .items
+                    .into_iter()
+                    .filter_map(|item| match item {
+                        LibraryItem::Song { track } => Some(track),
+                        LibraryItem::Folder { .. } => None,
+                    })
+                    .collect();
+                let exact: Vec<ApiTrack> = all_api
+                    .iter()
+                    .filter(|t| {
+                        t.album
+                            .as_deref()
+                            .is_some_and(|a| a.eq_ignore_ascii_case(&title))
+                            && super::matches_artist_name(&t.artist, &artist)
+                    })
+                    .cloned()
+                    .collect();
+                let mut matched = if !exact.is_empty() {
+                    exact
+                } else {
+                    all_api
+                        .into_iter()
+                        .filter(|t| {
+                            t.album
+                                .as_deref()
+                                .is_some_and(|a| a.eq_ignore_ascii_case(&title))
+                        })
+                        .collect()
+                };
+                if let Some(album_id) = matched.iter().find_map(|t| t.album_id.as_deref()) {
+                    match api::fetch_library(&server_url, &tok, &format!("album:{album_id}")).await
+                    {
+                        Ok(mut album_page) => {
+                            api::sort_album_items(&mut album_page.items);
+                            tracks = album_page
+                                .items
+                                .into_iter()
+                                .filter_map(|item| match item {
+                                    LibraryItem::Song { track } => Some(track.into_native()),
+                                    LibraryItem::Folder { .. } => None,
+                                })
+                                .collect();
+                        }
+                        Err(err) => super::record_error(&mut first_err, err),
+                    }
+                }
+                if tracks.is_empty() {
+                    api::sort_album_api_tracks(&mut matched);
+                    tracks = matched.into_iter().map(ApiTrack::into_native).collect();
+                }
+            }
+            Err(err) => super::record_error(&mut first_err, err),
+        }
+    }
+
+    if let Some(err) = first_err
+        && (err.is_signed_out() || tracks.is_empty())
+    {
+        return Err(err);
+    }
+
+    let resolved_cover = node_cover
+        .or(cover)
+        .or_else(|| finder_album.and_then(|a| a.cover.clone()))
+        .or_else(|| tracks.iter().find_map(|t| t.cover.clone()));
+
+    Ok(AlbumDetail {
+        artist: finder_album
+            .map(|a| a.artist.clone())
+            .unwrap_or_else(|| artist.clone()),
+        title: finder_album
+            .map(|a| a.title.clone())
+            .unwrap_or_else(|| title.clone()),
+        cover: resolved_cover,
+        plays: finder_album.map(|a| a.plays),
+        tracks: tracks.into(),
+        loading: false,
+        error: None,
+    })
+}
 
 impl App {
     pub(in crate::app) fn on_album_detail_loaded(
@@ -113,7 +326,7 @@ impl App {
                     .padding([8, 14])
                     .on_press(Message::EnqueueTracks(Arc::clone(track_pool), false)),
                     self.offline_action_button(OfflineGroupSpec {
-                        group_key: offline_album_key(&detail.artist, &detail.title),
+                        group_key: offline_album_key(track_pool, &detail.artist, &detail.title),
                         kind: OfflineGroupKind::Album,
                         title: detail.title.clone(),
                         subtitle: Some(detail.artist.clone()),
@@ -179,179 +392,7 @@ impl App {
         let key_artist = artist.clone();
         let key_title = title.clone();
         Task::perform(
-            async move {
-                let query = format!("{artist} {title}");
-                let (direct_res, finder_res) = tokio::join!(
-                    api::fetch_album_by_name(&server_url, &tok, &artist, &title),
-                    api::fetch_finder(&server_url, &tok, &query),
-                );
-                let finder = finder_res.unwrap_or_default();
-                let finder_album = finder.albums.iter().find(|a| {
-                    a.title.eq_ignore_ascii_case(&title) && a.artist.eq_ignore_ascii_case(&artist)
-                });
-
-                let mut node_cover = None;
-                let mut tracks = Vec::new();
-                if let Ok(mut direct_page) = direct_res {
-                    api::sort_album_items(&mut direct_page.items);
-                    tracks = direct_page
-                        .items
-                        .into_iter()
-                        .filter_map(|item| match item {
-                            LibraryItem::Song { track } => Some(track.into_native()),
-                            LibraryItem::Folder { .. } => None,
-                        })
-                        .collect();
-                }
-
-                if tracks.is_empty() {
-                    let finder_album_id = finder
-                        .library
-                        .iter()
-                        .filter(|s| {
-                            s.album
-                                .as_deref()
-                                .is_some_and(|a| a.eq_ignore_ascii_case(&title))
-                        })
-                        .max_by_key(|s| u8::from(s.artist.eq_ignore_ascii_case(&artist)))
-                        .and_then(|s| s.album_href.as_deref())
-                        .and_then(api::navidrome_album_id_from_href);
-                    if let Some(id) = finder_album_id
-                        && let Ok(mut album_page) =
-                            api::fetch_library(&server_url, &tok, &format!("album:{id}")).await
-                    {
-                        api::sort_album_items(&mut album_page.items);
-                        tracks = album_page
-                            .items
-                            .into_iter()
-                            .filter_map(|item| match item {
-                                LibraryItem::Song { track } => Some(track.into_native()),
-                                LibraryItem::Folder { .. } => None,
-                            })
-                            .collect();
-                    }
-                }
-
-                if tracks.is_empty() {
-                    let (albums_res, recent_res, played_res) = tokio::join!(
-                        api::fetch_library(&server_url, &tok, "albums:album"),
-                        api::fetch_library(&server_url, &tok, "albums:added"),
-                        api::fetch_library(&server_url, &tok, "albums:played"),
-                    );
-                    let mut matched_node: Option<(String, Option<String>)> = None;
-                    for page in [albums_res, recent_res, played_res].into_iter().flatten() {
-                        for item in page.items {
-                            if let LibraryItem::Folder {
-                                node,
-                                title: folder_title,
-                                subtitle,
-                                cover: folder_cover,
-                                ..
-                            } = item
-                                && folder_title.eq_ignore_ascii_case(&title)
-                                && subtitle
-                                    .as_deref()
-                                    .is_some_and(|sub| super::matches_artist_name(sub, &artist))
-                            {
-                                matched_node = Some((node, folder_cover));
-                                break;
-                            }
-                        }
-                        if matched_node.is_some() {
-                            break;
-                        }
-                    }
-                    if let Some((ref node_id, ref fcover)) = matched_node {
-                        node_cover = fcover.clone();
-                        if let Ok(mut album_page) =
-                            api::fetch_library(&server_url, &tok, node_id).await
-                        {
-                            api::sort_album_items(&mut album_page.items);
-                            tracks = album_page
-                                .items
-                                .into_iter()
-                                .filter_map(|item| match item {
-                                    LibraryItem::Song { track } => Some(track.into_native()),
-                                    LibraryItem::Folder { .. } => None,
-                                })
-                                .collect();
-                        }
-                    }
-                }
-
-                if tracks.is_empty()
-                    && let Ok(lib_page) = api::search_library(&server_url, &tok, &query).await
-                {
-                    let all_api: Vec<ApiTrack> = lib_page
-                        .items
-                        .into_iter()
-                        .filter_map(|item| match item {
-                            LibraryItem::Song { track } => Some(track),
-                            LibraryItem::Folder { .. } => None,
-                        })
-                        .collect();
-                    let exact: Vec<ApiTrack> = all_api
-                        .iter()
-                        .filter(|t| {
-                            t.album
-                                .as_deref()
-                                .is_some_and(|a| a.eq_ignore_ascii_case(&title))
-                                && super::matches_artist_name(&t.artist, &artist)
-                        })
-                        .cloned()
-                        .collect();
-                    let mut matched = if !exact.is_empty() {
-                        exact
-                    } else {
-                        all_api
-                            .into_iter()
-                            .filter(|t| {
-                                t.album
-                                    .as_deref()
-                                    .is_some_and(|a| a.eq_ignore_ascii_case(&title))
-                            })
-                            .collect()
-                    };
-                    if let Some(album_id) = matched.iter().find_map(|t| t.album_id.as_deref())
-                        && let Ok(mut album_page) =
-                            api::fetch_library(&server_url, &tok, &format!("album:{album_id}"))
-                                .await
-                    {
-                        api::sort_album_items(&mut album_page.items);
-                        tracks = album_page
-                            .items
-                            .into_iter()
-                            .filter_map(|item| match item {
-                                LibraryItem::Song { track } => Some(track.into_native()),
-                                LibraryItem::Folder { .. } => None,
-                            })
-                            .collect();
-                    }
-                    if tracks.is_empty() {
-                        api::sort_album_api_tracks(&mut matched);
-                        tracks = matched.into_iter().map(ApiTrack::into_native).collect();
-                    }
-                }
-
-                let resolved_cover = node_cover
-                    .or(cover)
-                    .or_else(|| finder_album.and_then(|a| a.cover.clone()))
-                    .or_else(|| tracks.iter().find_map(|t| t.cover.clone()));
-
-                Ok(AlbumDetail {
-                    artist: finder_album
-                        .map(|a| a.artist.clone())
-                        .unwrap_or_else(|| artist.clone()),
-                    title: finder_album
-                        .map(|a| a.title.clone())
-                        .unwrap_or_else(|| title.clone()),
-                    cover: resolved_cover,
-                    plays: finder_album.map(|a| a.plays),
-                    tracks: tracks.into(),
-                    loading: false,
-                    error: None,
-                })
-            },
+            find_album(server_url, tok, artist, title, cover),
             move |res| {
                 Message::AlbumDetailLoaded(key_artist.clone(), key_title.clone(), Box::new(res))
             },

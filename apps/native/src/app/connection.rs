@@ -44,7 +44,16 @@ impl App {
             Ok((server_url, token, user)) => {
                 self.setup.connecting = false;
                 let previous = self.config.clone();
-                self.config.server = Some(server_url.as_str().trim_end_matches('/').into());
+                let normalized_server = server_url.as_str().trim_end_matches('/');
+                let same_account = previous
+                    .server
+                    .as_deref()
+                    .is_some_and(|s| s.trim_end_matches('/') == normalized_server)
+                    && previous
+                        .user
+                        .as_deref()
+                        .is_none_or(|u| u.eq_ignore_ascii_case(&user));
+                self.config.server = Some(normalized_server.into());
                 self.config.user = Some(user);
                 self.config.token = Some(token.clone());
                 change_account(&self.dir, &previous, &self.config);
@@ -62,11 +71,12 @@ impl App {
                 self.setup.keyring_note = None;
                 self.setup.keyring_task = None;
                 self.setup.late_token = None;
-                Task::batch([
-                    keyring_task,
-                    self.schedule_config_save(),
-                    self.load_after_sign_in(),
-                ])
+                let mut tasks = vec![keyring_task, self.schedule_config_save()];
+                if same_account && self.player.is_none() {
+                    tasks.extend(self.restore_queue());
+                }
+                tasks.push(self.load_after_sign_in());
+                Task::batch(tasks)
             }
             Err(err) => match self.setup.typed_token_failed(err) {
                 Some(token) => self.sign_in_from_keyring(token),
@@ -76,6 +86,7 @@ impl App {
     }
 
     fn load_after_sign_in(&mut self) -> Task<Message> {
+        self.nav.account_gen = self.nav.account_gen.wrapping_add(1);
         self.setup.token.clear();
         self.setup.error = None;
         self.signed_out = false;
@@ -143,6 +154,7 @@ impl App {
                 self.setup.server = saved.clone();
             }
         }
+        self.nav.account_gen = self.nav.account_gen.wrapping_add(1);
         self.token = None;
         self.stop_radio();
         self.radio.gave_up_on = None;
@@ -197,6 +209,7 @@ impl App {
                 api::leave_device(&server_url, &tok, &id).await;
             });
         }
+        self.nav.account_gen = self.nav.account_gen.wrapping_add(1);
         self.stop_radio();
         self.radio.gave_up_on = None;
         self.player = None;
@@ -256,11 +269,9 @@ impl App {
         self.config.token = None;
         self.config.user = None;
         change_account(&self.dir, &previous, &self.config);
-        if self.in_keyring {
-            async_runtime::spawn(async move {
-                let _ = keyring::write(None).await;
-            });
-        }
+        async_runtime::spawn(async move {
+            let _ = keyring::write(None).await;
+        });
         keyring::save(&self.config, &self.dir, self.in_keyring);
         self.forget_saved_queue();
         exit_fs_task

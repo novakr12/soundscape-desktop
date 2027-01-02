@@ -9,6 +9,135 @@ use iced::widget::{Column, button, column, container, row, scrollable, text};
 use iced::{Alignment, Element, Fill, Task};
 use soundscape_core::native::Track;
 use std::sync::Arc;
+use url::Url;
+
+pub(super) async fn find_song(server_url: Url, tok: String, track: Track) -> SongDetail {
+    let query = format!("{} {}", track.artist, track.title);
+    let (finder_res, artist_page_res, lyrics_state) = tokio::join!(
+        api::fetch_finder(&server_url, &tok, &query),
+        api::fetch_artist_by_name(&server_url, &tok, &track.artist),
+        api::fetch_lyrics(&server_url, &tok, &track),
+    );
+    let mut first_err: Option<ApiError> = None;
+    let finder = match finder_res {
+        Ok(f) => f,
+        Err(err) => {
+            super::record_error(&mut first_err, err);
+            Default::default()
+        }
+    };
+    let mut resolved_track = track.clone();
+    if let Some(lib_match) = finder.library.iter().find(|s| {
+        s.track_id == track.track_id
+            || (s.title.eq_ignore_ascii_case(&track.title)
+                && s.artist.eq_ignore_ascii_case(&track.artist))
+    }) {
+        if resolved_track.cover.is_none() {
+            resolved_track.cover = lib_match.cover.clone();
+        }
+        if resolved_track.album.is_none() {
+            resolved_track.album = lib_match.album.clone();
+        }
+        if resolved_track.duration.is_none() {
+            resolved_track.duration = lib_match.duration;
+        }
+        if resolved_track.song_id.is_none() {
+            resolved_track.song_id = lib_match.song_id.clone();
+        }
+    }
+    let finder_match = finder.songs.iter().find(|s| {
+        s.track_id == track.track_id
+            || (s.title.eq_ignore_ascii_case(&track.title)
+                && s.artist.eq_ignore_ascii_case(&track.artist))
+    });
+    if resolved_track.cover.is_none() {
+        resolved_track.cover = finder_match.and_then(|s| s.cover.clone());
+    }
+
+    let mut lyrics_state = lyrics_state;
+    let gained_metadata = resolved_track.song_id != track.song_id
+        || resolved_track.album != track.album
+        || resolved_track.duration != track.duration;
+    let needs_refetch = matches!(lyrics_state, LyricsState::Empty)
+        || matches!(&lyrics_state, LyricsState::Found(l) if l.instrumental);
+    if gained_metadata && needs_refetch {
+        let retried = api::fetch_lyrics(&server_url, &tok, &resolved_track).await;
+        let is_vocal = matches!(&retried, LyricsState::Found(l) if !l.instrumental);
+        let replaces_empty =
+            matches!(lyrics_state, LyricsState::Empty) && matches!(&retried, LyricsState::Found(_));
+        if is_vocal || replaces_empty {
+            lyrics_state = retried;
+        }
+    }
+
+    let mut related: Vec<Track> = match artist_page_res {
+        Ok(page) => {
+            let songs = page.items.into_iter().filter_map(|item| match item {
+                LibraryItem::Song { track } => Some(track.into_native()),
+                LibraryItem::Folder { .. } => None,
+            });
+            super::filter_related_tracks(
+                songs,
+                &resolved_track.track_id,
+                &resolved_track.artist,
+                16,
+            )
+        }
+        Err(err) => {
+            super::record_error(&mut first_err, err);
+            Vec::new()
+        }
+    };
+
+    if related.is_empty() {
+        let album_name = resolved_track.album.as_deref().filter(|a| !a.is_empty());
+        let (search_res, album_res) = match album_name {
+            Some(album) => {
+                let (s, a) = tokio::join!(
+                    api::search_library(&server_url, &tok, &resolved_track.artist),
+                    api::fetch_album_by_name(&server_url, &tok, &resolved_track.artist, album,),
+                );
+                (Some(s), Some(a))
+            }
+            None => (
+                Some(api::search_library(&server_url, &tok, &resolved_track.artist).await),
+                None,
+            ),
+        };
+        let mut fallback_songs = Vec::new();
+        for res in [search_res, album_res].into_iter().flatten() {
+            match res {
+                Ok(page) => {
+                    for item in page.items {
+                        if let LibraryItem::Song { track } = item {
+                            fallback_songs.push(track.into_native());
+                        }
+                    }
+                }
+                Err(err) => super::record_error(&mut first_err, err),
+            }
+        }
+        related = super::filter_related_tracks(
+            fallback_songs,
+            &resolved_track.track_id,
+            &resolved_track.artist,
+            16,
+        );
+    }
+
+    let error = first_err
+        .filter(|err| err.is_signed_out() || (finder_match.is_none() && related.is_empty()));
+
+    SongDetail {
+        track: resolved_track,
+        plays: finder_match.map(|s| s.plays),
+        listeners: None,
+        related: related.into(),
+        lyrics: lyrics_state,
+        loading: false,
+        error,
+    }
+}
 
 impl App {
     pub(in crate::app) fn on_open_song(&mut self, track: Track) -> Task<Message> {
@@ -30,25 +159,18 @@ impl App {
     pub(in crate::app) fn on_song_detail_loaded(
         &mut self,
         track_id: String,
-        result: Result<SongDetail, ApiError>,
+        detail: SongDetail,
     ) -> Task<Message> {
         if let Some(current) = &mut self.nav.song_detail
             && current.track.track_id == track_id
         {
-            match result {
-                Ok(detail) => {
-                    self.signed_out = false;
-                    *current = detail;
-                    return self.fetch_missing_detail_covers();
-                }
-                Err(err) => {
-                    if err.is_signed_out() {
-                        self.signed_out = true;
-                    }
-                    current.loading = false;
-                    current.error = Some(err.message().to_string());
-                }
+            match &detail.error {
+                None => self.signed_out = false,
+                Some(err) if err.is_signed_out() => self.signed_out = true,
+                Some(_) => {}
             }
+            *current = detail;
+            return self.fetch_missing_detail_covers();
         }
         Task::none()
     }
@@ -200,7 +322,7 @@ impl App {
         if detail.loading {
             body = body.push(text("Loading song info...").size(13).color(muted));
         } else if let Some(err) = &detail.error {
-            body = body.push(text(err).size(13).color(theme.palette().danger));
+            body = body.push(text(err.message()).size(13).color(theme.palette().danger));
         }
 
         if let LyricsState::Found(lyrics) = &detail.lyrics
@@ -252,123 +374,8 @@ impl App {
         let (Some(server_url), Some(tok)) = (self.server.clone(), self.token.clone()) else {
             return Task::none();
         };
-        Task::perform(
-            async move {
-                let query = format!("{} {}", track.artist, track.title);
-                let (finder_res, artist_page_res, lyrics_state) = tokio::join!(
-                    api::fetch_finder(&server_url, &tok, &query),
-                    api::fetch_artist_by_name(&server_url, &tok, &track.artist),
-                    api::fetch_lyrics(&server_url, &tok, &track),
-                );
-                let finder = finder_res.unwrap_or_default();
-                let mut resolved_track = track.clone();
-                if let Some(lib_match) = finder.library.iter().find(|s| {
-                    s.track_id == track.track_id
-                        || (s.title.eq_ignore_ascii_case(&track.title)
-                            && s.artist.eq_ignore_ascii_case(&track.artist))
-                }) {
-                    if resolved_track.cover.is_none() {
-                        resolved_track.cover = lib_match.cover.clone();
-                    }
-                    if resolved_track.album.is_none() {
-                        resolved_track.album = lib_match.album.clone();
-                    }
-                    if resolved_track.duration.is_none() {
-                        resolved_track.duration = lib_match.duration;
-                    }
-                    if resolved_track.song_id.is_none() {
-                        resolved_track.song_id = lib_match.song_id.clone();
-                    }
-                }
-                let finder_match = finder.songs.iter().find(|s| {
-                    s.track_id == track.track_id
-                        || (s.title.eq_ignore_ascii_case(&track.title)
-                            && s.artist.eq_ignore_ascii_case(&track.artist))
-                });
-                if resolved_track.cover.is_none() {
-                    resolved_track.cover = finder_match.and_then(|s| s.cover.clone());
-                }
-
-                let mut lyrics_state = lyrics_state;
-                let gained_metadata = resolved_track.song_id != track.song_id
-                    || resolved_track.album != track.album
-                    || resolved_track.duration != track.duration;
-                let needs_refetch = matches!(lyrics_state, LyricsState::Empty)
-                    || matches!(&lyrics_state, LyricsState::Found(l) if l.instrumental);
-                if gained_metadata && needs_refetch {
-                    let retried = api::fetch_lyrics(&server_url, &tok, &resolved_track).await;
-                    let is_vocal = matches!(&retried, LyricsState::Found(l) if !l.instrumental);
-                    let replaces_empty = matches!(lyrics_state, LyricsState::Empty)
-                        && matches!(&retried, LyricsState::Found(_));
-                    if is_vocal || replaces_empty {
-                        lyrics_state = retried;
-                    }
-                }
-
-                let mut related: Vec<Track> = artist_page_res
-                    .map(|page| {
-                        let songs = page.items.into_iter().filter_map(|item| match item {
-                            LibraryItem::Song { track } => Some(track.into_native()),
-                            LibraryItem::Folder { .. } => None,
-                        });
-                        super::filter_related_tracks(
-                            songs,
-                            &resolved_track.track_id,
-                            &resolved_track.artist,
-                            16,
-                        )
-                    })
-                    .unwrap_or_default();
-
-                if related.is_empty() {
-                    let album_name = resolved_track.album.as_deref().filter(|a| !a.is_empty());
-                    let (search_res, album_res) = match album_name {
-                        Some(album) => {
-                            let (s, a) = tokio::join!(
-                                api::search_library(&server_url, &tok, &resolved_track.artist),
-                                api::fetch_album_by_name(
-                                    &server_url,
-                                    &tok,
-                                    &resolved_track.artist,
-                                    album,
-                                ),
-                            );
-                            (s.ok(), a.ok())
-                        }
-                        None => (
-                            api::search_library(&server_url, &tok, &resolved_track.artist)
-                                .await
-                                .ok(),
-                            None,
-                        ),
-                    };
-                    let mut fallback_songs = Vec::new();
-                    for page in [search_res, album_res].into_iter().flatten() {
-                        for item in page.items {
-                            if let LibraryItem::Song { track } = item {
-                                fallback_songs.push(track.into_native());
-                            }
-                        }
-                    }
-                    related = super::filter_related_tracks(
-                        fallback_songs,
-                        &resolved_track.track_id,
-                        &resolved_track.artist,
-                        16,
-                    );
-                }
-
-                Ok(SongDetail {
-                    track: resolved_track,
-                    plays: finder_match.map(|s| s.plays),
-                    listeners: None,
-                    related: related.into(),
-                    lyrics: lyrics_state,
-                    loading: false,
-                    error: None,
-                })
-            },
-            move |res| Message::SongDetailLoaded(key_id.clone(), Box::new(res)),
-        )
+        Task::perform(find_song(server_url, tok, track), move |detail| {
+            Message::SongDetailLoaded(key_id.clone(), Box::new(detail))
+        })
     }
 }

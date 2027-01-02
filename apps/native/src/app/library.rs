@@ -16,13 +16,19 @@ impl App {
     pub(super) fn on_library_loaded(
         &mut self,
         node: String,
+        account_gen: u64,
         result: Result<LibraryPage, ApiError>,
     ) -> Task<Message> {
-        if self.nav.current_node != node {
+        if self.server.is_none()
+            || self.token.is_none()
+            || account_gen != self.nav.account_gen
+            || self.nav.current_node != node
+        {
             return Task::none();
         }
         self.nav.page_loading = false;
-        let play_shuffle = std::mem::take(&mut self.nav.play_shuffle_when_loaded);
+        let play_shuffle =
+            std::mem::take(&mut self.nav.play_shuffle_when_loaded) && node == SHUFFLE_NODE;
         match result {
             Ok(mut page) => {
                 self.signed_out = false;
@@ -288,9 +294,18 @@ impl App {
                     if !song_pool.is_empty()
                         && (is_playlist || self.nav.current_node.starts_with("album:"))
                     {
+                        let group_key = if is_playlist {
+                            self.nav.current_node.clone()
+                        } else {
+                            let artist = offline_subtitle
+                                .as_deref()
+                                .or_else(|| song_pool.first().map(|t| t.artist.as_str()))
+                                .unwrap_or("");
+                            soundscape_core::native::offline_album_key(song_pool, artist, title)
+                        };
                         hero_actions = hero_actions.push(self.offline_action_button(
                             crate::app::offline::OfflineGroupSpec {
-                                group_key: self.nav.current_node.clone(),
+                                group_key,
                                 kind: if is_playlist {
                                     soundscape_core::native::OfflineGroupKind::Playlist
                                 } else {

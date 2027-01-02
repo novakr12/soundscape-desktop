@@ -61,12 +61,7 @@ fn default_level() -> f64 {
 
 impl ApiTrack {
     pub fn into_native(self) -> Track {
-        let gain = self.gain.or_else(|| {
-            (self.level.is_finite() && self.level > 0.0 && self.level < 0.9995).then(|| Gain {
-                track: Some(20.0 * self.level.log10()),
-                ..Gain::default()
-            })
-        });
+        let gain = self.gain.or_else(|| Gain::from_level(self.level));
         Track {
             track_id: self.track_id,
             song_id: self.song_id,
@@ -371,6 +366,8 @@ pub struct HandedTrack {
     pub song_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub duration: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub level: Option<f64>,
 }
 
 impl HandedTrack {
@@ -383,7 +380,7 @@ impl HandedTrack {
             album: self.album,
             album_id: self.album_id,
             cover: self.cover,
-            gain: None,
+            gain: self.level.and_then(Gain::from_level),
             duration: self.duration,
             local_path: None,
         }
@@ -399,6 +396,7 @@ impl HandedTrack {
             cover: track.cover.clone(),
             song_id: track.song_id.clone(),
             duration: track.duration,
+            level: None,
         }
     }
 }
@@ -471,6 +469,7 @@ pub(super) struct ValidateTokenResponse {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ApiError {
     SignedOut,
+    NotFound,
     Conflict(String),
     Message(String),
 }
@@ -483,6 +482,7 @@ impl ApiError {
     pub fn message(&self) -> &str {
         match self {
             Self::SignedOut => "Your session or API token was rejected. Please sign in again.",
+            Self::NotFound => failure_message(&Failure::Refused(404)),
             Self::Conflict(msg) | Self::Message(msg) => msg.as_str(),
         }
     }
@@ -492,6 +492,7 @@ impl From<Failure> for ApiError {
     fn from(error: Failure) -> Self {
         match error {
             Failure::SignedOut => Self::SignedOut,
+            Failure::Refused(404) => Self::NotFound,
             other => Self::Message(failure_message(&other).to_string()),
         }
     }

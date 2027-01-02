@@ -535,3 +535,13 @@ fn downloaded_songs_ask_the_server_for_the_waveform_and_fall_back_to_the_file() 
             .starts_with("GET /api/waveform?trackId=t1&songId=s1 ")
     );
 }
+
+#[test]
+fn handed_songs_keep_their_level() {
+    let handed: crate::api::HandedTrack =
+        serde_json::from_str(r#"{"trackId":"a","title":"A","artist":"B","level":0.501}"#).unwrap();
+    let tracks = [handed.into_native()];
+    let level = |on| soundscape_core::native::handed_level(&tracks, 0, on);
+    assert_eq!(level(true), Some(0.501));
+    assert_eq!(level(false), None);
+}

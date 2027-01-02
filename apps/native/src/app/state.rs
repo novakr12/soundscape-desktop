@@ -49,6 +49,7 @@ pub(super) struct NavState {
     pub back: Vec<Screen>,
     pub forward: Vec<Screen>,
     pub current_node: String,
+    pub account_gen: u64,
     pub play_shuffle_when_loaded: bool,
     pub page: Option<LibraryPage>,
     pub page_songs: Arc<[Track]>,
@@ -87,8 +88,19 @@ pub(super) struct PlaylistUiState {
     pub queue_save_error: Option<String>,
 }
 
+impl PlaylistUiState {
+    pub(super) fn reset_add_panel(&mut self) {
+        self.add_open = false;
+        self.add_query.clear();
+        self.add_results.clear();
+        self.add_loading = false;
+        self.add_gen = self.add_gen.wrapping_add(1);
+    }
+}
+
 pub(super) struct FinderState {
     pub query: String,
+    pub built_query: String,
     pub loading: bool,
     pub error: Option<String>,
     pub results: FinderResponse,

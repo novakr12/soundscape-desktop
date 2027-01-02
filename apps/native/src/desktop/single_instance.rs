@@ -1,9 +1,40 @@
 use super::*;
 
-pub(super) static WAKE_TX: OnceLock<Mutex<Option<Sender<DesktopAction>>>> = OnceLock::new();
+/// Takes requests to show the window, and keeps one made before the app is ready for it.
+#[derive(Default)]
+pub(super) struct WakeSlot {
+    tx: Option<Sender<DesktopAction>>,
+    show_pending: bool,
+}
 
-pub(super) fn wake_slot() -> &'static Mutex<Option<Sender<DesktopAction>>> {
-    WAKE_TX.get_or_init(|| Mutex::new(None))
+impl WakeSlot {
+    pub(super) fn show(&mut self) {
+        if let Some(tx) = &self.tx {
+            let _ = tx.send(DesktopAction::ShowWindow);
+        } else {
+            self.show_pending = true;
+        }
+    }
+
+    pub(super) fn connect(&mut self, tx: Sender<DesktopAction>) {
+        self.tx = Some(tx);
+        if std::mem::take(&mut self.show_pending) {
+            self.show();
+        }
+    }
+
+    pub(super) fn disconnect(&mut self) {
+        self.tx = None;
+    }
+}
+
+static WAKE: Mutex<WakeSlot> = Mutex::new(WakeSlot {
+    tx: None,
+    show_pending: false,
+});
+
+pub(super) fn wake_slot() -> &'static Mutex<WakeSlot> {
+    &WAKE
 }
 
 pub struct PrimaryInstance {
@@ -26,11 +57,7 @@ impl Drop for PrimaryInstance {
 }
 
 pub fn try_claim_primary() -> Option<PrimaryInstance> {
-    let show: instance::Wanted = Box::new(|| {
-        if let Some(tx) = wake_slot().locked().as_ref() {
-            let _ = tx.send(DesktopAction::ShowWindow);
-        }
-    });
+    let show: instance::Wanted = Box::new(|| wake_slot().locked().show());
     soundscape_core::host::async_runtime::block_on(async move {
         #[cfg(target_os = "linux")]
         let claimed = instance::claim_named(INSTANCE_BUS, INSTANCE_PATH, show).await;

@@ -3,7 +3,7 @@ use crate::app::{App, Message};
 use crate::one_line::one_line;
 use crate::smooth_scroll::smooth_scroll;
 use crate::theme;
-use iced::widget::{Column, button, column, container, row, space, text};
+use iced::widget::{Column, button, column, container, row, scrollable, space, text};
 use iced::{Alignment, Element, Fill, Task};
 use soundscape_core::native::{
     OfflineGroup, OfflineGroupKind, Track, download_track_to_dir, format_bytes,
@@ -18,14 +18,6 @@ pub(super) struct OfflineGroupSpec {
     pub subtitle: Option<String>,
     pub cover: Option<String>,
     pub tracks: Arc<[Track]>,
-}
-
-pub(super) fn offline_album_key(artist: &str, title: &str) -> String {
-    format!(
-        "album:{}::{}",
-        artist.trim().to_lowercase(),
-        title.trim().to_lowercase()
-    )
 }
 
 fn lacks_songs(group: &OfflineGroup, tracks: &[Track]) -> bool {
@@ -471,7 +463,7 @@ impl App {
                     .style(theme::card),
                 );
             }
-            content = content.push(smooth_scroll(list));
+            content = content.push(smooth_scroll(scrollable(list).height(Fill)));
         }
 
         container(content).width(Fill).height(Fill).into()

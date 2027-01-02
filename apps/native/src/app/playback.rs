@@ -183,10 +183,13 @@ impl App {
         generation: u64,
         track_id: String,
         cache_key: String,
-        peaks: Option<Vec<u8>>,
+        outcome: Result<Option<Vec<u8>>, ()>,
     ) -> Task<Message> {
-        let arc_peaks: Option<Arc<[u8]>> = peaks.map(Arc::from);
-        if (self.server.is_some() && self.token.is_some()) || cache_key.starts_with("local:") {
+        let arc_peaks: Option<Arc<[u8]>> =
+            outcome.as_ref().ok().and_then(|p| p.clone().map(Arc::from));
+        if outcome.is_ok()
+            && ((self.server.is_some() && self.token.is_some()) || cache_key.starts_with("local:"))
+        {
             self.extras.cache_waveform(cache_key, arc_peaks.clone());
         }
         if generation == self.extras.waveform_generation
@@ -453,6 +456,13 @@ impl App {
     }
 
     fn handover(&self, tracks: Vec<Track>, position: usize) -> Handover {
+        let sleep = self
+            .player
+            .as_ref()
+            .and_then(Player::snapshot)
+            .or_else(|| self.snapshot.clone())
+            .and_then(|s| s.sleep)
+            .map(soundscape_core::native::SleepSnapshot::into_request);
         Handover {
             tracks,
             position,
@@ -472,6 +482,7 @@ impl App {
             unshuffled: None,
             visualizer: self.playback.visualizer,
             equalizer: self.playback.equalizer,
+            sleep,
         }
     }
 
@@ -491,6 +502,7 @@ impl App {
             shuffle: saved.shuffle,
             restored: true,
             unshuffled: saved.unshuffled,
+            sleep: None,
             ..self.handover(saved.tracks, saved.position)
         };
         if let Err(err) = self.start_player(handover) {
@@ -746,7 +758,11 @@ impl App {
                 } else {
                     window::Mode::Windowed
                 };
-                return Task::batch([window::set_mode(id, mode), window::gain_focus(id)]);
+                return Task::batch([
+                    window::minimize(id, false),
+                    window::set_mode(id, mode),
+                    window::gain_focus(id),
+                ]);
             }
             DesktopAction::Quit => {}
         }
@@ -920,10 +936,10 @@ impl App {
         let track = track.clone();
         let (task, handle) = Task::perform(
             async move {
-                let peaks = api::track_waveform(server, &track).await;
-                (wf_gen, track.track_id, cache_key, peaks)
+                let outcome = api::fetch_track_waveform(server, &track).await;
+                (wf_gen, track.track_id, cache_key, outcome)
             },
-            |(generation, id, key, peaks)| Message::WaveformLoaded(generation, id, key, peaks),
+            |(generation, id, key, outcome)| Message::WaveformLoaded(generation, id, key, outcome),
         )
         .abortable();
         self.extras.waveform_task = Some(handle.abort_on_drop());

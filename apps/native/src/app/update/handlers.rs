@@ -159,12 +159,16 @@ impl App {
 
     pub(super) fn on_toggle_mini_mode(&mut self) -> Task<Message> {
         if !self.window.mini {
-            self.window.restore_size = Some((
-                self.window.width.max(FULL_MIN_SIZE.width),
-                self.window.height.max(FULL_MIN_SIZE.height),
-            ));
-            self.window.mini = true;
             let was_fullscreen = self.window.fullscreen;
+            self.window.restore_size = if was_fullscreen {
+                None
+            } else {
+                Some((
+                    self.window.width.max(FULL_MIN_SIZE.width),
+                    self.window.height.max(FULL_MIN_SIZE.height),
+                ))
+            };
+            self.window.mini = true;
             self.window.fullscreen = false;
             self.reset_finder();
             self.close_playlist_picker();

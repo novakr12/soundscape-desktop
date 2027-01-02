@@ -50,3 +50,56 @@ fn formats_tray_summary_and_drains_actions() {
         ]
     );
 }
+
+#[test]
+fn a_show_request_made_before_the_app_is_ready_is_kept() {
+    let mut slot = WakeSlot::default();
+    let (tx, rx) = mpsc::channel();
+    slot.show();
+    slot.connect(tx);
+    assert_eq!(
+        rx.try_iter().collect::<Vec<_>>(),
+        [DesktopAction::ShowWindow]
+    );
+    slot.show();
+    assert_eq!(
+        rx.try_iter().collect::<Vec<_>>(),
+        [DesktopAction::ShowWindow]
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn tray_updates_and_recolors_before_registration_are_kept_pending() {
+    let mut bridge = DesktopBridge::idle();
+    let preview = Preview {
+        title: "Veridis Quo".into(),
+        artist: "Daft Punk".into(),
+        album: Some("Discovery".into()),
+        cover: None,
+        playing: false,
+        loading: false,
+        position: 0.0,
+        length: Some(345.0),
+        has_next: true,
+        has_previous: false,
+        shuffle: Some(false),
+        repeat: Some("off".into()),
+        volume: Some(0.8),
+        up_next: None,
+    };
+
+    // Syncing before tray registration must not mark last_tray as sent.
+    bridge.sync(Some(preview.clone()), true, None, None);
+    assert_eq!(bridge.last_tray, TraySummary::default());
+    assert_eq!(
+        bridge.pending_tray.locked().summary,
+        Some(TraySummary::from_preview(Some(&preview), true))
+    );
+
+    // Recoloring before tray registration stores the accent for replay.
+    bridge.recolor_tray(Some(0x336699));
+    assert_eq!(bridge.pending_tray.locked().accent, Some(Some(0x336699)));
+    bridge.recolor_tray(None);
+    assert_eq!(bridge.pending_tray.locked().accent, Some(None));
+}

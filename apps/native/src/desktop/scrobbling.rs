@@ -16,6 +16,7 @@ pub(super) struct ScrobblerSettings {
     pub(super) fixes: Vec<Fix>,
     pub(super) server: Option<Url>,
     pub(super) token: Option<String>,
+    pub(super) force_retry: bool,
 }
 
 pub(super) fn epoch_ms() -> i64 {
@@ -61,14 +62,21 @@ pub(super) fn spawn_scrobbler_worker(
                 }
             }
 
-            let cfg = settings.locked().clone();
+            let (cfg, retry_clicked) = {
+                let mut guard = settings.locked();
+                let retry = std::mem::take(&mut guard.force_retry);
+                (guard.clone(), retry)
+            };
             let current_creds = cfg.server.clone().zip(cfg.token.clone());
             if current_creds != last_creds {
                 last_creds = current_creds.clone();
                 was_signed_out = false;
                 retry_after = None;
             }
-            if forced_flush {
+            if retry_clicked {
+                was_signed_out = false;
+                retry_after = None;
+            } else if forced_flush {
                 retry_after = None;
             }
 
@@ -165,19 +173,30 @@ pub(super) fn spawn_scrobbler_worker(
                 scrobbled = true;
             }
 
-            let due =
-                scrobbled || forced_flush || retry_after.is_none_or(|at| Instant::now() >= at);
+            let due = if was_signed_out {
+                retry_clicked || retry_after.is_none_or(|at| Instant::now() >= at)
+            } else {
+                scrobbled
+                    || forced_flush
+                    || retry_clicked
+                    || retry_after.is_none_or(|at| Instant::now() >= at)
+            };
             if due
-                && !was_signed_out
                 && !queue.is_empty()
                 && let Some((server, token)) = current_creds.as_ref()
             {
                 match scrobbler::flush_queue(&cfg.dir, server, token).await {
-                    Ok(_) => retry_after = None,
+                    Ok(_) => {
+                        was_signed_out = false;
+                        retry_after = None;
+                    }
                     Err(Failure::Offline | Failure::Refused(_)) => {
                         retry_after = Some(Instant::now() + Duration::from_secs(60))
                     }
-                    Err(Failure::SignedOut) => was_signed_out = true,
+                    Err(Failure::SignedOut) => {
+                        was_signed_out = true;
+                        retry_after = Some(Instant::now() + Duration::from_secs(300));
+                    }
                 }
             }
 

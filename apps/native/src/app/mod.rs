@@ -132,8 +132,13 @@ impl App {
     pub fn boot() -> (Self, Task<Message>) {
         let dir = soundscape_core::config_dir()
             .unwrap_or_else(|| std::env::temp_dir().join(soundscape_core::IDENTIFIER));
-        let (config, in_keyring, late_login) =
+        let (mut config, in_keyring, late_login) =
             async_runtime::block_on(keyring::settle(&dir, Config::load(&dir)));
+        if !config.native_autostart
+            && autostart::is_enabled_for("io.github.novakr12.SoundscapeNative") == Some(true)
+        {
+            config.native_autostart = true;
+        }
         let desktop = DesktopBridge::start(
             dir.clone(),
             config.icon_accent,
@@ -152,9 +157,10 @@ impl App {
             app.nav.page_loading = true;
             let boot_server = server_url.clone();
             let boot_token = tok.clone();
+            let boot_gen = app.nav.account_gen;
             tasks.push(Task::perform(
                 async move { api::fetch_library(&boot_server, &boot_token, "albums:added").await },
-                |res| Message::LibraryLoaded("albums:added".into(), res),
+                move |res| Message::LibraryLoaded("albums:added".into(), boot_gen, res),
             ));
             let pl_server = server_url.clone();
             let pl_token = tok.clone();
@@ -230,6 +236,8 @@ impl App {
             .take(60)
             .collect();
 
+        config.local_dirs = local::normalized_local_dirs(&config.local_dirs);
+
         let (saved_w, saved_h) = config.window_size.unwrap_or((1100, 720));
         let window_width = saved_w.clamp(760, 3840) as f32;
         let window_height = saved_h.clamp(520, 2160) as f32;
@@ -261,6 +269,7 @@ impl App {
                 back: Vec::new(),
                 forward: Vec::new(),
                 current_node: "albums:added".into(),
+                account_gen: 0,
                 play_shuffle_when_loaded: false,
                 page: None,
                 page_songs: Arc::from([]),
@@ -275,6 +284,7 @@ impl App {
             },
             finder: FinderState {
                 query: String::new(),
+                built_query: String::new(),
                 loading: false,
                 error: None,
                 results: FinderResponse::default(),
@@ -298,7 +308,11 @@ impl App {
             radio: RadioState::default(),
             local: LocalLibraryState::default(),
             offline: OfflineState {
-                store: OfflineStore::load(&dir),
+                store: {
+                    let mut store = OfflineStore::load(&dir);
+                    store.normalize_album_keys();
+                    store
+                },
                 job: None,
                 status: None,
             },
@@ -567,7 +581,7 @@ impl App {
                     .nav
                     .artist_detail
                     .as_ref()
-                    .is_some_and(|d| d.name.eq_ignore_ascii_case(&name))
+                    .is_some_and(|d| d.name.eq_ignore_ascii_case(&name) && d.error.is_none())
                 {
                     self.fetch_missing_detail_covers()
                 } else {
@@ -576,7 +590,9 @@ impl App {
             }
             Screen::Album { artist, title } => {
                 if self.nav.album_detail.as_ref().is_some_and(|d| {
-                    d.artist.eq_ignore_ascii_case(&artist) && d.title.eq_ignore_ascii_case(&title)
+                    d.artist.eq_ignore_ascii_case(&artist)
+                        && d.title.eq_ignore_ascii_case(&title)
+                        && d.error.is_none()
                 }) {
                     self.fetch_missing_detail_covers()
                 } else {
@@ -592,7 +608,7 @@ impl App {
                     .nav
                     .song_detail
                     .as_ref()
-                    .is_some_and(|d| d.track.track_id == track_id)
+                    .is_some_and(|d| d.track.track_id == track_id && d.error.is_none())
                 {
                     self.fetch_missing_detail_covers()
                 } else {
@@ -639,10 +655,10 @@ impl App {
             to_top = scroll_to_top(Self::library_scroll_id());
         }
         if self.nav.current_node != node {
-            self.playlists.add_open = false;
-            self.playlists.add_query.clear();
-            self.playlists.add_results.clear();
-            self.playlists.add_loading = false;
+            self.playlists.reset_add_panel();
+        }
+        if node != SHUFFLE_NODE {
+            self.nav.play_shuffle_when_loaded = false;
         }
         self.cover_queue.clear();
         self.nav.page_songs = Arc::from([]);
@@ -651,9 +667,10 @@ impl App {
         self.nav.page_loading = true;
         self.nav.page_error = None;
         let wanted = node.clone();
+        let account_gen = self.nav.account_gen;
         let load = Task::perform(
             async move { api::fetch_library(&server_url, &tok, &wanted).await },
-            move |res| Message::LibraryLoaded(node.clone(), res),
+            move |res| Message::LibraryLoaded(node.clone(), account_gen, res),
         );
         Task::batch([to_top, load])
     }

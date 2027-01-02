@@ -230,7 +230,7 @@ impl App {
     pub(super) fn on_autostart_applied(&mut self, result: Result<bool, String>) -> Task<Message> {
         match result {
             Ok(actual) => {
-                self.config.autostart = actual;
+                self.config.native_autostart = actual;
                 self.autostart_error = None;
                 keyring::save(&self.config, &self.dir, self.in_keyring);
             }
@@ -388,7 +388,7 @@ impl App {
 
         let mut scrobble_col = column![
             text("Scrobbling & Startup").size(16),
-            toggler(self.config.autostart)
+            toggler(self.config.native_autostart)
                 .label("Start in background at login")
                 .on_toggle(Message::ToggleAutostart),
         ]

@@ -110,15 +110,33 @@ pub async fn fetch_finder(
         .map_err(ApiError::from)
 }
 
+#[cfg(test)]
 pub async fn track_waveform(server: Option<(Url, String)>, track: &Track) -> Option<Vec<u8>> {
+    fetch_track_waveform(server, track).await.ok().flatten()
+}
+
+/// Fetches or decodes waveform peaks. Returns `Err(())` for transient network/server
+/// failures so callers know not to negatively cache them.
+pub async fn fetch_track_waveform(
+    server: Option<(Url, String)>,
+    track: &Track,
+) -> Result<Option<Vec<u8>>, ()> {
+    let mut transient_failure = false;
     if !track.is_local()
         && let Some((server, token)) = server
-        && let Some(peaks) =
-            fetch_waveform(&server, &token, &track.track_id, track.song_id.as_deref()).await
     {
-        return Some(peaks);
+        match fetch_waveform(&server, &token, &track.track_id, track.song_id.as_deref()).await {
+            Ok(Some(peaks)) => return Ok(Some(peaks)),
+            Ok(None) => {}
+            Err(()) => transient_failure = true,
+        }
     }
-    decode_local_waveform(track.local_path.as_deref()?).await
+    if let Some(local_path) = track.local_path.as_deref()
+        && let Some(peaks) = decode_local_waveform(local_path).await
+    {
+        return Ok(Some(peaks));
+    }
+    if transient_failure { Err(()) } else { Ok(None) }
 }
 
 async fn fetch_waveform(
@@ -126,27 +144,32 @@ async fn fetch_waveform(
     token: &str,
     track_id: &str,
     song_id: Option<&str>,
-) -> Option<Vec<u8>> {
+) -> Result<Option<Vec<u8>>, ()> {
     let mut query = vec![("trackId", track_id)];
     if let Some(id) = song_id {
         query.push(("songId", id));
     }
-    let body: WaveformResponse = server::get_json(server, token, "/api/waveform", &query)
-        .await
-        .ok()?;
+    let body: WaveformResponse =
+        match server::get_json(server, token, "/api/waveform", &query).await {
+            Ok(body) => body,
+            Err(Failure::Offline | Failure::SignedOut) => return Err(()),
+            Err(Failure::Refused(_)) => return Ok(None),
+        };
     if let Some(peaks) = body.peaks.filter(|peaks| valid_peaks(peaks)) {
-        return Some(peaks);
+        return Ok(Some(peaks));
     }
 
     let max_bytes = match body.kind.as_deref() {
         Some("full") => MAX_WAVEFORM_AUDIO_BYTES,
         Some("preview") => MAX_WAVEFORM_PREVIEW_BYTES,
-        _ => return None,
+        _ => return Ok(None),
     };
 
     tokio::time::sleep(Duration::from_millis(WAVEFORM_DECODE_DELAY_MS)).await;
 
-    let mut audio_url = server::address(server, "/api/waveform/audio").ok()?;
+    let Ok(mut audio_url) = server::address(server, "/api/waveform/audio") else {
+        return Ok(None);
+    };
     audio_url.query_pairs_mut().extend_pairs(&query);
     let mut response = server::client()
         .get(audio_url)
@@ -154,15 +177,20 @@ async fn fetch_waveform(
         .header("authorization", format!("Token {token}"))
         .send()
         .await
-        .ok()?;
+        .map_err(|_| ())?;
     if !response.status().is_success() {
-        return None;
+        let status = response.status().as_u16();
+        return if matches!(status, 401 | 403 | 408 | 429 | 500..=599) {
+            Err(())
+        } else {
+            Ok(None)
+        };
     }
     if response
         .content_length()
         .is_some_and(|len| len > max_bytes as u64)
     {
-        return None;
+        return Ok(None);
     }
 
     let initial_cap = response
@@ -170,9 +198,9 @@ async fn fetch_waveform(
         .and_then(|len| usize::try_from(len).ok())
         .map_or(0, |len| len.min(max_bytes));
     let mut audio_bytes = Vec::with_capacity(initial_cap);
-    while let Some(chunk) = response.chunk().await.ok()? {
+    while let Some(chunk) = response.chunk().await.map_err(|_| ())? {
         if audio_bytes.len() + chunk.len() > max_bytes {
-            return None;
+            return Ok(None);
         }
         audio_bytes.extend_from_slice(&chunk);
     }
@@ -180,10 +208,14 @@ async fn fetch_waveform(
     let cancel = Arc::new(AtomicBool::new(false));
     let _guard = CancelOnDrop(Arc::clone(&cancel));
     let decode_cancel = Arc::clone(&cancel);
-    let peaks = tokio::task::spawn_blocking(move || decode_audio_peaks(audio_bytes, decode_cancel))
-        .await
-        .ok()
-        .flatten()?;
+    let Some(peaks) =
+        tokio::task::spawn_blocking(move || decode_audio_peaks(audio_bytes, decode_cancel))
+            .await
+            .ok()
+            .flatten()
+    else {
+        return Ok(None);
+    };
 
     if let Ok(post_url) = server::address(server, "/api/waveform") {
         let mut payload = serde_json::Map::new();
@@ -210,7 +242,7 @@ async fn fetch_waveform(
         });
     }
 
-    Some(peaks)
+    Ok(Some(peaks))
 }
 
 async fn decode_local_waveform(path: &str) -> Option<Vec<u8>> {

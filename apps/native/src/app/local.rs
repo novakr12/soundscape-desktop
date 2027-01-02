@@ -17,6 +17,11 @@ use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+fn is_bare_windows_drive(path: &str) -> bool {
+    let bytes = path.as_bytes();
+    bytes.len() == 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':'
+}
+
 pub(super) fn normalize_local_dir(raw: &str) -> Option<String> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
@@ -41,9 +46,23 @@ pub(super) fn normalize_local_dir(raw: &str) -> Option<String> {
     let clean = expanded.trim_end_matches(['/', '\\']);
     if clean.is_empty() {
         Some(expanded)
+    } else if is_bare_windows_drive(clean) {
+        // Keep the root separator so Windows drive roots stay absolute when joined.
+        let sep = if expanded.ends_with('/') { '/' } else { '\\' };
+        Some(format!("{clean}{sep}"))
     } else {
         Some(clean.to_string())
     }
+}
+
+/// Older versions saved a Windows drive root as "E:", whose songs never play.
+pub(super) fn normalized_local_dirs(saved: &[String]) -> Vec<String> {
+    let mut seen = HashSet::new();
+    saved
+        .iter()
+        .filter_map(|dir| normalize_local_dir(dir))
+        .filter(|dir| seen.insert(dir.clone()))
+        .collect()
 }
 
 pub(super) fn filter_local_tracks<'a>(
@@ -1092,5 +1111,21 @@ mod tests {
         assert_eq!(album_tiles(&state), [("Kendrick Lamar", 3)]);
         let found = state.find_album("SZA", "GNX").map(|a| a.artist.as_str());
         assert_eq!(found, Some("Kendrick Lamar"));
+    }
+
+    #[test]
+    fn normalizes_windows_drive_roots_without_stripping_separator() {
+        assert_eq!(super::normalize_local_dir(r"E:\").as_deref(), Some(r"E:\"));
+        assert_eq!(super::normalize_local_dir("E:/").as_deref(), Some("E:/"));
+        assert_eq!(super::normalize_local_dir("E:").as_deref(), Some(r"E:\"));
+        assert_eq!(
+            super::normalize_local_dir(r"E:\Music\").as_deref(),
+            Some(r"E:\Music")
+        );
+        assert_eq!(super::normalize_local_dir("/").as_deref(), Some("/"));
+        assert_eq!(
+            super::normalize_local_dir("/music/").as_deref(),
+            Some("/music")
+        );
     }
 }

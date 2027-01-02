@@ -50,7 +50,13 @@ impl App {
         if self.server.is_none() || self.token.is_none() {
             return Task::none();
         }
-        if let keyboard::Event::KeyPressed { key, modifiers, .. } = event {
+        if let keyboard::Event::KeyPressed {
+            key,
+            modified_key,
+            modifiers,
+            ..
+        } = event
+        {
             let ctrl = modifiers.control() || modifiers.logo();
             let alt = modifiers.alt();
             if matches!(key.as_ref(), keyboard::Key::Character("p")) && ctrl {
@@ -84,6 +90,10 @@ impl App {
                         } else {
                             FinderAction::Open
                         };
+                        if self.finder.built_query != self.finder.query {
+                            self.rebuild_finder_items();
+                            self.finder.active = 0;
+                        }
                         return self.activate_finder_entry(self.finder.active, action);
                     }
                     _ => {}
@@ -99,15 +109,22 @@ impl App {
             if captured {
                 return Task::none();
             }
+            if !ctrl
+                && !alt
+                && (matches!(key.as_ref(), keyboard::Key::Character("/"))
+                    || matches!(modified_key.as_ref(), keyboard::Key::Character("/")))
+            {
+                if self.window.mini {
+                    return Task::batch([
+                        self.update(Message::ToggleMiniMode),
+                        self.update(Message::OpenFinder),
+                    ]);
+                }
+                return self.update(Message::OpenFinder);
+            }
             match key.as_ref() {
-                keyboard::Key::Character("/") if !ctrl && !alt => {
-                    if self.window.mini {
-                        return Task::batch([
-                            self.update(Message::ToggleMiniMode),
-                            self.update(Message::OpenFinder),
-                        ]);
-                    }
-                    return self.update(Message::OpenFinder);
+                keyboard::Key::Named(key::Named::F11) if !ctrl && !alt => {
+                    return self.update(Message::ToggleFullscreen);
                 }
                 keyboard::Key::Character("t") | keyboard::Key::Character("f") if !ctrl && !alt => {
                     return self.toggle_screen(Screen::Theater);

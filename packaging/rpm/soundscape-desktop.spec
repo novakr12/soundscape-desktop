@@ -2,7 +2,7 @@
 %global _lto_cflags %{nil}
 
 Name:           soundscape-desktop
-Version:        0.17.26
+Version:        0.17.27
 Release:        1%{?dist}
 Summary:        Desktop app and scrobbler for your Soundscape server
 
@@ -106,6 +106,9 @@ desktop-file-validate \
 %{_datadir}/icons/hicolor/512x512/apps/io.github.novakr12.SoundscapeDesktop.png
 
 %changelog
+* Sat Jan 02 2027 novakr12 <novakr12@users.noreply.github.com> - 0.17.27-1
+- Fix per-user saved queues, Nix autostart paths, login-entry status, paused sleep timers, and DeaDBeeF scrobbling (0.17.27)
+
 * Sat Jan 02 2027 novakr12 <novakr12@users.noreply.github.com> - 0.17.26-1
 - Bug fixes and reliability improvements for window lifecycle, media controls, keyring sign-out, and updates (0.17.26)
 

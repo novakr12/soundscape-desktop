@@ -1,5 +1,5 @@
 #ifndef AppVersion
-  #define AppVersion "0.17.26"
+  #define AppVersion "0.17.27"
 #endif
 #ifndef SourceDir
   #define SourceDir "..\dist\windows\soundscape-desktop"

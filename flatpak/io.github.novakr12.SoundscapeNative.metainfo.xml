@@ -34,6 +34,13 @@
   <content_rating type="oars-1.1" />
 
   <releases>
+    <release version="0.1.34" date="2027-01-02">
+      <description>
+        <ul>
+          <li>Fix per-user saved queues, shared scrobbling pauses, login-entry status, paused sleep timers, F11 in mini mode, and corrupt offline index recovery.</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.1.33" date="2027-01-02">
       <description>
         <ul>

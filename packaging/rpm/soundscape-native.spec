@@ -2,7 +2,7 @@
 %global _lto_cflags %{nil}
 
 Name:           soundscape-native
-Version:        0.1.33
+Version:        0.1.34
 Release:        1%{?dist}
 Summary:        Low-RAM native desktop player for Soundscape
 
@@ -95,6 +95,9 @@ desktop-file-validate \
 %{_datadir}/icons/hicolor/512x512/apps/io.github.novakr12.SoundscapeNative.png
 
 %changelog
+* Sat Jan 02 2027 novakr12 <novakr12@users.noreply.github.com> - 0.1.34-1
+- Fix per-user saved queues, shared scrobbling pauses, login-entry status, paused sleep timers, F11 in mini mode, and corrupt offline index recovery (0.1.34)
+
 * Sat Jan 02 2027 novakr12 <novakr12@users.noreply.github.com> - 0.1.33-1
 - Bug fixes and reliability improvements for playback handover, offline caching, media controls, and UI state (0.1.33)
 
